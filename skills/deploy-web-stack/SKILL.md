@@ -130,6 +130,15 @@ spec:
   `config.assume_ssl`).
 - A custom domain goes in `run.hostnames: ["{domain}"]`, after its DNS points
   at the platform (a CNAME to the app's platform address). Only one hostname.
+  It counts toward the organization's custom hostname limit (64 by default).
+  Read the count first, and tell the user when `used` is already `hard` or
+  more; an empty answer does not mean there is no limit
+  (`expose-service`, *Custom hostname limit*):
+
+  ```bash
+  kubectl get organization {organization} -n {organization} \
+    -o jsonpath='{.status.quotaUsage.customHostnames}{"\n"}'
+  ```
 
 Pod exec is not available in Project namespaces. Run one-off setup
 (migrations, `wp core install`) as a Job with the same image, variables and
@@ -151,10 +160,27 @@ The certificate takes 1 to 3 minutes. If the app does not get ready,
 `kubectl describe app {app}`: the first condition that is not True
 (`Released`, `Available`, `RoutePublished`) says what it waits for.
 
+When `RoutePublished` is the one, read why on the app's Service:
+
+```bash
+kubectl get service {app} \
+  -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-state}{"\n"}'
+# {"state":"Waiting","reason":"Certificate","hostname":"...","since":"..."}
+```
+
+- `Waiting` (`Certificate`, `Policy`, `ListenerSlot`, `WildcardListener`):
+  the platform publishes the address by itself; check again in a few minutes
+  and do not recreate anything.
+- `Refused` (`HostnameTaken`, `HostnameLimit`, `DomainNotVerified`,
+  `PlatformName`): the user has to change something, for example another
+  domain, a verified domain, or a custom hostname removed elsewhere. See
+  `expose-service` (*Report the publication state*) for each reason.
+
 ## 5. Report
 
-Tell the user the URL, the database plan and why, where the credentials are
-(Secret name, never the values), and how to remove everything:
+Tell the user the URL and its route state (`Published`, or `Waiting` /
+`Refused` with the reason), the database plan and why, where the credentials
+are (Secret name, never the values), and how to remove everything:
 
 ```bash
 kubectl delete app {app}
@@ -226,7 +252,8 @@ kubectl get service {app} \
   -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-hostname-status}{"\n"}'
 ```
 
-If it stays empty: `kubectl get certificate,challenge` and
+If it stays empty, read the route state first (as in step 4, on Service
+`{app}`), then `kubectl get certificate,challenge` and
 `kubectl get events --field-selector involvedObject.name={app}`. Remove it
 with `kubectl delete service/{app} deployment/{app} pvc/{app}-data`.
 

@@ -69,7 +69,9 @@ retain its Service type and EIP binding during client-list edits.
 The controller assigns a hostname under the installation's configured domain
 unless `route-hostname` is set. Read it from
 `service.nlb.kube-dc.com/route-hostname-status`; do not construct a provider
-domain in automation.
+domain in automation. Whether the hostname is served is in
+`service.nlb.kube-dc.com/route-state`; read it after every change (see
+[Report the publication state](#report-the-publication-state)).
 
 For `https`, the Gateway terminates TLS and forwards HTTP to the selected
 Service port. For `tls-passthrough`, the backend terminates TLS and must
@@ -80,6 +82,73 @@ To use an existing TLS Secret with an HTTPS route, set
 valid for the route hostname.
 
 See [envoy-gateway-examples.yaml](envoy-gateway-examples.yaml).
+
+### Report the publication state
+
+After you apply or change a Gateway route, read the Service's route state.
+The platform writes it; never set it yourself.
+
+```bash
+kubectl get service {service-name} -n {backing-namespace} \
+  -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-state}{"\n"}'
+# {"state":"Waiting","reason":"Certificate","hostname":"app.example.com","since":"2026-11-29T10:28:29Z"}
+```
+
+An empty answer usually means the platform has not finished its first pass:
+read the Service's events (`kubectl describe service {service-name}`) and
+check again after 30 seconds. If it is still empty, confirm the
+`expose-route` annotation, then read `route-hostname-status` and the events.
+The state's `hostname` says which name it describes; after a hostname change,
+an old state can still name the previous one until the platform writes the
+new state. Then tell the user the hostname, the state and, unless it is
+`Published`, the reason and what it means:
+
+| State | Reason | Tell the user | Do |
+|---|---|---|---|
+| `Published` | none | The hostname is served. | Check it with `curl`. |
+| `Waiting` | `Certificate` | The certificate is being issued; new certificates can wait their turn. | Check again in a few minutes. For a custom hostname, check that its DNS points at the platform. |
+| `Waiting` | `Policy` | The client address allow-list is being put in force; no traffic until it is. | Check again in a few minutes; if it stays, the user should contact the platform operator. |
+| `Waiting` | `ListenerSlot` | The platform has no listener for the hostname yet; it retries every minute. | Check again later; if it stays for more than a few minutes, the user should contact the platform operator. |
+| `Waiting` | `WildcardListener` | The platform's shared listener for the domain is not ready yet. | Check again later. |
+| `Refused` | `HostnameTaken` | Another Service, organization or the platform holds this hostname or an overlapping wildcard. | Ask the user for another hostname. Do not pick one yourself. |
+| `Refused` | `HostnameLimit` | The organization has used all of its custom hostnames. | Show the count (below). The user removes a custom hostname or asks the operator to raise the limit. |
+| `Refused` | `DomainNotVerified` | The hostname is under no verified domain of the organization. | An organization admin verifies the domain (console **Organization → Domains**). |
+| `Refused` | `PlatformName` | The platform reserves this name for itself. | Ask the user for another hostname. |
+
+`Waiting` clears by itself: do not delete, recreate or rename the Service to
+speed it up. `Refused` needs a change from the user; apart from
+`PlatformName`, the platform keeps checking and publishes the hostname once
+the cause is gone. A waiting or refused hostname never affects hostnames that
+are already published. The one exception is the Service's own allow-list
+change: while it is put in force (`Waiting`, `Policy`), its route forwards no
+traffic. A `GatewayHostnameNotClaimable` event, with no route
+state or a state whose `hostname` is not the name you asked for, means the
+platform cannot record the hostname; it retries every minute, and the user
+should contact the operator if it stays.
+
+### Custom hostname limit
+
+A custom hostname is any `route-hostname` outside the platform domain. Each
+one counts once toward the organization's limit, whatever its route type and
+Project. Generated hostnames and other names under the platform domain do
+not count. The default limit is 64 per organization; the platform operator
+can set another one. Read it from the Organization before you add a custom
+hostname:
+
+```bash
+kubectl get organization {organization} -n {organization} \
+  -o jsonpath='{.status.quotaUsage.customHostnames}{"\n"}'
+# {"hard":"64","used":"3"}
+```
+
+`hard` is the limit, `used` the custom hostnames counted; a `hard` without
+`used` means the installation does not count them and no limit applies. If
+the command fails or prints nothing, do not conclude that there is no limit:
+add the name and read the route state. When `used` is `hard`
+or more, tell the user before adding a name: a new custom hostname is refused
+with `HostnameLimit`, and moving a published Service to another custom
+hostname is refused too (the old name keeps serving). Removing a
+`route-hostname`, the exposure or the Service frees its count.
 
 ## Dedicated EIP and LoadBalancer
 
@@ -163,6 +232,8 @@ All route/LB annotations below use the
 | `bind-on-eip` | Bind a LoadBalancer to a named EIP |
 | `bind-on-default-gw-eip` | Bind to the Project gateway EIP |
 | `autodelete` | Advanced recovery: delete a Service that remains without endpoints |
+| `route-hostname-status` | Read-only: the published hostname |
+| `route-state` | Read-only: `Published`, `Waiting` or `Refused`, with a reason |
 
 `autodelete` does not manage EIP cleanup. Leave it unset for ordinary
 workload lifecycle.
@@ -177,9 +248,14 @@ Gateway route:
 
 ```bash
 kubectl get service {service-name} -n {backing-namespace} \
+  -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-state}{"\n"}'
+kubectl get service {service-name} -n {backing-namespace} \
   -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-hostname-status}{"\n"}'
 kubectl get httproute,tlsroute,certificate -n {backing-namespace}
 ```
+
+Report the state as in [Report the publication state](#report-the-publication-state).
+Only a `Published` hostname is expected to answer.
 
 Dedicated address:
 
@@ -197,6 +273,8 @@ selector.
 ## Safety
 
 - Do not promise a fixed hostname, public IP, price, or provisioning time.
+- Report the route state as the platform wrote it. Do not call a `Waiting`
+  hostname broken or a `Refused` one temporary.
 - Use Gateway routes for compatible hostname-based web traffic.
 - Use an EIP-backed LoadBalancer for arbitrary TCP/UDP or uncertain protocol
   compatibility.

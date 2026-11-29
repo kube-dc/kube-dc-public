@@ -95,7 +95,13 @@ writing the manifests below:
   organization admin must first verify the domain (console **Organization →
   Domains**, a TXT record). The app then answers only on that domain; tell
   the user its platform hostname stops working. `domain: ""` brings the
-  platform hostname back. The certificate takes 1 to 3 minutes.
+  platform hostname back. The certificate takes 1 to 3 minutes. A domain of
+  the user's own counts toward the organization's custom hostname limit (64
+  by default; `expose-service`, *Custom hostname limit*). At the limit the
+  call still succeeds, but the app's Service reads `Refused` with
+  `HostnameLimit` (see *Conditions* below); `rollout_status` and
+  `RoutePublished` only say the address is waiting. An existing app's current
+  hostname keeps serving.
 - Organization domains: an organization admin connects a domain once in the
   console (**Organization → Domains → Connect a domain**; for many apps an
   `apps.<domain>` option keeps them under that subdomain, so the website and
@@ -104,7 +110,9 @@ writing the manifests below:
   domain becomes the default for new apps when **New apps get…** is ticked
   (new apps get the address once `*.<domain>` points at the platform).
   Suggest this to users who
-  want many apps on their own domain, instead of one record per app.
+  want many apps on their own domain, instead of one record per app. Each
+  app's name under that domain still counts toward the organization's custom
+  hostname limit.
 - Organization default domain: when it is set and `*.<domain>` points at the
   platform, a new public app without `domain` gets `<app>.<domain>` (or
   `<app>-<project>.<domain>` when taken); the result's `domain` field shows
@@ -424,7 +432,9 @@ before anything is stored):
   `keepPreviousWarm`. `public` defaults to `true` (HTTPS on the shared
   gateway, no EIP); `public: false` keeps it in the Project.
 - `run.hostnames`: one custom hostname (DNS must point at the platform
-  first, as for `deploy_app domain`); omitted, the platform address. A list
+  first, as for `deploy_app domain`); omitted, the platform address. A
+  custom hostname counts toward the organization's custom hostname limit
+  (`expose-service`, *Custom hostname limit*). A list
   of two passes the dry run but stops the platform managing the app
   (`UnsupportedField`; what runs keeps serving) until one is removed. Only
   `deploy_app` and the console fill in the organization's default domain for a
@@ -465,6 +475,19 @@ them up
 the app waits for: report its message to the user rather than guessing. All
 six can be True while `Ready` is False during a rollout; its own message
 says so.
+
+A `RoutePublished` that is not True says only that the address is not served
+yet. Why is on the app's Service, which has the app's name:
+
+```bash
+kubectl get service {app} \
+  -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-state}{"\n"}'
+```
+
+`Waiting` (for example `Certificate`) clears by itself; `Refused` (for
+example `HostnameLimit`, `HostnameTaken`, `DomainNotVerified`) needs a change
+from the user. Report the state and reason as `expose-service` describes
+(*Report the publication state*).
 
 ## Plain workloads
 
@@ -640,6 +663,19 @@ kubectl get service {app} \
   -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-hostname-status}{"\n"}'
 ```
 
+Then read whether it is served, and report the state (`Published`,
+`Waiting` or `Refused`) with its reason, as `expose-service` describes
+(*Report the publication state*):
+
+```bash
+kubectl get service {app} \
+  -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-state}{"\n"}'
+```
+
+A `route-hostname` outside the platform domain counts toward the
+organization's custom hostname limit; check it first (`expose-service`,
+*Custom hostname limit*).
+
 ## Helm applications
 
 Review rendered manifests before installing:
@@ -694,11 +730,18 @@ kubectl logs deployment/{app} --tail=100
 For an exposed Service:
 
 ```bash
-HOST="$(kubectl get service {app} \
-  -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-hostname-status}')"
-test -n "$HOST"
-curl --fail --show-error --silent -o /dev/null "https://$HOST/"
+STATE="$(kubectl get service {app} \
+  -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-state}')"
+echo "$STATE"     # Published, Waiting or Refused, with a reason
+if [[ "$STATE" == *'"state":"Published"'* ]]; then
+  HOST="$(kubectl get service {app} \
+    -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-hostname-status}')"
+  curl --fail --show-error --silent -o /dev/null "https://$HOST/"
+fi
 ```
+
+The request runs only once the state is `Published`. For `Waiting` or
+`Refused`, tell the user the reason instead.
 
 If rollout fails, use `kubectl describe deployment`, `kubectl describe pod`,
 events, and logs. Pod exec and attach are blocked in Project backing

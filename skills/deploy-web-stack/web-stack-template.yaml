@@ -103,7 +103,10 @@ spec:
             claimName: "{app}-data"
 ---
 # 5. HTTPS through the shared Gateway: hostname + platform certificate, no
-#    external IP. Do not change type to LoadBalancer.
+#    external IP. Do not change type to LoadBalancer. After applying, read
+#    the annotation service.nlb.kube-dc.com/route-state (Published, Waiting
+#    or Refused, with a reason). A custom route-hostname counts toward the
+#    organization's custom hostname limit.
 apiVersion: v1
 kind: Service
 metadata:
