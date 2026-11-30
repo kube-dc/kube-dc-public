@@ -21,6 +21,11 @@ No standard role grants pod exec, attach, port-forward, VM/VMI port-forward, or
 NetworkPolicy management. Project admission blocks pod exec and attach even if
 a custom Role attempts to grant those subresources.
 
+No standard role can patch or update a pod, so pod labels and annotations
+cannot be changed in place (`kubectl label pod` is refused). Change the
+Deployment's or StatefulSet's pod template instead, which rolls the pods, or
+delete the pod and let its controller recreate it.
+
 ## How Organization Groups use roles
 
 For each Project/role pair in an `OrganizationGroup`, the controller creates a
