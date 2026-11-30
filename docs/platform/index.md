@@ -12,6 +12,7 @@ run the management cluster.
 | Understand the product model | [Architecture overview](architecture-overview.md) |
 | Plan an installation | [Installation overview](installation-overview.md) |
 | Install the platform for the first time | [Quickstart](quickstart.md) |
+| Install the OS on bare-metal servers through their BMCs | [Provision bare-metal servers with a Metal3 bastion](provision-bare-metal-servers-metal3.md) |
 | Look up every installation option and recovery step | [Installation guide](installation-guide.md) |
 | Understand Organizations, Projects, and access | [Multi-tenancy and access control](architecture-multi-tenancy.md) |
 | Design provider and Project networks | [Networking architecture](architecture-networking.md) |

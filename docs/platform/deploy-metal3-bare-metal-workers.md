@@ -9,6 +9,20 @@ Ironic, and Cluster API Provider Metal3. The workflow controls power and can
 erase or reprovision enrolled hosts. Validate hardware support, network
 reachability, image compatibility, and rollback in a non-production pool first.
 
+There are two ways to add a bare-metal worker:
+
+- **Provision the server, then join it with the CLI.** Install the OS through
+  one `BareMetalHost`, then run `kube-dc bootstrap install` with
+  `--join-server`. This path needs no Cluster API objects. See
+  [Add a server to the running cluster](provision-bare-metal-servers-metal3.md#add-a-server-to-the-running-cluster).
+- **Scale a Cluster API pool.** A `MachineDeployment` provisions and joins the
+  servers. This page covers that path.
+
+To install the OS on servers before a Kube-DC installation exists, see
+[Provision bare-metal servers with a Metal3 bastion](provision-bare-metal-servers-metal3.md).
+That guide also lists BMC, switch, and image problems found on real hardware.
+Most of them apply to this workflow too.
+
 ## Architecture
 
 <details data-github-only>
@@ -68,7 +82,7 @@ Network Connectivity:
 ### How it works
 
 1. **Enroll**: Register each bare-metal server as a `BareMetalHost` (BMH) CR with its BMC address and credentials
-2. **Inspect**: Ironic powers on the server through BMC, PXE-boots a ramdisk, and collects hardware inventory (CPUs, RAM, disks, NICs, MAC addresses)
+2. **Inspect**: Ironic powers on the server through BMC, boots the Ironic Python Agent (IPA) ramdisk through PXE or virtual media, and collects hardware inventory (CPUs, RAM, disks, NICs, MAC addresses)
 3. **Provision**: When a `MachineDeployment` scales up, CAPM3 selects an `available` BMH, writes an OS image to disk through Ironic, and injects cloud-init user/network data
 4. **Join**: The provisioned server boots into Ubuntu with RKE2 agent pre-configured, joins the management cluster, and becomes a schedulable worker node
 5. **Heal**: `MachineHealthCheck` monitors node health; if a node becomes unhealthy, the Metal3 remediation controller power-cycles it through BMC or reprovisions it
@@ -109,7 +123,7 @@ cabling. See the [network model](installation-overview.md#network-model).
 | **cert-manager** | Already installed | Deployed by the kube-dc installer (Flux) |
 | **Cluster API core** | Already installed | Deployed by the kube-dc installer (Flux) |
 | **CAPM3 + BMO + Ironic** | To be installed | This guide covers installation |
-| **OS disk image** | To be prepared | Ubuntu 24.04 with RKE2 agent pre-baked |
+| **OS disk image** | To be prepared | Ubuntu 26.04 with RKE2 agent pre-baked |
 
 ### Information to collect
 
@@ -118,7 +132,7 @@ Before proceeding, gather the following for **each worker server**:
 | Info | Example | How to obtain |
 |------|---------|---------------|
 | BMC IP address | `192.168.1.101` | Check BMC/iDRAC web UI or server documentation |
-| BMC protocol | `redfish-virtualmedia` | Depends on hardware vendor (see [supported hardware](https://book.metal3.io/bmo/supported_hardware)) |
+| BMC protocol | `redfish-virtualmedia`, or `idrac-virtualmedia` for Dell iDRAC | Depends on hardware vendor (see [supported hardware](https://book.metal3.io/bmo/supported_hardware)) |
 | BMC credentials | `admin` / `password` | Set through BMC web interface |
 | Boot NIC MAC address | `aa:bb:cc:dd:ee:01` | Check `ip link` output or BMC hardware inventory |
 | Management NIC name | `eth0` or `eno1` | Varies by hardware; inspect after first boot |
@@ -128,7 +142,75 @@ Before proceeding, gather the following for **each worker server**:
 
 ## Phase 1: install the Metal3 components
 
-### 1.1 Initialize CAPM3
+### 1.1 Install the Ironic Standalone Operator and BMO
+
+Ironic is the provisioning engine that Metal3 uses to control hardware through
+BMC protocols. The Bare Metal Operator (BMO) manages the `BareMetalHost`
+lifecycle. Cluster API Provider Metal3 does not install either of them.
+
+Install pinned releases of the Ironic Standalone Operator (IrSO) and BMO, and
+connect BMO to Ironic. The commands, the tested versions, and their checksums
+are in
+[Install Ironic, BMO, and the image server](provision-bare-metal-servers-metal3.md#install-ironic-bmo-and-the-image-server).
+Do not install IrSO from the `main` branch of its repository.
+
+Wait for both operators:
+
+```bash
+kubectl -n ironic-standalone-operator-system wait \
+  --for=condition=Available --timeout=300s \
+  deploy/ironic-standalone-operator-controller-manager
+
+kubectl -n baremetal-operator-system wait \
+  --for=condition=Available --timeout=300s \
+  deploy/baremetal-operator-controller-manager
+```
+
+### 1.2 Deploy Ironic
+
+Create the Ironic deployment. Adjust the network settings to match your BMC network:
+
+```yaml
+# ironic.yaml
+apiVersion: ironic.metal3.io/v1alpha1
+kind: Ironic
+metadata:
+  name: ironic
+  namespace: baremetal-operator-system
+spec:
+  version: "39.0"
+  nodeSelector:
+    kubernetes.io/hostname: master-1     # The node that has the address in ipAddress
+  networking:
+    interface: eth0                       # Management interface on master nodes
+    ipAddress: 192.168.0.1               # Management IP of the node running Ironic
+    dhcp:
+      networkCIDR: 192.168.0.0/18        # Management network CIDR
+      rangeBegin: 192.168.10.1           # DHCP range for PXE boot (avoid conflicts)
+      rangeEnd: 192.168.10.254
+```
+
+```bash
+kubectl apply -f ironic.yaml
+kubectl -n baremetal-operator-system wait --for=condition=Ready ironic/ironic --timeout=900s
+```
+
+Without `spec.database`, Ironic keeps its state in a local SQLite database, and
+BMO registers the hosts again after an Ironic restart. To use MariaDB, create
+the database first, then set `spec.database` with `host`, `name`, and
+`credentialsName`.
+
+This example runs Ironic on the host network of one node. To run Ironic
+without host networking behind a MetalLB address, see
+[Ironic behind MetalLB](provision-bare-metal-servers-metal3.md#ironic-behind-metallb).
+
+:::warning PXE compared with Virtual Media
+If your qualified hardware supports **Redfish Virtual Media**, you can skip the PXE DHCP configuration. Virtual Media mounts the boot ISO directly through BMC, avoiding PXE network complexity. Use BMC addresses like `redfish-virtualmedia://192.168.1.101/redfish/v1/Systems/1` in your BareMetalHost specs. For Dell iDRAC, use `idrac-virtualmedia://192.168.1.101/redfish/v1/Systems/System.Embedded.1` instead. Metal3 does not support `redfish-virtualmedia` for iDRAC.
+
+The IPA ramdisk still needs an IP address on the provisioning network. If it does not apply the static network data from `preprovisioningNetworkDataName`, give it an address from a DHCP server that answers only known MAC addresses. See [Give the IPA ramdisk an address](provision-bare-metal-servers-metal3.md#give-the-ipa-ramdisk-an-address).
+:::
+
+### 1.3 Initialize CAPM3
 
 The Kube-DC installer already deploys Cluster API core components. Add the Metal3 infrastructure provider and IPAM:
 
@@ -139,53 +221,10 @@ clusterctl init --infrastructure metal3 --ipam metal3
 This installs:
 - **CAPM3**: Cluster API Provider Metal3 (manages `Metal3Machine`, `Metal3MachineTemplate`)
 - **Metal3 IPAM**: IP address management for static IP assignment during provisioning
-- **Bare Metal Operator (BMO)**: Manages `BareMetalHost` lifecycle
 
-### 1.2 Deploy Ironic
+Use a CAPM3 release that supports the Cluster API version of your installation.
 
-Ironic is the provisioning engine that Metal3 uses to interact with hardware through BMC protocols. Deploy it using the Ironic Standalone Operator:
-
-```bash
-# Install Ironic Standalone Operator
-kubectl apply -k https://github.com/metal3-io/ironic-standalone-operator/config/default
-
-kubectl -n ironic-standalone-operator-system wait \
-  --for=condition=Available --timeout=300s \
-  deploy/ironic-standalone-operator-controller-manager
-```
-
-Create the Ironic deployment. Adjust the network settings to match your BMC network:
-
-```yaml
-# ironic.yaml
-apiVersion: metal3.io/v1alpha1
-kind: Ironic
-metadata:
-  name: ironic
-  namespace: baremetal-operator-system
-spec:
-  networking:
-    interface: eth0                       # Management interface on master nodes
-    ipAddress: 192.168.0.1               # Management IP of the node running Ironic
-    dhcp:
-      networkCIDR: 192.168.0.0/18        # Management network CIDR
-      rangeBegin: 192.168.10.1           # DHCP range for PXE boot (avoid conflicts)
-      rangeEnd: 192.168.10.254
-  databaseRef:
-    name: ironic-mariadb
-    namespace: baremetal-operator-system
-```
-
-```bash
-kubectl create ns baremetal-operator-system
-kubectl apply -f ironic.yaml
-```
-
-:::warning PXE compared with Virtual Media
-If your qualified hardware supports **Redfish Virtual Media**, you can skip the PXE DHCP configuration. Virtual Media mounts the boot ISO directly through BMC, avoiding PXE network complexity. Use BMC addresses like `redfish-virtualmedia://192.168.1.101/redfish/v1/Systems/1` in your BareMetalHost specs.
-:::
-
-### 1.3 Verify Metal3 stack
+### 1.4 Verify Metal3 stack
 
 ```bash
 # Check all Metal3 components are running
@@ -203,31 +242,68 @@ kubectl api-resources | grep metal3
 ## Phase 2: prepare the worker OS image
 
 Metal3 provisions servers by writing a disk image. This image must contain:
-- **Ubuntu 24.04 LTS** base system
+- **Ubuntu 26.04 LTS** base system. The Ceph profile of Kube-DC needs Linux 7.0 or later. See the [Installation guide](installation-guide.md#phase-1-server-preparation)
+- **`linux-generic` and `linux-firmware`**. The cloud image has a virtual-machine kernel and no NIC firmware
+- **A generic initramfs** that contains the storage driver of the server
 - **RKE2 agent** binaries (pre-installed but not started)
 - **cloud-init** for first-boot configuration (network, hostname, cluster join)
 - **Kernel modules** required by Kube-OVN (`openvswitch`, `nf_conntrack`)
 
 ### 2.1 Build the image
 
-Use a tool like [image-builder](https://github.com/kubernetes-sigs/image-builder) or create a custom image with Packer:
+Use a tool like [image-builder](https://github.com/kubernetes-sigs/image-builder), or customize the Ubuntu cloud image with `virt-customize` (libguestfs).
+
+Ubuntu 26.04 builds its initramfs with dracut. A kernel that you install inside
+the build VM gets a host-only initramfs without the RAID driver of the server.
+Write the dracut configuration first:
 
 ```bash
-# Example: Download base Ubuntu 24.04 cloud image and customize
-wget https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+cat > 90-generic.conf <<'EOF'
+hostonly="no"
+add_drivers+=" megaraid_sas mpt3sas ahci nvme sd_mod "
+EOF
+```
 
-# Customize with virt-customize (libguestfs)
-virt-customize -a noble-server-cloudimg-amd64.img \
-  --install curl,iptables,linux-headers-generic,nfs-common,open-iscsi \
+Then download the image, verify it, and customize it. Run the commands as one
+script in an empty directory:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail   # Stop at the first failed command, so that a failed verification stops the build
+
+# Download the Ubuntu 26.04 cloud image and verify it against the signed checksum file
+URL=https://cloud-images.ubuntu.com/resolute/current
+wget $URL/resolute-server-cloudimg-amd64.img $URL/SHA256SUMS $URL/SHA256SUMS.gpg
+gpgv --keyring /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg SHA256SUMS.gpg SHA256SUMS
+grep 'resolute-server-cloudimg-amd64.img$' SHA256SUMS | sha256sum -c -
+
+# Give the root file system space for the kernel and the firmware
+qemu-img resize resolute-server-cloudimg-amd64.img 12G
+virt-customize -a resolute-server-cloudimg-amd64.img --no-network \
+  --run-command 'growpart /dev/sda 1 && resize2fs /dev/sda1'
+
+# Customize. The dracut configuration must be in place before the kernel installs
+virt-customize -a resolute-server-cloudimg-amd64.img \
+  --mkdir /etc/dracut.conf.d \
+  --copy-in 90-generic.conf:/etc/dracut.conf.d \
+  --install curl,iptables,linux-generic,linux-firmware,nfs-common,open-iscsi \
   --run-command 'curl -sfL https://get.rke2.io | INSTALL_RKE2_VERSION=v1.35.9+rke2r1 INSTALL_RKE2_TYPE=agent sh -' \
   --run-command 'systemctl enable rke2-agent.service' \
-  --run-command 'echo nf_conntrack >> /etc/modules' \
-  --run-command 'echo "fs.inotify.max_user_watches=1524288" >> /etc/sysctl.conf' \
-  --run-command 'echo "fs.inotify.max_user_instances=4024" >> /etc/sysctl.conf' \
-  --run-command 'echo "net.ipv4.ip_forward=1" >> /etc/sysctl.conf' \
-  --run-command 'systemctl disable systemd-resolved' \
-  --run-command 'rm -f /etc/resolv.conf && echo -e "nameserver 8.8.8.8\nnameserver 8.8.4.4" > /etc/resolv.conf'
+  --write /etc/modules-load.d/kube-dc.conf:'nf_conntrack' \
+  --run-command 'echo "fs.inotify.max_user_watches=1524288" >> /etc/sysctl.d/99-kube-dc.conf' \
+  --run-command 'echo "fs.inotify.max_user_instances=4024" >> /etc/sysctl.d/99-kube-dc.conf' \
+  --run-command 'echo "net.ipv4.ip_forward=1" >> /etc/sysctl.d/99-kube-dc.conf' \
+  --run-command 'dracut --force --regenerate-all' \
+  --run-command 'truncate -s 0 /etc/machine-id && cloud-init clean --logs --seed'
 ```
+
+Use the RKE2 version of the running cluster in `INSTALL_RKE2_VERSION`.
+
+Do not replace `/etc/resolv.conf` and do not disable `systemd-resolved` in the
+image. The node must use the resolvers from its network data, because the
+platform domain must resolve from every node. For the reasons behind each
+image change, see
+[Prepare the server image](provision-bare-metal-servers-metal3.md#prepare-the-server-image).
 
 ### 2.2 Host the image
 
@@ -235,10 +311,10 @@ Make the image available over HTTP from a server reachable by Ironic:
 
 ```bash
 # Compute checksum
-sha256sum noble-server-cloudimg-amd64.img > noble-server-cloudimg-amd64.img.sha256sum
+sha256sum resolute-server-cloudimg-amd64.img > resolute-server-cloudimg-amd64.img.sha256sum
 
 # Serve via nginx, Apache, or any HTTP server
-# Example URL: http://192.168.0.1:8080/images/noble-server-cloudimg-amd64.img
+# Example URL: http://192.168.0.1:8080/images/resolute-server-cloudimg-amd64.img
 ```
 
 ---
@@ -277,6 +353,19 @@ kubectl apply -f bmh-secrets.yaml
 ```
 
 ### 3.2 Create BareMetalHost resources
+
+For a Dell iDRAC, use the address form
+`idrac-virtualmedia://<bmc-address>/redfish/v1/Systems/System.Embedded.1`,
+where `<bmc-address>` is the address of the iDRAC.
+
+:::danger Servers that can reach a SAN
+Do not use this example unchanged on a server whose HBA connects to a SAN.
+`automatedCleaningMode: metadata` erases the metadata of every disk that the
+ramdisk detects, SAN LUNs included. A `rootDeviceHints` entry with only a
+minimum size can select a SAN LUN as the root disk. Read
+[Protect SAN LUNs](provision-bare-metal-servers-metal3.md#protect-san-luns)
+before you enroll such a server.
+:::
 
 Register each server with its BMC address, boot MAC, and boot mode:
 
@@ -337,7 +426,7 @@ kubectl get bmh -n baremetal-operator-system -w
 
 After a BMH reaches `available`, Ironic has successfully:
 - Powered on the server through BMC
-- PXE-booted a ramdisk
+- Booted the IPA ramdisk
 - Collected hardware inventory (CPUs, RAM, disks, NICs with MAC addresses)
 - Powered the server back off
 
@@ -352,6 +441,17 @@ This shows every discovered NIC and disk, plus the CPU and the RAM. You need the
 ---
 
 ## Phase 4: configure the CAPI resources for worker provisioning
+
+:::warning The pool needs a Cluster object
+Every resource in this phase names the Cluster API cluster `kube-dc-mgmt`. A
+`MachineDeployment` works only if a `Cluster` object with that name, and its
+`Metal3Cluster`, exist in the same namespace. The `kube-dc` CLI installs the
+management cluster without Cluster API, so it does not create these objects,
+and this page does not create them. Create and test them in a non-production
+pool before you use this phase. If you do not need a pool that scales, join
+each provisioned server with the CLI. See
+[Add a server to the running cluster](provision-bare-metal-servers-metal3.md#add-a-server-to-the-running-cluster).
+:::
 
 ### 4.1 Create Metal3 IPAM pool
 
@@ -392,9 +492,9 @@ metadata:
 spec:
   clusterName: kube-dc-mgmt
   metaData:
-    strings:
-      - key: local-hostname
-        value: "{{ ds.meta_data.name }}"
+    objectNames:
+      - key: local-hostname               # The hostname is the name of the BareMetalHost
+        object: baremetalhost
   networkData:
     links:
       ethernets:
@@ -423,9 +523,12 @@ spec:
                 fromIPPool: worker-mgmt-pool
     services:
       dns:
-        - 8.8.8.8
-        - 8.8.4.4
+        - 192.168.0.253                   # A resolver that answers the platform names and internet names. Keep it outside the IP pool
 ```
+
+Use only resolvers that return the internal view of the platform domain. Do
+not add a public resolver as a second server. See
+[DNS on the nodes](provision-bare-metal-servers-metal3.md#dns-on-the-nodes).
 
 ```bash
 kubectl apply -f metal3datatemplate.yaml
@@ -448,8 +551,8 @@ spec:
   template:
     spec:
       image:
-        url: http://192.168.0.1:8080/images/noble-server-cloudimg-amd64.img
-        checksum: http://192.168.0.1:8080/images/noble-server-cloudimg-amd64.img.sha256sum
+        url: http://192.168.0.1:8080/images/resolute-server-cloudimg-amd64.img
+        checksum: http://192.168.0.1:8080/images/resolute-server-cloudimg-amd64.img.sha256sum
         checksumType: sha256
         format: qcow2
       dataTemplate:
@@ -475,19 +578,19 @@ metadata:
 type: Opaque
 stringData:
   userData: |
+    ## template: jinja
     #cloud-config
-    hostname: '{{ ds.meta_data.local-hostname }}'
+    hostname: '{{ ds.meta_data.local_hostname }}'
     manage_etc_hosts: true
 
     write_files:
       - path: /etc/rancher/rke2/config.yaml
         owner: root:root
-        permissions: '0644'
+        permissions: '0600'
         content: |
           token: <RKE2_JOIN_TOKEN>
           server: https://192.168.0.1:9345
           cni: none
-          node-ip: '{{ ds.meta_data.local-hostname }}'
 
       - path: /etc/sysctl.d/99-kube-dc.conf
         owner: root:root
@@ -500,14 +603,15 @@ stringData:
     runcmd:
       - sysctl --system
       - modprobe nf_conntrack
-      - echo "nf_conntrack" >> /etc/modules
-      - systemctl stop systemd-resolved || true
-      - systemctl disable systemd-resolved || true
-      - rm -f /etc/resolv.conf
-      - echo -e "nameserver 8.8.8.8\nnameserver 8.8.4.4" > /etc/resolv.conf
       - systemctl enable rke2-agent.service
       - systemctl start rke2-agent.service
 ```
+
+cloud-init renders the `{{ ... }}` expressions only when the first line of the
+user data is `## template: jinja`. In an expression, write a hyphen in a
+metadata key as an underscore: the key `local-hostname` is
+`ds.meta_data.local_hostname`. RKE2 detects the node IP from the management
+interface, which is the only interface with an address.
 
 :::warning Security
 Replace `<RKE2_JOIN_TOKEN>` with the actual token from `master-1`:
@@ -555,7 +659,7 @@ spec:
         apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
         kind: Metal3MachineTemplate
         name: worker-machine-template
-      version: v1.35.0
+      version: v1.35.9                    # The Kubernetes version of the RKE2 agent in the image
 ```
 
 ```bash
@@ -593,27 +697,12 @@ kubectl get bmh worker-1 -n baremetal-operator-system \
   -o jsonpath='{.status.hardware.nics[*].name}'
 ```
 
-Patch the ProviderNetwork:
-
-```yaml
-apiVersion: kubeovn.io/v1
-kind: ProviderNetwork
-metadata:
-  name: ext-cloud
-spec:
-  defaultInterface: eth1                  # Default trunk NIC (most nodes)
-  customInterfaces:
-    - interface: eno2                     # Override for workers with different NIC names
-      nodes:
-        - worker-1
-        - worker-2
-  autoCreateVlanSubinterfaces: true
-  preserveVlanInterfaces: true
-```
-
-```bash
-kubectl apply -f provider-network-patch.yaml
-```
+Do not apply a raw `ProviderNetwork` object. The fleet repository is the source
+of truth, and Flux reverts a direct change. Add the interface of each
+different node as a `customInterfaces` entry through the fleet, then commit and
+reconcile. See
+[Verify ProviderNetwork and custom NIC mapping](installation-guide.md#42-verify-providernetwork-and-custom-nic-mapping)
+for the patch.
 
 Verify all nodes (masters + workers) are ready in the ProviderNetwork:
 
@@ -801,7 +890,8 @@ CAPM3 will:
 
 - **Set `rootDeviceHints`** on BareMetalHosts to ensure the OS is installed on the correct disk, especially on servers with multiple drives
 - **Use `automatedCleaningMode: metadata`** to wipe partition tables between provisions without full disk erase (saves time)
-- For sensitive environments, use `automatedCleaningMode: disk` for full disk wipe
+- `automatedCleaningMode` accepts only `metadata` and `disabled`. For a full disk erase, use a separate procedure before you return the server to the pool
+- If a server can see SAN LUNs, cleaning erases them too. Hide the HBA from the ramdisk, pin the root disk, and disable cleaning on that server. See [Protect SAN LUNs](provision-bare-metal-servers-metal3.md#protect-san-luns)
 
 ### BMC security
 
@@ -812,7 +902,7 @@ CAPM3 will:
 ### Image management
 
 - **Pre-bake** RKE2 agent, kernel modules, and system packages into the OS image to reduce first-boot time
-- Maintain versioned images (for example, `ubuntu-24.04-rke2-v1.35.0.qcow2`) for reproducible deployments
+- Maintain versioned images (for example, `ubuntu-26.04-rke2-v1.35.9.qcow2`) for reproducible deployments
 - Host images on a local HTTP server inside the management network. A download from the internet during provisioning is slow and unreliable
 
 ### Node reuse
@@ -851,8 +941,9 @@ Common causes:
 ### BMH stuck in "inspecting"
 
 - The server failed to PXE boot. Check the BIOS boot order and the PXE NIC settings.
-- The Ironic ramdisk did not start. Check the Ironic logs: `kubectl logs -n baremetal-operator-system -l app=ironic`.
+- The Ironic ramdisk did not start. Check the Ironic logs: `kubectl logs -n baremetal-operator-system deploy/ironic-service -c ironic`.
 - The Virtual Media mount failed. Confirm that the BMC firmware supports the protocol.
+- The virtual media transfer is slower than the inspection timeout, the BIOS ignored the one-time boot, or the ramdisk has no network. See [Troubleshooting](provision-bare-metal-servers-metal3.md#troubleshooting) in the bastion provisioning guide.
 
 ### Worker node not joining the cluster
 
@@ -873,7 +964,7 @@ kubectl get pods -n kube-system -l app=kube-ovn-cni --field-selector spec.nodeNa
 kubectl logs -n kube-system -l app=kube-ovn-cni --field-selector spec.nodeName=worker-1
 ```
 
-Common cause: Worker's trunk NIC not matched in ProviderNetwork. Fix by adding a `customInterfaces` entry.
+Common cause: Worker's trunk NIC not matched in ProviderNetwork. Fix by adding a `customInterfaces` entry through the fleet. See [5.1](#51-update-providernetwork).
 
 ---
 

@@ -49,7 +49,10 @@ installation while any node reports an older kernel.
 
 ### 1.1 Provision servers
 
-Provision three servers with **Ubuntu 26.04 LTS**. Throughout this guide, we use:
+Provision three servers with **Ubuntu 26.04 LTS**. To install Ubuntu on
+bare-metal servers through their BMCs, see
+[Provision bare-metal servers with a Metal3 bastion](provision-bare-metal-servers-metal3.md).
+Throughout this guide, we use:
 
 | Hostname | Role | Management IP |
 |----------|------|---------------|
@@ -2176,14 +2179,16 @@ to render the running installation's source scope and enroll its first fee perio
 
 For direct node joins, use the [CLI procedure in §2.2](#22-add-worker-nodes-with-kube-dc-bootstrap-install---join-server) or the [manual procedure in §2.3.3](#233-join-worker-nodes-manually).
 
-**Automated provisioning with Metal3.** Metal3 uses the Cluster API bare-metal provider to PXE-boot and provision new servers automatically. This is ideal for large-scale deployments where servers are managed through IPMI/BMC. Metal3 handles:
+**Automated provisioning with Metal3.** Metal3 uses the Cluster API bare-metal provider to provision new servers through their BMCs, with PXE or virtual media. This is ideal for large-scale deployments where servers are managed through IPMI/BMC. Metal3 handles:
 
 - Hardware discovery and inventory through Ironic
-- PXE boot and OS provisioning
+- OS provisioning through PXE boot or virtual media
 - Automatic Kubernetes node joining
 - Lifecycle management (scale up/down, OS upgrades)
 
 For the complete guide, see [Metal3 Bare-Metal Worker Nodes](deploy-metal3-bare-metal-workers.md).
+To install the OS on one server through its BMC and then join it with the CLI, see
+[Add a server to the running cluster](provision-bare-metal-servers-metal3.md#add-a-server-to-the-running-cluster).
 
 ---
 

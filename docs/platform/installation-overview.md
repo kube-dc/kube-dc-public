@@ -169,6 +169,10 @@ Use `kube-dc bootstrap install` for RKE2 nodes, or adopt a compatible existing
 cluster through the documented adoption checks. Three server nodes are the
 reference HA control-plane profile, not a universal installer requirement.
 
+If the servers have no operating system yet, install it through their BMCs
+first. This is an advanced path. See
+[Provision bare-metal servers with a Metal3 bastion](provision-bare-metal-servers-metal3.md).
+
 ### 3. Bootstrap Kube-DC
 
 Install a pinned, checksummed CLI release and run
@@ -237,6 +241,7 @@ Enable these only after their prerequisites and recovery paths are understood:
 - [Rook Ceph object storage](deploy-rook-ceph-object-storage.md)
 - [Google SSO](sso-google-auth.md)
 - [Metal3 bare-metal workers](deploy-metal3-bare-metal-workers.md)
+- [Bare-metal server provisioning from a Metal3 bastion](provision-bare-metal-servers-metal3.md)
 - public external networking and delegated datacenter VLANs
 - GPU workload profiles
 - Stripe or WHMCS billing integration

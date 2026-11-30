@@ -14,6 +14,7 @@ const sidebars: SidebarsConfig = {
         'installer-network-layouts',
         'installation-storage-layout',
         'restricted-egress-operation',
+        'provision-bare-metal-servers-metal3',
       ],
     },
     {
