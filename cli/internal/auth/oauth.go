@@ -248,15 +248,39 @@ func CreateHTTPClient(caCert string, insecure bool) *http.Client {
 // RefreshToken uses a refresh token to get new access tokens
 func RefreshToken(keycloakURL, realm, clientID, refreshToken, caCert string, insecure bool) (*TokenResponse, error) {
 	tokenURL := fmt.Sprintf("%s/realms/%s/protocol/openid-connect/token", keycloakURL, realm)
+	return refreshWithClient(context.Background(), CreateHTTPClient(caCert, insecure), tokenURL, clientID, refreshToken)
+}
 
+// RefreshTokenVerified refreshes the session over verified HTTPS without following redirects.
+func RefreshTokenVerified(ctx context.Context, keycloakURL, realm, clientID, refreshToken, caCert string) (*TokenResponse, error) {
+	idp, err := url.Parse(keycloakURL)
+	if err != nil || idp.Scheme != "https" || idp.Hostname() == "" || idp.User != nil ||
+		idp.Opaque != "" || idp.RawQuery != "" || idp.ForceQuery || idp.Fragment != "" {
+		return nil, fmt.Errorf("the session's identity provider must use a verified HTTPS endpoint")
+	}
+	if realm == "" || realm == "." || realm == ".." || url.PathEscape(realm) != realm || strings.ContainsAny(realm, "/\\") {
+		return nil, fmt.Errorf("the session's identity provider realm is invalid")
+	}
+	tokenURL := idp.JoinPath("realms", realm, "protocol", "openid-connect", "token").String()
+	client := CreateHTTPClient(caCert, false)
+	defer client.CloseIdleConnections()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return refreshWithClient(ctx, client, tokenURL, clientID, refreshToken)
+}
+
+func refreshWithClient(ctx context.Context, client *http.Client, tokenURL, clientID, refreshToken string) (*TokenResponse, error) {
 	data := url.Values{
 		"grant_type":    {"refresh_token"},
 		"client_id":     {clientID},
 		"refresh_token": {refreshToken},
 	}
 
-	client := CreateHTTPClient(caCert, insecure)
-	resp, err := client.Post(tokenURL, "application/x-www-form-urlencoded", strings.NewReader(data.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(data.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

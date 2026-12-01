@@ -9,6 +9,10 @@ You need:
 - A running [virtual machine](creating-vm.md).
 - [CLI access](cli-kubeconfig.md) configured, for the `kubectl` and `virtctl` methods.
 
+If the VM's **Access** tab shows **Managed SSH enabled**, use the
+[managed SSH guide](managed-vm-ssh.md) for named browser SSH, personal keys,
+and the CLI certificate relay.
+
 ---
 
 ## Console access in the web interface

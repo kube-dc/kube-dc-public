@@ -365,6 +365,11 @@ verify recovery before claiming high availability.
 
 ### Preserve shared Gateway hostname ownership
 
+Once hostname claims are authoritative on the installation, each hostname is
+owned by one cluster-scoped `HostnameClaim`; see
+[Hostname claims](architecture-networking.md#hostname-claims). The reservation
+ledger below decides only until then.
+
 Service-generated HTTP, HTTPS, and TLS passthrough share an atomic hostname
 reservation ledger on the platform Gateway. Records bind namespace, Service name,
 and Service UID. Resource-version updates serialize exact and wildcard overlap
@@ -434,22 +439,36 @@ If a read fails during that check, the listener stays.
 
 ### Plan shared Gateway listener capacity
 
-The Gateway API schema permits at most 64 listeners on one Gateway. Count
-platform listeners, dynamic HTTPS listeners and dedicated restricted TLS
-listeners together. Tenant admission preflights allocation and the controller
-checks capacity again on every optimistic update retry. A full Gateway rejects
-a new listener with `platform Gateway listener capacity exhausted (64/64)`; it
-does not fall back to unrestricted forwarding. Admission does not reserve a
-slot, so a competing allocation can still fail during reconciliation.
+The Gateway API allows at most 64 listeners on one Gateway and 64 in one
+ListenerSet. HTTPS exposures and restricted TLS passthrough need a listener
+each; HTTP and unrestricted TLS passthrough share the platform's listeners.
+What this means for tenants depends on the installation's listener placement
+(see [Where tenant hostnames get their listener](architecture-networking.md#where-tenant-hostnames-get-their-listener)):
 
-Existing owned listeners can be edited at capacity; a mode change that allocates
-another listener can be rejected. Metadata updates,
-certificate renewal and exposure removal do not need another slot. Remove
-unused exposure through its owning Service and verify listener cleanup. Do not
-manually delete active listeners or their ownership annotations to free capacity.
-Automatic sharding is not implemented. Provide separately qualified Gateway
-capacity before onboarding more listener-based exposures; tenant-owned Gateways
-require their own admission and source-policy qualification. Do not fill the
+- With `listenerPlacement: gateway`, platform listeners and every tenant's
+  HTTPS and restricted TLS listeners share the 64 listeners of Gateway `eg`.
+- With `listenerPlacement: listenerset`, the listeners of organizations
+  placed in sets go into tenant ListenerSets, and the manager adds a set when
+  one is full. Those tenants are bounded by their organization's custom
+  hostname limit once hostname claims are authoritative, not by the Gateway. An organization not yet migrated still
+  takes Gateway listeners. Keep the Gateway itself and the fleet-owned
+  platform set below 64.
+
+The controller checks capacity on every optimistic update retry. When no
+listener is free, the exposure is not rejected and never falls back to
+unrestricted forwarding: the Service waits with route state `Waiting`, reason
+`ListenerSlot`, and is retried every minute. A full Gateway also gives the
+Service a `GatewayListenerCapacityExhausted` event and fires
+`KubeDcGatewayListenerCapacityExhausted`. `KubeDcGatewayListenerSlotsHigh`
+warns at 80% of the Gateway or a fleet-owned set; tenant sets are left out.
+
+Existing owned listeners can be edited at capacity. A change to restricted
+TLS withdraws the open route first and then waits like a new exposure. A
+change from HTTP to HTTPS keeps the HTTP route serving until the certificate
+and the new listener are ready, then switches the route. Metadata updates, certificate renewal
+and exposure removal do not need another slot. Remove unused exposure through
+its owning Service and verify listener cleanup. Do not manually delete active
+listeners or their ownership annotations to free capacity. Do not fill the
 shared live Gateway to test exhaustion.
 
 ### Qualify Floating IP restrictions

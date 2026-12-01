@@ -1,7 +1,9 @@
 package credential
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -128,80 +130,87 @@ func (p *Provider) LoadAndRefresh(server, realm string) (*config.Credentials, er
 	return p.loadAndRefresh(server, realm)
 }
 
+// LoadAndRefreshVerified loads the exact cached realm and requires verified
+// HTTPS without redirects when refreshing its access token.
+func (p *Provider) LoadAndRefreshVerified(ctx context.Context, server, realm string) (*config.Credentials, error) {
+	if realm == "" {
+		return nil, notLoggedInErr(server, realm)
+	}
+	return p.loadAndRefreshWith(server, realm, true, func(creds *config.Credentials) (*auth.TokenResponse, error) {
+		return auth.RefreshTokenVerified(ctx, creds.KeycloakURL, creds.Realm, creds.ClientID, creds.RefreshToken, creds.CACert)
+	})
+}
+
+// expiredLoadedHook runs after an expired access token was loaded and before
+// the lock is taken. Tests use it to hold several processes at exactly that
+// point, so that they are certain to contend.
+var expiredLoadedHook = func() {}
+
 func (p *Provider) loadAndRefresh(server, realm string) (*config.Credentials, error) {
+	return p.loadAndRefreshWith(server, realm, false, func(creds *config.Credentials) (*auth.TokenResponse, error) {
+		return auth.RefreshToken(creds.KeycloakURL, creds.Realm, creds.ClientID, creds.RefreshToken, creds.CACert, creds.Insecure)
+	})
+}
+
+func (p *Provider) loadAndRefreshWith(server, realm string, exactIdentity bool, refresh func(*config.Credentials) (*auth.TokenResponse, error)) (*config.Credentials, error) {
+	matches := func(creds *config.Credentials) bool {
+		return !exactIdentity || creds.Server == server && creds.Realm == realm
+	}
 	creds, err := p.credMgr.LoadForRealm(server, realm)
-	if err != nil {
+	if err != nil || !matches(creds) {
 		return nil, notLoggedInErr(server, realm)
 	}
 	if creds.IsAccessTokenValid() {
 		return creds, nil
 	}
-	if creds.RefreshToken == "" {
-		return nil, fmt.Errorf("session expired (no refresh token). Run: %s", reloginCmd(server, creds.Realm))
-	}
-	newTokens, err := auth.RefreshToken(
-		creds.KeycloakURL,
-		creds.Realm,
-		creds.ClientID,
-		creds.RefreshToken,
-		creds.CACert,
-		creds.Insecure,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("session expired. Run: %s", reloginCmd(server, creds.Realm))
-	}
-	claims, err := jwt.ParseToken(newTokens.AccessToken)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse token: %w", err)
-	}
-	creds.AccessToken = newTokens.AccessToken
-	creds.RefreshToken = newTokens.RefreshToken
-	creds.AccessTokenExpiry = claims.ExpiryTime()
-	if newTokens.RefreshExpiresIn <= 0 {
-		creds.RefreshTokenExpiry = time.Now().Add(30 * 24 * time.Hour)
-	} else {
-		creds.RefreshTokenExpiry = time.Now().Add(time.Duration(newTokens.RefreshExpiresIn) * time.Second)
-	}
-	if newTokens.IDToken != "" {
-		creds.IDToken = newTokens.IDToken
-	}
-	creds.User.Email = claims.Email
-	creds.User.Org = claims.Org
-	creds.User.Groups = claims.Groups
-	creds.User.Namespaces = claims.Namespaces
-	if err := p.credMgr.Save(creds); err != nil {
-		// Log + continue: we still have a valid token in memory.
-		fmt.Printf("Warning: failed to cache refreshed credentials: %v\n", err)
-	}
-	return creds, nil
-}
 
-func (p *Provider) getCredential(server, realm string) (*ExecCredential, error) {
-	creds, err := p.credMgr.LoadForRealm(server, realm)
-	if err != nil {
-		return nil, notLoggedInErr(server, realm)
+	// The access token has expired. kubectl starts this plugin once per
+	// invocation, so several processes commonly get here together, each holding
+	// the same refresh token. Take turns: whoever is first refreshes and saves,
+	// and the others find a fresh access token when they look again, without a
+	// token request of their own. Without this an identity provider that
+	// rotates refresh tokens rejects every request but the first, and those
+	// processes would report an expired session that is in fact alive.
+	//
+	// On a filesystem that cannot lock at all the refresh goes ahead unlocked,
+	// as it did before the lock existed. When the lock exists but another
+	// process still holds it after the wait, this process does not refresh:
+	// presenting the refresh token beside the holder is exactly what the lock
+	// is there to stop.
+	expiredLoadedHook()
+	// Look again under the identity that was loaded, not the one that was
+	// asked for. A context written before contexts named a realm asks for
+	// none and is served from the legacy file, but Save writes the file of
+	// the realm stored inside it; reloading by that realm is what finds the
+	// refresh another process just saved there.
+	pinned := realm
+	if creds.Realm != "" {
+		pinned = creds.Realm
+	}
+	release, lockErr := p.credMgr.Lock(creds)
+	if lockErr == nil {
+		defer release()
+	}
+	if lockErr == nil || errors.Is(lockErr, config.ErrLockBusy) {
+		creds, err = p.credMgr.LoadForRealm(server, pinned)
+		if err != nil || !matches(creds) {
+			// Logged out while we waited.
+			return nil, notLoggedInErr(server, realm)
+		}
+		if creds.IsAccessTokenValid() {
+			return creds, nil
+		}
+	}
+	if errors.Is(lockErr, config.ErrLockBusy) {
+		return nil, fmt.Errorf("another kube-dc process is still refreshing this session and has not finished. Try again; if a kube-dc or kubectl command is suspended, resume or stop it first")
 	}
 
-	// Check if access token is still valid
-	if creds.IsAccessTokenValid() {
-		return p.buildExecCredential(creds.AccessToken, creds.AccessTokenExpiry), nil
-	}
-
-	// Access token expired, try to refresh
 	// Always try to refresh - let Keycloak be the source of truth for token validity
 	if creds.RefreshToken == "" {
 		return nil, fmt.Errorf("session expired (no refresh token). Run: %s", reloginCmd(server, creds.Realm))
 	}
-
-	// Refresh the token
-	newTokens, err := auth.RefreshToken(
-		creds.KeycloakURL,
-		creds.Realm,
-		creds.ClientID,
-		creds.RefreshToken,
-		creds.CACert,
-		creds.Insecure,
-	)
+	usedRefreshToken := creds.RefreshToken
+	newTokens, err := refresh(creds)
 	if err != nil {
 		return nil, fmt.Errorf("session expired. Run: %s", reloginCmd(server, creds.Realm))
 	}
@@ -233,11 +242,32 @@ func (p *Provider) getCredential(server, realm string) (*ExecCredential, error) 
 	creds.User.Groups = claims.Groups
 	creds.User.Namespaces = claims.Namespaces
 
-	if err := p.credMgr.Save(creds); err != nil {
-		// Log warning but don't fail - we still have a valid token
-		fmt.Printf("Warning: failed to cache refreshed credentials: %v\n", err)
+	current, saved, err := p.credMgr.SaveRefreshed(creds, usedRefreshToken)
+	switch {
+	case err != nil:
+		// Warn but don't fail - we still have a valid token in memory. The
+		// warning goes to stderr: kubectl parses this plugin's stdout as the
+		// ExecCredential, and a stray line there fails the whole command.
+		fmt.Fprintf(os.Stderr, "Warning: failed to cache refreshed credentials: %v\n", err)
+	case current == nil || !matches(current):
+		// A logout removed the credentials while the token request was out.
+		// It wins: nothing is written back and this command is logged out.
+		return nil, notLoggedInErr(server, realm)
+	case !saved:
+		// A login stored other credentials meanwhile. They win.
+		if current.IsAccessTokenValid() {
+			return current, nil
+		}
+		return nil, fmt.Errorf("the stored session changed while it was being refreshed. Try again")
 	}
+	return creds, nil
+}
 
+func (p *Provider) getCredential(server, realm string) (*ExecCredential, error) {
+	creds, err := p.loadAndRefresh(server, realm)
+	if err != nil {
+		return nil, err
+	}
 	return p.buildExecCredential(creds.AccessToken, creds.AccessTokenExpiry), nil
 }
 

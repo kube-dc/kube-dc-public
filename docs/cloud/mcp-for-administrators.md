@@ -137,17 +137,18 @@ Tools carry MCP annotations, so apps ask the person before a destructive one.
 | `rollout_status` | read | Whether an app is live: ready, progressing or failed with the reason, its pods, recent log lines of a failing pod and its HTTPS URL. |
 | `list_secrets` | read | The project's managed secrets: type, key names (never values), which apps use each one, and its console page. |
 | `create_project` | write | Creates a project. |
-| `create_vm` | write | Creates a VM, with the console's own checks (image, quota, storage). |
+| `create_vm` | write | Creates a Project-key VM through the compatibility flow, with image, quota and storage checks. |
+| `vm_ssh` | write | Discovers approved managed roots, creates a persistent VM, shows the caller’s named access, and lists, registers, attaches or detaches their public keys. Available in full sessions. |
 | `vm_power` | destructive | Starts, stops or restarts a VM. |
 | `create_floating_ip` | write | Gives a VM a floating IP. |
 | `create_external_ip` | write | Reserves an external IP. |
 | `expose_vm` | write | Opens TCP/UDP ports of a VM through a load balancer. |
 | `create_disk` | write | Creates a data disk. |
-| `attach_disk` | write | Attaches a disk to a VM. |
+| `attach_disk` | write | Attaches a disk to a VM: hot-plugged while it runs, except a Filesystem-mode volume that is not a DataVolume, which is added for the next start. |
 | `detach_disk` | destructive | Detaches a data disk from a VM. |
 | `restore_snapshot` | write | Restores a snapshot to a new disk. |
 | `create_bucket` | write | Creates an object storage bucket. |
-| `create_managed_service` | write | Orders a managed database, cache or queue: the first call returns the price, the second (after the person saw it and chose what deleting the service later does with its data) creates it and delivers its credentials to a Secret. |
+| `create_managed_service` | write | Orders a managed database, cache or queue: the first call asks for a price quote and returns the price, or says why the plan has no upfront price (many plans are billed from measured usage), the second (after the person saw it and chose what deleting the service later does with its data) creates it and delivers its credentials to a Secret. |
 | `create_secret` | write | Creates a managed secret for an app: either a generated value nobody sees, or an empty secret whose values the person types on its console page. Values never pass through the agent. |
 | `deploy_app` | write | Creates or changes an app (an [Application](applications.md), which generates the Deployment and Service, where the installation creates them for new apps; else the Deployment and Service directly), from an image or built from GitHub on every push, with an HTTPS hostname when public, optionally on the person's own domain. Called again with a new image it ships a new version; an app built from GitHub builds again when its build settings change or with `buildNow`, and can build a preview for every pull request, with its own database. A release command can run before each new version takes traffic. Without a port it runs a worker (no Service); it can also autoscale on CPU, mount a persistent volume, deploy a temporary app under its own name (`previewHours` makes the platform remove the named app after that many hours; it does not copy an existing app), and pause or resume builds and rollouts of an Application (`suspend`). |
 | `run_job` | write | Runs a command once (a seed, a backfill) with an app's image, variables and secrets, or with an image. |
@@ -167,6 +168,8 @@ Tools carry MCP annotations, so apps ask the person before a destructive one.
 | `create_snapshot` | write | Takes a snapshot of a disk, with the snapshot class of its storage class. |
 | `backup_service` | write | Takes a backup of a managed service now, besides its scheduled backups. |
 | `restore_backup` | write | Restores a completed managed-service backup into a new service, for PostgreSQL optionally to a point in time. The original is not changed. |
+
+Use `vm_ssh` with an optional top-level `project` and a `request` object containing `action` and its fields. The result has `action` and `data`. The `detach-key` action can end authorization for fresh key sign-ins. [Managed SSH action workflow](../platform/managed-vm-ssh.md#create-and-connect-through-hosted-mcp)
 
 Read-only sessions offer only the read tools above, plus `query`, which runs
 a short read-only script over the read tools to combine several reads in one

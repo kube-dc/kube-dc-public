@@ -230,10 +230,22 @@ when it is no longer needed.
 
 Most TLS use is for HTTPS / mTLS endpoints reached through the
 [Service exposure](service-exposure.md) layer. Set
-`service.nlb.kube-dc.com/expose-route: "https"` on a LoadBalancer Service; the
+`service.nlb.kube-dc.com/expose-route: "https"` on a ClusterIP Service; the
 platform issues the certificate. The route controller creates
 and owns a cert-manager `Certificate`; it does not create a
 `ManagedCertificate`. See the exposure guide for the complete route workflow.
+
+While that certificate is issued, the Service's
+`service.nlb.kube-dc.com/route-state` annotation reads `Waiting` with reason
+`Certificate`, and the hostname is published by itself once the certificate is
+ready. A new certificate can wait longer than usual: the platform can pace the
+orders it sends to the public certificate authority, so that one organization
+cannot use up the issuance limits everyone shares. Renewals of certificates
+close to expiry are never held. A hostname that is refused instead (`Refused`,
+for example `HostnameLimit` when your organization has used all of its custom
+hostnames) gets no certificate until the refusal is resolved. See
+[Check whether a hostname is published](service-exposure.md#check-whether-a-hostname-is-published)
+and [Custom hostname limit](service-exposure.md#custom-hostname-limit).
 
 Direct ManagedCertificate use is for cases where you need:
 

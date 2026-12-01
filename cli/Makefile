@@ -3,7 +3,7 @@ COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 DATE ?= $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 
-.PHONY: build install clean test test-ssh-e2e test-ssh-harness test-all release-snapshot
+.PHONY: build install clean test test-ssh-e2e test-ssh-harness test-all release-snapshot engine-protocol
 
 build:
 	@echo "Building kube-dc $(VERSION)..."
@@ -35,6 +35,11 @@ test-ssh-e2e: test-ssh-harness
 # teardown while leaking a process makes every other gate untrustworthy.
 test-ssh-harness:
 	../hack/ssh-e2e-harness.sh selftest
+
+# Regenerate the engine protocol's JSON Schema and TypeScript from its Go types
+# (internal/engine/protocol). `make test` fails while they are out of date.
+engine-protocol:
+	KUBE_DC_UPDATE_ENGINE_PROTOCOL=1 go test ./internal/engine/protocol/schemagen -run TestGeneratedFilesAreCurrent -count=1
 
 # Everything a change to this module should pass before review.
 test-all: test test-ssh-e2e

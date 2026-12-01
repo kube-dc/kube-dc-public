@@ -47,7 +47,7 @@ const (
 //  4. Merge a single new context into ~/.kube/config via
 //     kubeconfig.AddKubeDCContext with Realm=master so the exec plugin
 //     loads the right cache entry on each kubectl invocation.
-func runAdminLogin(ctx context.Context, domain, caCertFile string, insecure, deviceCode bool) error {
+func runAdminLogin(ctx context.Context, guard *loginGuard, domain, caCertFile string, insecure, deviceCode bool, execCommand string) error {
 	if domain == "" {
 		return fmt.Errorf("--domain is required for --admin login")
 	}
@@ -130,11 +130,6 @@ func runAdminLogin(ctx context.Context, domain, caCertFile string, insecure, dev
 		CACert:   caCertPEM,
 		Insecure: insecure,
 	}
-	if err := credMgr.Save(creds); err != nil {
-		return fmt.Errorf("failed to save admin credentials: %w", err)
-	}
-	fmt.Printf("  Cached:   ~/.kube-dc/credentials/ (realm=%s)\n", adminRealm)
-
 	// Write a single cluster-scope context into ~/.kube/config. Naming
 	// stays consistent with tenant contexts (kube-dc/<domain>/...) so
 	// kubectx and the future bootstrap-context TUI can list them
@@ -146,7 +141,8 @@ func runAdminLogin(ctx context.Context, domain, caCertFile string, insecure, dev
 	// us once when an `export KUBECONFIG=...cloud_kubeconfig_tunnel`
 	// from a fleet bootstrap step leaked into a follow-up
 	// `kube-dc login --admin`. Surface the destination explicitly so
-	// the operator can confirm or abort.
+	// the operator can confirm or abort. It is asked before anything is
+	// stored, so a "no" or a Ctrl+C here leaves both files as they were.
 	if err := warnIfNonDefaultKubeconfig(); err != nil {
 		return err
 	}
@@ -154,24 +150,13 @@ func runAdminLogin(ctx context.Context, domain, caCertFile string, insecure, dev
 	if err != nil {
 		return fmt.Errorf("init kubeconfig manager: %w", err)
 	}
-	contextName := fmt.Sprintf("kube-dc/%s/admin", domain)
-	clusterName := fmt.Sprintf("kube-dc-%s-admin", domain)
-	userName := fmt.Sprintf("kube-dc-admin@%s", domain)
-
-	if err := kubeMgr.AddKubeDCContext(kubeconfig.AddContextParams{
-		Server:      server,
-		ClusterName: clusterName,
-		UserName:    userName,
-		ContextName: contextName,
-		// No Namespace: admin is cluster-scoped.
-		CACert:      apiCACert.CACert,
-		UseSystemCA: apiCACert.UseSystemCA,
-		Insecure:    insecure,
-		SetCurrent:  true,
-		Realm:       adminRealm, // exec plugin will use --realm master
-	}); err != nil {
-		return fmt.Errorf("failed to update kubeconfig: %w", err)
+	params := adminContextParams(domain, server, apiCACert.CACert, apiCACert.UseSystemCA, insecure, execCommand)
+	contextName := params.ContextName
+	// The sign-in and the context are stored together (login_save.go).
+	if err := storeLogin(guard, credMgr, creds, kubeMgr, []kubeconfig.AddContextParams{params}); err != nil {
+		return err
 	}
+	fmt.Printf("  Cached:   ~/.kube-dc/credentials/ (realm=%s)\n", adminRealm)
 
 	fmt.Println("  Kubeconfig updated in ~/.kube/config")
 	fmt.Println()
@@ -203,4 +188,23 @@ func hasAdminGroup(groups []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// adminContextParams is the platform-admin context: one cluster-scoped context
+// named kube-dc/<domain>/admin, pinned to the master realm, with the credential
+// plugin command (--exec-command, "" for kube-dc through PATH).
+func adminContextParams(domain, server, caCertPEM string, useSystemCA, insecure bool, execCommand string) kubeconfig.AddContextParams {
+	return kubeconfig.AddContextParams{
+		Server:      server,
+		ClusterName: fmt.Sprintf("kube-dc-%s-admin", domain),
+		UserName:    fmt.Sprintf("kube-dc-admin@%s", domain),
+		ContextName: fmt.Sprintf("kube-dc/%s/admin", domain),
+		// No Namespace: admin is cluster-scoped.
+		CACert:      caCertPEM,
+		UseSystemCA: useSystemCA,
+		Insecure:    insecure,
+		SetCurrent:  true,
+		Realm:       adminRealm, // exec plugin will use --realm master
+		ExecCommand: execCommand,
+	}
 }

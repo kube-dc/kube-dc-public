@@ -5,6 +5,7 @@ package config
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 )
@@ -53,8 +54,19 @@ func LoadEnv(path string) (*Env, error) {
 	}
 	defer f.Close()
 
-	e := &Env{Path: path, index: map[string]int{}}
-	sc := bufio.NewScanner(f)
+	e, err := ParseEnv(f)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	e.Path = path
+	return e, nil
+}
+
+// ParseEnv reads cluster-config.env text from r, as LoadEnv reads a file: the
+// one parser of the format. A line may end with CRLF; the CR is not kept.
+func ParseEnv(r io.Reader) (*Env, error) {
+	e := &Env{index: map[string]int{}}
+	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
 		line := sc.Text()
@@ -78,9 +90,48 @@ func LoadEnv(path string) (*Env, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, err
 	}
 	return e, nil
+}
+
+// Clone returns a copy of e that shares nothing with it.
+func (e *Env) Clone() *Env {
+	c := &Env{Path: e.Path, lines: append([]envLine(nil), e.lines...), index: make(map[string]int, len(e.index))}
+	for k, i := range e.index {
+		c.index[k] = i
+	}
+	return c
+}
+
+// Pair is one KEY=value line.
+type Pair struct {
+	Key, Value string
+}
+
+// Pairs returns every KEY=value line in order, a key that appears twice
+// included: AsMap and Get see only its last line.
+func (e *Env) Pairs() []Pair {
+	var out []Pair
+	for _, l := range e.lines {
+		if l.kind == lineKV {
+			out = append(out, Pair{Key: l.key, Value: l.value})
+		}
+	}
+	return out
+}
+
+// Comments returns every line that is not a KEY=value line or blank, as it
+// was read: comments, and lines without an equals sign, which the parser
+// keeps as comments.
+func (e *Env) Comments() []string {
+	var out []string
+	for _, l := range e.lines {
+		if l.kind == lineComment {
+			out = append(out, l.raw)
+		}
+	}
+	return out
 }
 
 // Get returns the value for key and whether it was set.
@@ -158,6 +209,50 @@ func (e *Env) Set(key, value string) {
 		raw:   key + "=" + value,
 	})
 	e.index[key] = len(e.lines) - 1
+}
+
+// Delete removes every KEY=value line of key, so that no earlier line of the
+// same key takes its place. Comments and blank lines stay where they are.
+func (e *Env) Delete(key string) {
+	if _, ok := e.index[key]; !ok {
+		return
+	}
+	kept := e.lines[:0:0]
+	for _, l := range e.lines {
+		if l.kind != lineKV || l.key != key {
+			kept = append(kept, l)
+		}
+	}
+	e.lines = kept
+	e.index = make(map[string]int, len(e.index))
+	for i, l := range e.lines {
+		if l.kind == lineKV {
+			e.index[l.key] = i
+		}
+	}
+}
+
+// SetSingle is Set for a key the file may hold on several lines: the last
+// line, the one that is read, is rewritten in place, and the others are
+// removed.
+func (e *Env) SetSingle(key, value string) {
+	if last, ok := e.index[key]; ok {
+		kept := e.lines[:0:0]
+		for i, l := range e.lines {
+			if l.kind == lineKV && l.key == key && i != last {
+				continue
+			}
+			kept = append(kept, l)
+		}
+		e.lines = kept
+		e.index = make(map[string]int, len(e.index))
+		for i, l := range e.lines {
+			if l.kind == lineKV {
+				e.index[l.key] = i
+			}
+		}
+	}
+	e.Set(key, value)
 }
 
 // AppendComment appends a comment line. Used by M4-T10 to mark
@@ -278,5 +373,17 @@ func (e *Env) Render() string {
 		b.WriteByte('\n')
 	}
 
+	return b.String()
+}
+
+// RenderVerbatim is Render with every line that Set did not write kept as it
+// was read: quotes, spacing and all. A line Set wrote is KEY=value, as in
+// Render. Lines end with LF.
+func (e *Env) RenderVerbatim() string {
+	var b strings.Builder
+	for _, l := range e.lines {
+		b.WriteString(l.raw)
+		b.WriteByte('\n')
+	}
 	return b.String()
 }

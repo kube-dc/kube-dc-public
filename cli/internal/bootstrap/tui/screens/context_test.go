@@ -52,6 +52,26 @@ func TestClassifyContext(t *testing.T) {
 			wantID:  IdentityTenant, wantRealm: "shalb",
 		},
 		{
+			name:    "tenant login with an absolute plugin command (login --exec-command, Kube-DC Desktop)",
+			ctxName: "kube-dc/stage.kube-dc.com/shalb/dev",
+			cluster: kubeconfig.Cluster{Server: "https://kube-api.stage.kube-dc.com:6443"},
+			user: kubeconfig.User{Exec: &kubeconfig.ExecConfig{
+				Command: "/Users/some one/Library/Application Support/Kube-DC Desktop/bin/kube-dc",
+				Args:    []string{"credential", "--server", "https://kube-api.stage.kube-dc.com:6443", "--realm", "shalb"},
+			}},
+			wantID: IdentityTenant, wantRealm: "shalb",
+		},
+		{
+			name:    "admin login with a Windows plugin path",
+			ctxName: "kube-dc/kube-dc.cloud/admin",
+			cluster: kubeconfig.Cluster{Server: "https://kube-api.kube-dc.cloud:6443"},
+			user: kubeconfig.User{Exec: &kubeconfig.ExecConfig{
+				Command: `C:\Users\a b\AppData\Roaming\Kube-DC Desktop\bin\kube-dc.exe`,
+				Args:    []string{"credential", "--server", "https://kube-api.kube-dc.cloud:6443", "--realm", "master"},
+			}},
+			wantID: IdentityAdmin, wantRealm: "master",
+		},
+		{
 			name:    "tenant new realm-aware login",
 			ctxName: "kube-dc/stage.kube-dc.com/shalb/dev",
 			cluster: kubeconfig.Cluster{Server: "https://kube-api.stage.kube-dc.com:6443"},

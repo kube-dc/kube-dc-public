@@ -225,15 +225,14 @@ func TestWriteVMStorage_SharedRBD_DefaultGolden(t *testing.T) {
 	}
 }
 
-func TestWriteVMStorage_LiveMigration_FailsClosed(t *testing.T) {
+func TestWriteVMStorage_LiveMigrationSkipsFilesystem(t *testing.T) {
 	repo := seedScaffold(t, "east1")
-	seedGoldenCatalog(t, repo, "debian-12")
 	err := WriteVMStorage(repo, "east1", VMStorageSpec{Mode: VMStorageSharedRBDLiveMigration}, nil)
-	if err == nil {
-		t.Fatal("shared-rbd-live-migration must fail closed at scaffold time (runtime egress + Block catalog unknown)")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, statErr := os.Stat(filepath.Join(repo, "clusters", "east1", "rbd-vm.yaml")); !os.IsNotExist(statErr) {
-		t.Error("a live-migration failure must not leave a partial rbd-vm.yaml")
+	if _, err := os.Stat(filepath.Join(repo, "clusters", "east1", "rbd-vm.yaml")); !os.IsNotExist(err) {
+		t.Fatal("Block mode should use its own overlay")
 	}
 }
 
@@ -302,7 +301,8 @@ func TestVMStorageCrossFlag(t *testing.T) {
 		{"local always OK", func(o *InitOptions) { o.VMStorageMode = VMStorageLocal }, ""},
 		{"shared-rbd needs rook (disabled fails)", func(o *InitOptions) { o.VMStorageMode = VMStorageSharedRBD }, "rbd-pool"},
 		{"shared-rbd with rook-ceph-local OK", func(o *InitOptions) { rook(o); o.VMStorageMode = VMStorageSharedRBD }, ""},
-		{"live-migration fails closed even with rook", func(o *InitOptions) { rook(o); o.VMStorageMode = VMStorageSharedRBDLiveMigration }, "installer-scaffoldable"},
+		{"live migration with rook", func(o *InitOptions) { rook(o); o.VMStorageMode = VMStorageSharedRBDLiveMigration }, ""},
+		{"live migration needs KubeVirt", func(o *InitOptions) { rook(o); o.VMStorageMode = VMStorageSharedRBDLiveMigration; o.NoKubeVirt = true }, "KubeVirt-eligible"},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -358,9 +358,12 @@ func TestVMStorage_ConfigRoundTrip(t *testing.T) {
 	}
 }
 
-func TestVMStorage_ConfigRoundTrip_LocalOmitted(t *testing.T) {
-	// local (the default) must NOT emit VM keys — omitting them reproduces it.
-	for _, mode := range []VMStorageMode{"", VMStorageLocal} {
+func TestVMStorage_ConfigRoundTrip_LocalOptOut(t *testing.T) {
+	m := ExportMap(&InitOptions{VMStorageMode: VMStorageLocal})
+	if m[KeyVMStorageMode] != "local" {
+		t.Fatalf("local fallback was lost during export: %v", m)
+	}
+	for _, mode := range []VMStorageMode{"", VMStorageAuto} {
 		m := ExportMap(&InitOptions{VMStorageMode: mode})
 		if _, ok := m[KeyVMStorageMode]; ok {
 			t.Errorf("mode %q must not export %s", mode, KeyVMStorageMode)

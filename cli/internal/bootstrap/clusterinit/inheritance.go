@@ -207,6 +207,21 @@ func InheritFromSiblings(siblings []SiblingCluster) InheritanceResult {
 		}
 	}
 
+	// KUBE_DC_VERSION and KUBE_DC_CRDS_DIGEST are one unit: the digest is the
+	// CRD artifact of that chart version. Take it from the sibling the version
+	// comes from, or not at all; a newer sibling's digest with an older
+	// sibling's version would install one chart with another's CRDs.
+	delete(out, crdDigestKey)
+	for _, s := range ordered {
+		if _, ok := s.Env[crdVersionKey]; !ok {
+			continue
+		}
+		if d, ok := s.Env[crdDigestKey]; ok {
+			out[crdDigestKey] = stripInlineComment(d)
+		}
+		break
+	}
+
 	return InheritanceResult{
 		Defaults:     out,
 		TemplateName: template.Name,

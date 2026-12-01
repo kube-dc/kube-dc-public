@@ -144,8 +144,10 @@ func LoadDNS01Cloudflare(mode, domain, zone, tokenFile, tokenEnv string) (*DNS01
 	fromFile := tokenFile != ""
 	switch {
 	case tokenFile != "":
-		b, err := os.ReadFile(tokenFile)
-		if err != nil {
+		b, err := readInputFile(tokenFile, "the Cloudflare API token file (--dns01-cloudflare-api-token-file)", MaxSolverSecretBytes)
+		if isTooLarge(err) {
+			return nil, err
+		} else if err != nil {
 			// Never echo the path: an operator who pastes the TOKEN where the
 			// path belongs would otherwise see it in stderr / CI logs
 			// (codex review 2026-08-31, P2).

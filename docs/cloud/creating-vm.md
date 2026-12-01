@@ -22,6 +22,14 @@ Kube-DC virtualization uses [KubeVirt](https://kubevirt.io/) and three main reso
 
 ## Create a VM in the console
 
+For a persistent VM with named SSH access, use
+[Create a managed VM with a persistent disk](managed-vm-ssh.md#create-a-managed-vm-with-a-persistent-disk)
+when the wizard offers **Enable managed SSH** for your selected operating
+system.
+
+For a disposable VM in a participating managed SSH pilot, use
+[Create an ephemeral pilot VM](managed-vm-ssh.md#create-an-ephemeral-pilot-vm).
+
 The console creates a VM in a sheet with four steps: **Image & compute**, **Storage & guest**, **Networking & GPU**, and **Review**. A panel on the right side of the sheet summarizes the VM as you fill in each step.
 
 ### Open the creation sheet
@@ -47,10 +55,13 @@ To move between steps, click **Continue** and **Back** at the bottom of the shee
 
 **Image source** offers these options:
 
-- **Catalog image (registry or HTTP)**: imports the image that the OS catalog lists for the operating system. This is the default.
+- **Catalog image (registry or HTTP)**: imports the image that the OS catalog lists for the operating system.
 - **Custom image URL**: imports a bootable qcow2 or raw image from the HTTP or HTTPS address that you enter in **Disk image URL**. The address must not contain credentials.
 - **Clone an existing project disk**: copies a Bound volume of your Project that you select in **Source disk**.
 - **Prepared snapshot image**: restores the root disk from a prepared snapshot of the operating system that you select in **Prepared image**. The option shows `unavailable` when your installation has no prepared image for that operating system.
+
+The wizard uses the image sources available in your Project. When managed SSH
+is enabled, **Approved managed snapshot** supplies the root disk.
 
 ### Choose storage and guest settings
 
@@ -58,8 +69,8 @@ To move between steps, click **Continue** and **Back** at the bottom of the shee
 2. In **Root disk capacity (GiB)**, enter the disk size. It must be at least the image minimum that the hint under the field shows.
 3. Optional: under **Additional data disks**, click **Create new disk** to add an empty data disk.
 4. Optional: under **Additional data disks**, click **Attach existing disk** to attach an unused disk of your Project.
-5. In **Guest login user**, check the account name. The platform installs the Project SSH key for this account.
-6. Optional: edit **Cloud-init user data**. The platform adds the Project SSH key and supported guest credentials when it creates the VM.
+5. For Project-key SSH, check **Guest login user**. The platform installs the Project SSH key for this account.
+6. Optional: edit **Cloud-init user data** when the field is available. For Project-key SSH, the platform adds the Project SSH key and supported guest credentials when it creates the VM.
 7. Click **Continue**. The **Networking & GPU** step opens.
 
 ![Storage & guest step with the storage class, root disk capacity, data disks, guest login user, and cloud-init fields](images/vm-creation-step2.png)

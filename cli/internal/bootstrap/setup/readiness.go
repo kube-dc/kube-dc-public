@@ -53,6 +53,12 @@ type ReadinessReport struct {
 // BuildReadiness reduces existing probe reports. It checks input bindings so
 // results from another plan cannot be mixed into one operator review.
 func BuildReadiness(c Compiled, plan Preview, release ReleaseReport, tools []ToolFact, hosts *HostInventory) (ReadinessReport, error) {
+	return BuildReadinessAt(c, plan, release, tools, hosts, time.Now().UTC())
+}
+
+// BuildReadinessAt is BuildReadiness with the time host observations are
+// judged against, for a caller with a clock of its own (the setup demo).
+func BuildReadinessAt(c Compiled, plan Preview, release ReleaseReport, tools []ToolFact, hosts *HostInventory, now time.Time) (ReadinessReport, error) {
 	if err := checkCompiled(c); err != nil {
 		return ReadinessReport{}, err
 	}
@@ -91,7 +97,7 @@ func BuildReadiness(c Compiled, plan Preview, release ReleaseReport, tools []Too
 	}
 	var bindingFindings []ReadinessFinding
 	if hosts != nil {
-		bindingFindings = checkHostInventoryBinding(c.Spec.Hosts, *hosts, time.Now().UTC())
+		bindingFindings = checkHostInventoryBinding(c.Spec.Hosts, *hosts, now.UTC())
 		r.Findings = append(r.Findings, bindingFindings...)
 		for _, host := range hosts.Hosts {
 			for _, check := range host.Checks {

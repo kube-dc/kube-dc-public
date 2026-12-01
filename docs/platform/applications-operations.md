@@ -201,6 +201,68 @@ is a chart value the binary does not know (keep chart and manager on the
 same release). Everything converges once it runs again: builds and
 releases are level-triggered.
 
+### KubeDcRegistryHoldCensusIncomplete
+
+**Meaning.** The manager's leader keeps a `kdc-hold-<digest>` tag on every
+image an Application recorded in a managed registry: deployed releases,
+rollback targets and succeeded builds. For more than an hour it could not
+confirm every one of them in this registry, or it stopped confirming at all.
+The rule is in the manager's PrometheusRule, group `kube-dc.registry-holds`.
+
+**Tenants see** nothing yet. With a retention rule in `Delete` mode, an
+image whose hold is missing can be removed by the rule.
+
+**Check.**
+
+```bash
+kubectl -n kube-dc logs deploy/kube-dc-manager | grep registry-hold | tail -30
+```
+
+The log names the repository and the reason:
+- `repository's project is not listed by its registry`: an Application in a
+  project the registry no longer lists still records images there. Add the
+  project back to the registry's `projects`, or move the app.
+- `no push token`: Keycloak could not mint the project's token.
+- `hold check failed` or `manifest read failed`: the registry could not be
+  reached from the manager (its gateway route, certificate or the registry
+  pod).
+
+**Recover.** Fix the cause; later passes, every 10 minutes, complete the
+census. A registry with many images can take several passes: every answer
+must be within 6 hours. The reconciler only adds tags; it never deletes one.
+### KubeDcRegistryHoldInventoryStale
+
+**Meaning.** The manager's leader has published no hold inventory for an
+hour, or none at all: its pass cannot read Applications, builds, Projects or
+registries, or no leader runs it. Every registry's census then expires after
+6 hours, and images built meanwhile are held only by their build's own tag.
+
+**Check and recover** as for the census alert above: the manager log
+(`registry-hold`) says why the pass fails; once it reads its inventory again,
+the next passes complete the census.
+
+### KubeDcAppReleaseImageMissing
+
+**Meaning.** An image that an Application's release, rollback target or
+succeeded build names is no longer in its registry. A rollback to that
+release cannot pull it, and a pod of it scheduled on a new node fails with
+`ImagePullBackOff`.
+
+**Check.** The manager log names the repository and digest (`an image an
+Application recorded is gone`). Find the record:
+
+```bash
+kubectl get applications.apps.kube-dc.com -A -o json | jq -r --arg d sha256:<digest> \
+  '.items[] | select([.status.deployed.image, .status.releases[]?.image] | any(. != null and endswith($d))) | "\(.metadata.namespace)/\(.metadata.name)"'
+```
+
+**Recover.** If the deployed release is the one gone, have a new build
+made (a new commit, or a build request) so a new release replaces it. If only a
+rollback target is gone, the app keeps working; pin another release if a
+rollback is needed. The image cannot be restored. The cause is usually an
+image built before the hold tags existed, whose commit tag a later build of
+the same commit moved.
+
 ## Build logs
 
 - **While the build pod exists** (a day after the build ends): the console's
@@ -223,16 +285,28 @@ releases are level-triggered.
 
 ## Registry storage
 
-A managed registry keeps every image a build pushes; nothing deletes images
-on its own. On the development plan the registry's volume fills, and pushes
-then fail with `PushFailed`; the alerts `ManagedRegistryStorageHigh` (85%)
-and `ManagedRegistryStorageFull` (95%) warn first. Watch the registry's
-storage tile on its Overview page. To make room, raise its size (an
-`ExpandStorage` operation).
+On the development plan the registry's volume fills, and pushes then fail
+with `PushFailed`; the alerts `ManagedRegistryStorageHigh` (85%) and
+`ManagedRegistryStorageFull` (95%) warn first. Watch the registry's storage
+tile on its Overview page. To make room, raise its size (an `ExpandStorage`
+operation), or let the tenant set a retention rule
+(`spec.parameters.retention`, see the tenant guide), which removes old tags
+of images no Application holds.
 
-Nothing deletes an app's images today, and nobody should by hand: a release
-an app may roll back to, a preview, an image index or a build the controller
-may still choose can need any of them, and those checks cannot be done
-safely from outside the controller. Free space by raising the registry's
-storage (`ExpandStorage`). Automatic retention is planned in the registry
-itself.
+Retention is offered per cluster by the annotation
+`services.kube-dc.com/registry-retention: offered` on the registry plan
+(fleet). Add it only when every registry's hold census is complete, none has
+`missing` images, and the registries run the zot release the services
+tracker names (kube-dc-services #156).
+
+After restoring a registry's volume from a snapshot, set the registry's
+`retention.mode` to `Preview` first: images on the restored volume may lack
+their hold tags. Switch back to `Delete` once
+`kube_dc_registry_hold_last_complete_timestamp_seconds` for that registry is
+later than the restore.
+
+Every image of an Application keeps a `kdc-` tag: its build's own tag, and
+`kdc-hold-<digest>` added by the manager. A retention rule never removes
+them, so Application images still grow; nothing releases them yet. Nobody
+should delete them by hand: a release an app may roll back to, a preview or
+a build the controller may still choose can need any of them.

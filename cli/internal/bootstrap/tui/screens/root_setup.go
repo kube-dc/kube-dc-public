@@ -63,7 +63,7 @@ func (m *RootModel) AcceptedInit() (*clusterinit.InitOptions, bool) {
 // Context models (their constructors can read local cluster credentials).
 func NewDemoRootModel(ctx context.Context, demo *setupdemo.Coordinator, draftPath string) (*RootModel, error) {
 	makePanel := func() (*clusterinit.InitOptions, *initform.PanelModel) {
-		o := &clusterinit.InitOptions{Repo: "demo-fleet", Name: "demo", Domain: "demo.example.test", NodeExternalIP: "192.0.2.10", Email: "ops@example.test", SSHHost: "admin@server-1", Mode: clusterinit.ModeInstall, FleetMode: clusterinit.FleetNewRepo, Provider: clusterinit.ProviderGitHub, GitHubOwner: "kube-dc", GitHubRepo: "demo-fleet", Preset: clusterinit.PresetInternalOnly, RookMode: clusterinit.RookCephMultiNode, CephNodes: map[string]string{"server-1": "sdb"}, IngressAddressLayer: "none", Sets: map[string]string{"KUBE_OVN_MASTER_NODES": "192.0.2.10", "EXT_NET_INTERFACE": "eth0", "EXT_NET_VLAN_ID": "0"}}
+		o := setupdemo.InitialOptions()
 		panel := initform.NewEmbeddedPanel(o, "", nil)
 		panel.SetDemoHostDefaults()
 		return o, panel

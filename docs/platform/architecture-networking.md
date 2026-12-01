@@ -311,6 +311,165 @@ hostname. The route controller publishes status on the Service. Verify DNS,
 certificate readiness, Gateway route status, backend health, and external
 routing separately.
 
+### Where tenant hostnames get their listener
+
+An HTTPS exposure and a restricted TLS passthrough exposure each need a
+listener of their own. HTTP and unrestricted TLS passthrough share the
+platform's listeners. The Gateway API allows at most 64 listeners on one
+Gateway and 64 in one ListenerSet, so where the manager puts tenant listeners
+decides how many hostnames the installation can serve.
+
+The choice is `listenerPlacement` in ConfigMap `kube-dc-exposure-state`, in
+the manager's namespace (`kube-dc` by default):
+
+| `listenerPlacement` | Where a new tenant listener goes | What limits tenants |
+|---|---|---|
+| `gateway` | On Gateway `eg` in `envoy-gateway-system`, next to the platform listeners | The 64 listeners of the Gateway, shared by the platform and every tenant, and, once claims are authoritative, the custom hostname limit of each organization |
+| `listenerset` | In a tenant ListenerSet named `t-1`, `t-2`, and so on, in `envoy-gateway-system`, attached to Gateway `eg`. Organizations share these sets; each listener records its organization. The manager creates the next set when one is full and deletes a set it empties | The custom hostname limit of each organization (below), once claims are authoritative |
+
+```bash
+kubectl -n kube-dc get configmap kube-dc-exposure-state -o yaml
+kubectl -n envoy-gateway-system get listenersets
+```
+
+The manager writes `listenerPlacement: gateway` when it starts on an
+installation that has neither the ConfigMap nor any tenant ListenerSet or
+tenant hostname claim. If the ConfigMap is missing on an installation that has them,
+is malformed, or cannot be read, the manager does not guess: published hostnames keep
+serving, new listeners wait, and `KubeDcExposureStateUnknown` fires until you
+restore the ConfigMap.
+
+ListenerSet placement needs:
+
+- Envoy Gateway v1.10.0 or later, with the Gateway API CRD bundle v1.6.1,
+  which serves `ListenerSet`;
+- Gateway `eg` accepting ListenerSets from its own namespace. Without this,
+  every tenant set reads `Accepted=False` (`NotAllowed`):
+
+  ```yaml
+  spec:
+    allowedListeners:
+      namespaces:
+        from: Same
+  ```
+
+- in the fleet repository, `EXPOSURE_LISTENER_PLACEMENT=listenerset` in the
+  installation's `cluster-config.env`. The fleet never writes the manager's
+  ConfigMap; this key records the placement you set there, and the fleet's
+  `scripts/check_platform_listeners.py` refuses it while the installation's
+  Envoy Gateway is older than v1.10.0.
+
+With `listenerset`, an organization gets its new listeners in tenant sets
+unless one of its unrestricted HTTPS exposures already has a listener on the
+Gateway. Such an organization keeps its listeners, and gets new ones, on the
+Gateway until you migrate it. Organizations migrate one at a time, and each
+published hostname keeps serving while it moves. The one exception is
+restricted TLS passthrough, whose allowed clients can lose service for a few
+seconds during the hand-over; see
+[Qualify exposure source policies](exposure-source-policy.md#restricted-exposures-in-tenant-listenersets).
+
+What tenants see is the same in both placements: each exposed Service carries
+`service.nlb.kube-dc.com/route-state` with `Published`, `Waiting` or
+`Refused` and a reason. A hostname that has no listener yet reads `Waiting`,
+reason `ListenerSlot`, and is retried every minute. The tenant reasons are
+listed in [Service exposure](/cloud/service-exposure#check-whether-a-hostname-is-published).
+`KubeDcExposureHostnamesWaiting` fires when a hostname has waited 10 minutes
+for anything but its certificate.
+
+### Hostname claims
+
+Once claims are authoritative, each published hostname has one
+cluster-scoped `HostnameClaim`, named `hc-`
+and 40 hexadecimal characters of the hostname's SHA-256, so two owners can
+never hold the same name. A claim records the kind of name (`Platform`,
+`Technical` for a name under a platform domain, `Custom` for a customer's
+name), the owning Service or platform object, the organization and, for a
+customer name, its registrable domain (its zone). Overlapping customer names
+and wildcards in one zone are refused through that zone. Only the manager
+writes claims. Tenants cannot read them, which is why the manager copies the
+state to the Service.
+
+```bash
+kubectl get hostnameclaims
+kubectl get hostnameclaims -o wide   # adds the zone and the listener's parent
+```
+
+The manager also claims every name the platform serves itself: the fleet's
+listeners, the reserved labels such as `login` and `console`, and routes it
+does not manage. `KubeDcPlatformHostnameClaimConflict` fires when such a name
+overlaps a tenant's claim. Neither claim is changed; decide with the tenant
+which one keeps the name.
+
+Claims become the authority when the installation state reads `claims:
+authoritative`. The manager writes that value itself at the end of the claims
+cutover, which an operator starts; never set it by hand. Until then the
+hostname reservations on the Gateway decide, and no custom hostnames are
+counted.
+
+### Custom hostname limit per organization
+
+Once claims are authoritative, every `Custom` claim counts toward its
+organization's limit. Names under the platform domain don't count. At the
+limit a new customer hostname is refused (`Refused`, reason `HostnameLimit`,
+event `GatewayHostnameLimit`) and retried every minute. Published hostnames
+are never taken away, also when you lower the limit below what an
+organization uses.
+
+The limit is, in this order:
+
+1. `spec.exposure.customHostnameLimit` on the Organization (0 to 10,000);
+2. otherwise the installation default, chart value
+   `manager.exposureCustomHostnamesDefault` (default 64, at most 10,000).
+
+Setting, changing or clearing `spec.exposure` needs the `allocate` verb on the
+Organization, which organization admins don't have. To raise one
+organization's limit:
+
+```bash
+kubectl patch organization acme -n acme --type merge \
+  -p '{"spec":{"exposure":{"customHostnameLimit":200}}}'
+kubectl get organization acme -n acme \
+  -o jsonpath='{.status.quotaUsage.customHostnames}'
+# {"hard":"200","used":"57"}
+```
+
+The Organization controller writes `status.quotaUsage.customHostnames`; `used`
+stays empty until claims are authoritative. The count itself is kept in
+ConfigMap `exposure-org-<id>` in the manager's namespace, labelled
+`kube-dc.com/organization=<name>`. Don't edit it by hand.
+
+### Upgrading an installation that already serves tenant hostnames
+
+An installation that already publishes tenant hostnames moves to
+authoritative hostname claims first, and to ListenerSet placement after that.
+Each switch is a planned upgrade step with its own checks, and published
+hostnames keep serving throughout, except the brief restricted TLS
+passthrough hand-over noted above.
+
+The move to hostname claims is made with a bridge build: one of the v0.9.26
+manager builds that still read the hostname reservations earlier releases kept
+as annotations on the Gateway. The fleet check lists them by tag
+(`CLAIMS_BRIDGE_BUILDS` in `scripts/check_platform_listeners.py`). Every later
+manager, later v0.9.26 builds included, has no reservation code, so upgrade in
+this order:
+
+1. Upgrade an older installation to a bridge build.
+2. Move it to authoritative hostname claims and set `EXPOSURE_MIN_MANAGER`
+   in its `cluster-config.env`.
+3. Upgrade to a later manager. Once claims are authoritative it removes the
+   old reservation annotations from the Gateway by itself.
+
+A later manager on an installation that has not made the move publishes no new
+hostname (hostnames already published keep serving), keeps the finalizer of a
+deleted exposed Service until the move is made, and reports the event
+`HostnameClaimsBridgeRequired` on the Gateway. The fleet check refuses such a
+manager while `EXPOSURE_MIN_MANAGER` is unset or below v0.9.26.
+
+A new installation needs none of this: when it has no reservation annotation
+and no tenant route yet, the manager records its claims as authoritative by
+itself shortly after it starts. Set `EXPOSURE_MIN_MANAGER=v0.9.26` in its
+`cluster-config.env` to match.
+
 ### How the listener is reached
 
 Envoy runs as a Deployment on the **host network**, one replica per node labelled

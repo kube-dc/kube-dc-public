@@ -81,22 +81,25 @@ requires both Gateway and direct enforcement before you can change it in the
 console. Routes on the shared Gateway are created by the platform from Service
 annotations; Project roles can read them but not write them.
 
-The shared Gateway supports at most 64 listeners, including platform listeners.
-HTTPS and restricted TLS passthrough each need a dedicated listener. When all
-slots are occupied, new listener requests fail with `platform Gateway listener
-capacity exhausted`. Existing owned listeners remain editable and removable;
-a mode change that needs another listener can be rejected. Contact
-your operator to release unused listeners or provide separate Gateway capacity.
-HTTP and unrestricted TLS passthrough reuse shared listeners.
+HTTPS and restricted TLS passthrough each get a listener of their own on the
+shared Gateway. HTTP and unrestricted TLS passthrough share the platform's
+listeners. A new listener can have to wait: the Service then reads `Waiting`
+with reason `ListenerSlot` and is published by itself once a listener is ready.
+Hostnames that are already published are not affected. Each Service reports
+whether its hostname is published; see
+[Check whether a hostname is published](#check-whether-a-hostname-is-published).
+Hostnames outside the platform domain count toward your organization's
+[custom hostname limit](#custom-hostname-limit).
 
 Hostnames are exclusive across HTTP, HTTPS, and TLS passthrough on the shared
 Gateway. An exact name conflicts with an overlapping wildcard. The controller
 retains your Service's hostname while its certificate or source policy is
 pending, including transitions between open and restricted access. Removing
 exposure releases the name after the controller confirms route and listener
-withdrawal. A conflicting Gateway route stays unpublished. The controller
-reports a `GatewayHostnameConflict` event and retries every 10 seconds. After
-the other owner releases the hostname, the next retry can publish your route.
+withdrawal. A conflicting Gateway route stays unpublished: the Service reads
+`Refused` with reason `HostnameTaken`, gets a `GatewayHostnameConflict` event,
+and is retried every 10 seconds. After the other owner releases the hostname,
+the next retry can publish your route.
 
 A qualified Floating IP uses `spec.allowedCIDRs`; see
 [External and floating IPs](public-floating-ips.md#restrict-floating-ip-clients).
@@ -235,6 +238,7 @@ lifecycle.
 | Annotation | Description |
 |------------|-------------|
 | `route-hostname-status` | Assigned hostname (set by controller) |
+| `route-state` | Whether the hostname is published (`Published`, `Waiting` or `Refused`) and why; see [Check whether a hostname is published](#check-whether-a-hostname-is-published) |
 
 > **Note**: All annotations use prefix `service.nlb.kube-dc.com/`
 
@@ -337,7 +341,15 @@ kubectl get challenge -n acme-production
 curl https://my-app-acme-production.example.com
 ```
 
-For HTTPS routes, hostname status is set after the certificate and route are ready. This can take a few minutes. If the command returns an empty value, check the certificate and ACME challenge status first.
+For HTTPS routes, hostname status is set after the certificate and route are ready. This can take a few minutes. If the command returns an empty value, read the Service's route state; it says whether the hostname waits or is refused, and why:
+
+```bash
+kubectl get svc my-app -n acme-production \
+  -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-state}'
+# Output: {"state":"Waiting","reason":"Certificate","hostname":"my-app-acme-production.example.com","since":"2026-11-29T10:28:29Z"}
+```
+
+See [Check whether a hostname is published](#check-whether-a-hostname-is-published) for every state and reason.
 
 To redirect plain HTTP requests to HTTPS, add
 `service.nlb.kube-dc.com/https-redirect: "true"` (HTTPS routes only).
@@ -455,10 +467,11 @@ can also make the domain the default for new apps (see
 `kubectl get verifieddomain -n <organization>` shows the record to add
 (`status.recordName`, `status.recordValue`) and `status.verified`. Hostnames
 your Services already used when the requirement was turned on keep working
-without a record. A hostname that is not covered is not published, and the
-Service gets a `GatewayHostnameUnverified` event; once the domain is verified
-the route appears within a minute. Removing a domain, or the TXT record, never
-takes down a route already published.
+without a record. A hostname that is not covered is not published: the
+Service reads `Refused` with reason `DomainNotVerified` and gets a
+`GatewayHostnameUnverified` event. Once the domain is verified the route
+appears within a minute. Removing a domain, or the TXT record, never takes down
+a route already published.
 
 ```yaml
 apiVersion: v1
@@ -479,6 +492,108 @@ spec:
 ```
 
 **Note**: You must configure DNS to point `api.mycompany.com` to the Gateway IP.
+
+A custom hostname counts toward your organization's
+[custom hostname limit](#custom-hostname-limit).
+
+### Check whether a hostname is published
+
+The platform writes the state of each Gateway route on its Service, in the
+read-only annotation `service.nlb.kube-dc.com/route-state`:
+
+```bash
+kubectl get svc my-app -n acme-production \
+  -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-state}'
+```
+
+```json
+{"state":"Refused","reason":"HostnameLimit","hostname":"api.mycompany.com","since":"2026-11-29T10:28:29Z"}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `state` | `Published`, `Waiting` or `Refused` |
+| `reason` | Why the hostname is not published; absent for `Published` |
+| `hostname` | The hostname the Service asks for |
+| `since` | When the state, reason or hostname last changed (UTC) |
+
+- **Published**: the hostname is served.
+- **Waiting**: the platform publishes the hostname by itself once the reason
+  clears. You don't need to change anything.
+- **Refused**: the hostname stays unpublished until something changes: you
+  pick another hostname, verify the domain, or free a custom hostname. For
+  every reason except `PlatformName` the platform keeps checking, so the
+  hostname is published once the cause is gone.
+
+A waiting or refused hostname never takes down a hostname that is already
+published, on this Service or any other. The exception is a change to a
+restricted exposure: a new client address allow-list, or a hostname or route
+type change on restricted TLS passthrough, withdraws the route while the new
+setting is put in force (`Waiting`, `Policy`).
+
+| State | Reason | What it means | What to do |
+|-------|--------|---------------|------------|
+| `Waiting` | `Certificate` | The certificate for the hostname is being issued. A new certificate can also wait its turn: the platform can pace the orders it sends to the public certificate authority, and renewals of certificates close to expiry are never held. | Usually nothing. For a custom hostname, check that its DNS record points at the platform. |
+| `Waiting` | `Policy` | The client address allow-list (`network.kube-dc.com/allowed-cidrs`) is being put in force. The route forwards no traffic until it is. | Wait. Ask your operator if it stays for more than a few minutes. |
+| `Waiting` | `ListenerSlot` | The hostname has no listener on the shared Gateway yet. Publication is retried every minute. | Wait. Ask your operator if it stays for more than a few minutes. |
+| `Waiting` | `WildcardListener` | The platform's shared listener for this domain is not ready yet. Reserved for platform domains with a shared listener; you may never see it. | Wait. |
+| `Refused` | `HostnameTaken` | Another Service, another organization or the platform holds this hostname, or a wildcard that overlaps it. Retried every 10 seconds. | Choose another hostname, or remove the other exposure if it is yours. |
+| `Refused` | `HostnameLimit` | Your organization uses all of its custom hostnames. Retried every minute. | Remove a custom hostname you no longer need, or ask your operator to raise the limit. |
+| `Refused` | `DomainNotVerified` | The hostname is under no domain your organization has verified. Retried every minute. | Verify the domain; see [Verified domains](#verified-domains). |
+| `Refused` | `PlatformName` | The platform reserves this name for itself, for example `login` or `console` under the platform domain. | Choose another hostname. |
+
+The Service's events say the same. A waiting hostname gets a
+`GatewayHostnamePending` event whose message starts with the reason, for
+example `Certificate: ...`. Refusals get `GatewayHostnameConflict`
+(`HostnameTaken`), `GatewayHostnameLimit`, `GatewayHostnameUnverified` or
+`GatewayHostnameReserved` (`PlatformName`):
+
+```bash
+kubectl describe svc my-app -n acme-production
+```
+
+If the annotation is missing on a new Service, the platform has not finished
+its first pass over it yet; check the events. A
+`GatewayHostnameNotClaimable` event means the platform cannot record the
+hostname for this Service. It is retried every minute. Ask your operator if it
+stays.
+
+### Custom hostname limit
+
+Each organization can publish a limited number of custom hostnames. A custom
+hostname is any name outside the platform domain, such as `api.mycompany.com`.
+Generated names (`<service>-<project-namespace>.<platform-domain>`) and other
+names under the platform domain don't count. Each custom hostname counts once,
+whatever its route type and whichever Project uses it.
+
+The default limit is 64 custom hostnames per organization. Your operator can
+set another limit for your organization. Read the count and the limit from the
+Organization:
+
+```bash
+kubectl get organization acme -n acme \
+  -o jsonpath='{.status.quotaUsage.customHostnames}'
+# Output: {"hard":"64","used":"3"}
+```
+
+`hard` is the limit and `used` is the number of custom hostnames counted. If
+`used` is missing, the platform doesn't count custom hostnames yet, and no
+limit applies.
+
+When the organization is at its limit:
+
+- A new custom hostname is refused (`Refused`, reason `HostnameLimit`). It is
+  retried every minute and published as soon as a count is free or the limit
+  is raised.
+- Moving a published Service to another custom hostname needs a free count
+  too, because the new name is taken before the old one is released. At the
+  limit the change is refused and the old hostname keeps serving.
+- Hostnames that are already published keep working, also if the limit is
+  later lowered below what the organization uses.
+
+A count is freed when the Service stops using the hostname: you remove the
+`route-hostname` annotation or `expose-route`, change the hostname, or delete
+the Service.
 
 ### Example: User-Provided Certificate
 
@@ -825,6 +940,11 @@ helm install ingress ingress-nginx/ingress-nginx \
 # Check route hostname was assigned
 kubectl get svc my-app -o yaml | grep route-hostname-status
 
+# Check whether the hostname is published, waits or is refused, and why
+kubectl get svc my-app -n acme-production \
+  -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-state}'
+kubectl describe svc my-app -n acme-production
+
 # Check certificate status
 kubectl get certificate -n acme-production
 kubectl describe certificate my-app-tls -n acme-production
@@ -857,7 +977,9 @@ kubectl describe svc my-lb -n acme-production
 | Issue | Cause | Solution |
 |-------|-------|----------|
 | No hostname assigned | Missing `expose-route` annotation | Add annotation |
-| Hostname status empty for HTTPS | Certificate is still pending | Check `kubectl get certificate,challenge -n acme-production` |
+| Hostname status empty for HTTPS | Certificate is still pending (`route-state` reads `Waiting`, `Certificate`) | Check `kubectl get certificate,challenge -n acme-production` |
+| `route-state` reads `Waiting` | The platform publishes the hostname by itself once the reason clears | See [the reasons](#check-whether-a-hostname-is-published); ask your operator if it stays |
+| `route-state` reads `Refused` | Hostname held by another owner, organization at its custom hostname limit, domain not verified, or a reserved platform name | Act on the reason; see [the reasons](#check-whether-a-hostname-is-published) |
 | Certificate not ready | ACME challenge pending, DNS not pointing at the Gateway, or quota prevents solver pod creation | Check DNS for custom hostnames and make sure the project has free CPU/memory for cert-manager HTTP-01 solver pods |
 | 503 error | Backend not ready | Check pod status |
 | EIP pending | No available IPs | Check subnet capacity |

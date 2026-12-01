@@ -2118,6 +2118,65 @@ func TestInitEnvPrefill_Normalization(t *testing.T) {
 	}
 }
 
+// DT2.08: a key that holds a Secret's name passes the env namespace's
+// SECRET guard; a credential key still does not.
+func TestInitEnvPrefill_SecretNameKeyIsASetting(t *testing.T) {
+	t.Setenv("KUBE_DC_INIT_PAYG_DB_CA_SECRET", "grafana-pg-ca")
+	t.Setenv("KUBE_DC_INIT_SSO_BROKER_SECRET", "broker-credential")
+	m := initEnvPrefill()
+	if m["PAYG_DB_CA_SECRET"] != "grafana-pg-ca" {
+		t.Errorf("a Secret-name key was dropped: %v", m)
+	}
+	if _, ok := m["SSO_BROKER_SECRET"]; ok {
+		t.Errorf("a credential key passed the env guard: %v", m)
+	}
+}
+
+// DT2.08: `bootstrap init --config` accepts a file whose keys name Secrets
+// and carries their values; a file with a real credential is refused by key,
+// and the value is in neither the error nor the output.
+func TestApplyInitPrefill_SecretNameKeysAndCredential(t *testing.T) {
+	dir := t.TempDir()
+	var file strings.Builder
+	file.WriteString("CLUSTER_NAME=cloud-2\nDOMAIN=cloud-2.example.test\n")
+	for _, k := range clusterinit.SecretNameKeys() {
+		file.WriteString(k + "=" + strings.ToLower(strings.ReplaceAll(k, "_", "-")) + "\n")
+	}
+	file.WriteString("GOOGLE_CLIENT_SECRET=\n")
+	names := filepath.Join(dir, "names.env")
+	if err := os.WriteFile(names, []byte(file.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	o := clusterinit.InitDefaults()
+	if err := applyInitPrefill(cmd, o, names); err != nil {
+		t.Fatalf("init --config refused a file with Secret-name keys: %v", err)
+	}
+	for _, k := range clusterinit.SecretNameKeys() {
+		if strings.HasPrefix(k, "SERVICES_") {
+			continue // a clone source hands on no SERVICES_* setting
+		}
+		if want := strings.ToLower(strings.ReplaceAll(k, "_", "-")); o.Sets[k] != want {
+			t.Errorf("%s = %q, want %q", k, o.Sets[k], want)
+		}
+	}
+	const credential = "gcs-0123456789abcdefABCDEF"
+	withCredential := filepath.Join(dir, "credential.env")
+	if err := os.WriteFile(withCredential, []byte(strings.Replace(file.String(), "GOOGLE_CLIENT_SECRET=\n", "GOOGLE_CLIENT_SECRET="+credential+"\n", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	err := applyInitPrefill(cmd, clusterinit.InitDefaults(), withCredential)
+	if err == nil || !strings.Contains(err.Error(), "GOOGLE_CLIENT_SECRET contains credential material") {
+		t.Fatalf("want a credential refusal naming GOOGLE_CLIENT_SECRET, got %v", err)
+	}
+	if strings.Contains(err.Error(), credential) || strings.Contains(out.String(), credential) {
+		t.Fatal("the refusal or the output repeats the credential")
+	}
+}
+
 func TestResolveStarterRef(t *testing.T) {
 	saved, savedBundle := version, starterBundleVersion
 	defer func() { version, starterBundleVersion = saved, savedBundle }()

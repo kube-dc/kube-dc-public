@@ -11,36 +11,28 @@ may serve which disk see [Storage classes](/platform/storage-classes).
 
 | Tier | StorageClass / mode | Best for | Trade-off |
 |---|---|---|---|
-| **Default** | `local-path` (Filesystem, RWO) | Single-node and write-sensitive VMs: databases and anything fsync-heavy | node-local (no HA, **not** live-migratable); **fastest durable writes** |
-| **Instant-clone** | `rbd-vm` **Filesystem**, RWO | fast boot from a shared golden, HA data | HA, but RWO ⇒ **not** live-migratable |
-| **Migratable (HA)** | `rbd-vm` **Block**, RWX | HA **+ live migration** (maintenance, rebalancing) | RWX-Block ⇒ live-migratable, at a **much longer durable-write latency tail** |
+| **Local disk** | `local-path` (Filesystem, RWO) | Single-node and write-sensitive VMs | Node-local storage with fast durable writes |
+| **Shared Filesystem** | `rbd-vm` (Filesystem, RWO) | Fast boot from an existing Filesystem golden | Shared storage with single-writer access |
+| **Shared Block** | `rbd-vm` (Block, RWX) | Default root for a qualified catalog image | Shared storage supports live migration when the VM and nodes meet the migration requirements |
 
 **`rbd-vm` is an HA / mobility tier, not a universal performance tier.** On a
 representative NVMe node, synchronous 4k fio showed rbd-vm durable writes ≈ **64×
 slower** than a node-local disk: single-digit milliseconds against about 100µs. Reads and streaming
-throughput are competitive. So the default StorageClass stays `local-path`, and the
-UI never silently prefers `rbd-vm`. Put latency-sensitive/fsync-heavy VMs (databases)
-on `local-path`.
+throughput are competitive. If the workload depends on low write latency, select
+**Local disk** where the installation offers it.
 
-## How tenants pick a tier: storage-first, not "profiles"
+## Create a VM from the catalog
 
-End users don't pick a StorageClass directly, and they don't pick a "tier" by name. The
-Console asks the real infrastructure question, **Root disk storage: local disk or
-Shared RBD**, and treats snapshots and live migration as capabilities of shared storage:
+When the selected OS has a qualified Project snapshot and the storage class
+supports Block/RWX, the console selects that prepared image and restores its
+root as a Block PVC with `ReadWriteMany` access. Other available image sources
+include Filesystem snapshots, an image URL, and an existing PVC. Review the
+selected storage class and generated root disk before creating the VM. Existing
+VMs keep the PVCs they already use.
 
-| UI choice | Tier above | Rendered spec |
-|---|---|---|
-| **Local disk** | Default | cluster default (non-rbd) StorageClass, RWO Filesystem |
-| **Shared RBD** (no golden) | None | `rbd-vm` RWO import (CDI DataVolume) |
-| **Shared RBD** (golden present) | Instant-clone | `rbd-vm` FS clone from the OS's golden snapshot |
-| **Shared RBD + Enable live migration** | Migratable (HA) | `rbd-vm` **RWX Block** clone + `evictionStrategy: LiveMigrate` + pinned `cpu.model` |
-
-**Shared RBD** appears only when the `rbd-vm` StorageClass exists on the cluster; under
-it, the platform chooses **provisioning** automatically, either a prepared-golden clone or an import, and the
-**Enable live migration** checkbox is offered only when the OS has a *Block* golden
-**and** a migration pool exists. The UI renders **explicit KubeVirt resources**, with no
-mutating webhook, no server-side expansion. See the user-facing walkthrough + generated
-manifest in [Creating a VM → Root disk storage](/cloud/creating-vm#root-disk-storage).
+When **Enable live migration** is available, selecting it also sets
+`evictionStrategy: LiveMigrate` and pins a CPU model shared by the nodes in the
+migration pool. [Creating a VM](/cloud/creating-vm#root-disk-storage).
 
 **Descriptive labels (non-authoritative).** Rendered VMs and their root PVC/DataVolume
 carry `kube-dc.com/vm-profile` (`default` | `shared-rbd` | `instant-clone` |
@@ -50,10 +42,48 @@ so the choice is greppable in `kubectl`. **Nothing depends on them.** The spec f
 of truth, and KubeVirt computes `LiveMigratable` from those, not from a label. Editing
 or dropping a label does not change VM behaviour.
 
-## Enable the Ceph-RBD tiers on a cluster
+## Select the prepared VM storage class
 
-Both RBD tiers are **opt-in per cluster** and require: Rook `HEALTH_OK`, a Ready
-`CephBlockPool`, the RBD CSI driver, and a snapshot controller.
+The RBD tiers require healthy Rook storage, a Ready `CephBlockPool`, the RBD CSI
+driver, and a snapshot controller. The installer prepares catalog candidates on
+eligible Ceph and KubeVirt installations. To prepare an existing installation,
+run `kube-dc bootstrap vm-goldens TARGET` in a Fleet checkout and review the
+generated changes before applying them.
+
+### Use a qualified external CSI class
+
+Choose one prepared VM storage class per installation. Mark the chosen
+StorageClass with `storage.kube-dc.com/prepared-images: "true"` and set its
+`storage.kube-dc.com/snapshot-class` annotation to the matching `Retain`
+VolumeSnapshotClass. Give the class a `storage.kube-dc.com/tier` label and
+include `rwx-block` in `storage.kube-dc.com/capabilities`. Set the binding mode
+to `Immediate` and the volume reclaim policy to `Delete`. Both classes must
+use the same CSI driver. CDI must advertise Block/RWX in the StorageProfile
+for that StorageClass.
+
+Set these values in the target's `cluster-config.env` or pass each one as a
+`--set NAME=VALUE` option to `kube-dc bootstrap init`.
+
+```dotenv
+VM_PREPARED_STORAGE_CLASS=fc-storage
+VM_PREPARED_SNAPSHOT_CLASS=fc-retain
+VM_PREPARED_CSI_DRIVER=CSI_DRIVER
+VM_PREPARED_FLUX_DEPENDENCY=fc-storage
+```
+
+Use the names and exact driver from your installation. The Flux dependency
+owns the external storage resources. If it is absent from the target, supply
+its component under `platform/vm-prepared-storage/FLUX_DEPENDENCY` in your
+Fleet checkout. The `vm-goldens` and `managed-ssh-images` upgrade commands use
+the same configured storage. CDI imports the same sealed artifacts on that
+class and takes retained snapshots with the matching snapshot class.
+
+Before selecting an external profile for tenants, verify a CDI import and two
+independent Block/RWX restores on the actual driver and array. Boot a VM from
+each restore, verify the guest has independent data and host keys, and check
+Managed SSH enrollment on a supported image. Enable live migration after a
+VM migrates between the intended hosts with its boot disk attached.
+[Storage class metadata](storage-classes.md) · [Image promotion](os-image-operations.md)
 
 ### 1. The `rbd-vm` StorageClass + FS instant-clone
 
@@ -64,22 +94,18 @@ resolve their S3 host from the cluster config, so the Kustomization **must** ena
 per-project seeder makes each project a same-namespace snapshot of every golden, and
 VM creation from a matching OS becomes a ~1s copy-on-write clone.
 
-### 2. The RWX-Block (migratable) golden
+### 2. Prepare and select a Block golden
 
-The live-migratable root is an **RWX-Block** clone, and CDI cannot populate a Block
-volume, so a small **privileged converter Job** builds the Block golden with
-`qemu-img convert`, isolated in its own namespace, then snapshots it. This is opt-in
-on top of the FS tier and adds:
+The current pipeline imports a checksum-pinned HTTPS image or an OCI digest
+into a CDI Block/RWX volume and takes a retained snapshot after the import
+succeeds. Boot a disposable clone and verify its guest access before adding a
+`GoldenImageSelection` that names the exact OS family, snapshot, and release
+digest. Add the `kube-dc.com/catalog-project-namespace` annotation to restrict
+the selection to one canary Project.
 
-- a per-cluster overlay providing the golden's source image (URL + sha256) and an
-  egress allow-rule to the cluster's in-cluster S3/RGW front door;
-- the digest-pinned converter image + a `dependsOn` snapshot step.
-
-**Rebuilding the Block golden** (new OS point release): delete the converter Job and
-the Block `VolumeSnapshot`; Flux recreates them and re-snapshots.
-
-The converter is a deliberately minimal privileged surface (no API token, no host
-namespaces, sha256-verified pinned source, default-deny egress).
+For an image update, build a new versioned snapshot and qualify it before
+updating the selection. Keep the previous snapshot available for pending
+restores and rollback. [Managing OS images](/platform/managing-os-images).
 
 ## Live migration
 

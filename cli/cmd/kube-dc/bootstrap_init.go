@@ -65,6 +65,8 @@ func bootstrapInitCmd(fleetRepo *string) *cobra.Command {
 // use the same path as standalone init. In particular it never implies --yes.
 func bootstrapInitCmdWithOptions(fleetRepo *string, accepted *clusterinit.InitOptions) *cobra.Command {
 	o := &clusterinit.InitOptions{}
+	// Flag defaults, shared with the engine's draft.
+	defaults := clusterinit.InitDefaults()
 	var (
 		cephDevicesFlag                                                                                                                string
 		setFlags, nodeNICFlags, nodeSSHHostFlags, nodeSSHHostKeyFlags, addonFlags, cephNodeFlags, gpuNodeModeFlags, gpuSSHHostMapFlags []string
@@ -209,12 +211,10 @@ SCREAMING_SNAKE_CASE per the cluster-config.env convention).`,
 			// clusters" list that looks authoritative. It is refused at
 			// validation instead, which is the right behaviour and is pinned by
 			// TestBootstrapInit_ExistingFleetRequiresRepo.
-			if o.Repo == "" && o.FleetMode != clusterinit.FleetExistingFleet {
-				if home, herr := os.UserHomeDir(); herr == nil {
-					o.Repo = filepath.Join(home, ".kube-dc", "fleet")
-					fmt.Fprintf(cmd.OutOrStdout(),
-						"[init] no --repo given; using the default fleet path %s\n", o.Repo)
-				}
+			// The rule is shared with the engine's draft (DefaultFleetRepo).
+			if repo := clusterinit.DefaultFleetRepo(o, os.UserHomeDir); repo != "" {
+				fmt.Fprintf(cmd.OutOrStdout(),
+					"[init] no --repo given; using the default fleet path %s\n", repo)
 			}
 
 			// Real control-plane node names, for the ingress-placement checks.
@@ -346,54 +346,32 @@ SCREAMING_SNAKE_CASE per the cluster-config.env convention).`,
 			if err := clusterinit.ValidatePresetRequiredKeys(o); err != nil {
 				return err
 			}
-			// byo-wildcard TLS material loads + validates BEFORE any state
-			// mutates (and before the plan renders), so a mismatched key,
-			// wrong-domain SAN, or expired certificate fails a dry-run too —
-			// with zero files written. Only subject + notAfter are ever
-			// printed; runApplyEngine re-loads through the same door so the
+			// Input material loads + validates BEFORE any state mutates (and
+			// before the plan renders), in one door shared with the engine's
+			// draft: byo-wildcard TLS (a mismatched key, wrong-domain SAN or
+			// expired certificate fails a dry-run too, with zero files
+			// written), the acme-dns01-route53 and Cloudflare DNS-01 solver
+			// credentials, and the private CA bundle. The plan binds each by
+			// its fingerprint. Only non-secret facts are printed; the
+			// runApplyEngine path re-loads through the same loaders so the
 			// material never rides a plan or a config struct.
-			if tlsMaterial, err := loadWildcardTLSFromOptions(o); err != nil {
+			if err := clusterinit.BindInputMaterial(o, os.Getenv, func(material any) {
+				switch m := material.(type) {
+				case *clusterinit.WildcardTLSMaterial:
+					fmt.Fprintf(cmd.OutOrStdout(), "[preflight] byo-wildcard TLS validated: subject=%s notAfter=%s sha256=%s (nothing renews this for you)\n",
+						m.Subject, m.NotAfter.Format("2006-01-02"), m.Fingerprint[:16])
+				case *clusterinit.DNS01Route53Material:
+					fmt.Fprintf(cmd.OutOrStdout(), "[preflight] acme-dns01-route53 validated: zone=%s accessKeyID=%s secret sha256=%s (cert-manager renews automatically)\n",
+						m.ZoneID, m.AccessKeyID, m.Fingerprint[:16])
+				case *clusterinit.DNS01CloudflareMaterial:
+					fmt.Fprintf(cmd.OutOrStdout(), "[preflight] Cloudflare DNS-01 validated: scope=%s zone=%q token sha256=%s (cert-manager renews automatically)\n",
+						m.Scope, m.Zone, m.Fingerprint[:16])
+				case *clusterinit.TrustedCAMaterial:
+					fmt.Fprintf(cmd.OutOrStdout(), "[preflight] private-CA bundle validated: certificates=%d sha256=%s\n",
+						m.CertCount, m.Fingerprint[:16])
+				}
+			}); err != nil {
 				return err
-			} else if tlsMaterial != nil {
-				// Bind the plan to THIS certificate, not merely the mode.
-				o.TLSCertFingerprint = tlsMaterial.Fingerprint
-				fmt.Fprintf(cmd.OutOrStdout(), "[preflight] byo-wildcard TLS validated: subject=%s notAfter=%s sha256=%s (nothing renews this for you)\n",
-					tlsMaterial.Subject, tlsMaterial.NotAfter.Format("2006-01-02"), tlsMaterial.Fingerprint[:16])
-			}
-
-			// acme-dns01-route53 loads + validates through the same pattern:
-			// dry-run fails on bad shapes with zero files written, and the
-			// plan binds the exact credential via its fingerprint. Only the
-			// zone + access key ID are printed — never the secret.
-			if dns01, err := loadDNS01FromOptions(o); err != nil {
-				return err
-			} else if dns01 != nil {
-				o.DNS01Route53Region = dns01.Region // canonicalized (default filled)
-				o.DNS01SecretKeyFingerprint = dns01.Fingerprint
-				fmt.Fprintf(cmd.OutOrStdout(), "[preflight] acme-dns01-route53 validated: zone=%s accessKeyID=%s secret sha256=%s (cert-manager renews automatically)\n",
-					dns01.ZoneID, dns01.AccessKeyID, dns01.Fingerprint[:16])
-			}
-
-			// Cloudflare DNS-01 (every certificate, or wildcards only on a
-			// public cluster): same door — bad shapes fail a dry-run with zero
-			// files written; the plan binds the token via its fingerprint.
-			// Only zone + scope are printed, never the token.
-			if cf, err := loadDNS01CloudflareFromOptions(o); err != nil {
-				return err
-			} else if cf != nil {
-				o.DNS01CloudflareZone = cf.Zone
-				o.DNS01CloudflareScope = cf.Scope
-				o.DNS01CloudflareTokenFingerprint = cf.Fingerprint
-				fmt.Fprintf(cmd.OutOrStdout(), "[preflight] Cloudflare DNS-01 validated: scope=%s zone=%q token sha256=%s (cert-manager renews automatically)\n",
-					cf.Scope, cf.Zone, cf.Fingerprint[:16])
-			}
-
-			if caMaterial, err := loadTrustedCAFromOptions(o); err != nil {
-				return err
-			} else if caMaterial != nil {
-				o.TrustedCAFingerprint = caMaterial.Fingerprint
-				fmt.Fprintf(cmd.OutOrStdout(), "[preflight] private-CA bundle validated: certificates=%d sha256=%s\n",
-					caMaterial.CertCount, caMaterial.Fingerprint[:16])
 			}
 
 			gpu := o.GPU()
@@ -639,7 +617,7 @@ SCREAMING_SNAKE_CASE per the cluster-config.env convention).`,
 		"VMs are out of scope for this cluster (e.g. cs/CloudSigma) — skip the KubeVirt-eligibility (KVM) preflight")
 	cmd.Flags().StringVar(&o.InstallationKind, "installation-kind", "",
 		"Installation kind (required: kube-dc or cloudsigma); determines managed-services qualification")
-	cmd.Flags().StringVar(&o.ManagedServicesMode, "managed-services", "auto",
+	cmd.Flags().StringVar(&o.ManagedServicesMode, "managed-services", defaults.ManagedServicesMode,
 		"Managed services on, off, or auto (auto enables on qualified kube-dc storage)")
 	cmd.Flags().StringVar(&o.ServicesDatabaseClass, "services-database-class", "",
 		"Expandable database StorageClass for managed services (normally derived from storage topology)")
@@ -655,14 +633,14 @@ SCREAMING_SNAKE_CASE per the cluster-config.env convention).`,
 		"Enable Kube-DC PAYG usage billing on this NEW installation (default off): scaffolds the platform/payg metering + billing layer, PAYG_ENABLED=true, a freshly generated PAYG_INSTALLATION_UID, PAYG_PRODUCTS_REVISION=<name>-<yyyymmdd>, the metering database login (SOPS) and its CNPG role. Requires --set BILLING_PROVIDER=stripe or whmcs; refused for installations billed by a partner. See docs/platform/installation-guide.md")
 	cmd.Flags().BoolVar(&o.PAYGManagedFees, "payg-managed-fees", false,
 		"With --payg and managed services: prepare managed-service fee evidence on this NEW installation (default off). Writes the platform/payg-managed-fee layer SUSPENDED and pins the fee census image; nothing bills until the scope rendered from the running installation is committed and the first fee period is enrolled. See docs/platform/payg-managed-fees.md")
-	cmd.Flags().BoolVar(&o.ImageAcceleration, "image-acceleration", true,
+	cmd.Flags().BoolVar(&o.ImageAcceleration, "image-acceleration", defaults.ImageAcceleration,
 		"Wire the on-cluster image path (tenant-addons + cdi-os-mirror + registry-depot zot) into the scaffold; spegel (RKE2 embedded registry) is enabled per node by bootstrap install (default: true)")
 	cmd.Flags().StringVar(&o.IngressAddressLayer, "ingress-address-layer", "",
 		fmt.Sprintf("Who owns the address your users dial: %s. 'metallb-l2' is the recommended shape — one floating VIP (--set METALLB_FLOATING_IP) that moves between ingress nodes, which is what DNS wants. Use 'none' when your fabric cannot deliver a floating address: clients reach the ingress nodes' own IPs and no MetalLB is installed. Left UNSET this resolves to 'none' — a reserved METALLB_FLOATING_IP is NOT assumed to be your front door (spare and undeliverable reservations exist), so declaring one without a layer is refused rather than guessed. The data plane is identical either way, so this choice cannot make the front door faster — only reachable or not. See docs/platform/installation-guide.md",
 			strings.Join(clusterinit.AllAddressLayers, " | ")))
 	cmd.Flags().StringSliceVar(&o.IngressNodes, "ingress-node", nil,
 		"Node that should carry the ingress label and bind :80/:443 (repeatable). Two or more for production. With a VIP layer these nodes must also run a MetalLB speaker and reach the VIP's L2/BGP fabric")
-	cmd.Flags().StringVar(&o.TLSMode, "tls-mode", clusterinit.TLSModeACME,
+	cmd.Flags().StringVar(&o.TLSMode, "tls-mode", defaults.TLSMode,
 		"Platform TLS mode: 'acme' (cert-manager via the ACME ClusterIssuer, HTTP-01 through the Gateway), 'acme-dns01-route53' or 'acme-dns01-cloudflare' (same issuer, DNS-01 — for private/VPN-only clusters; requires --dns01-route53-* or --dns01-cloudflare-*), or 'byo-wildcard' (operator-supplied *.<domain> certificate, SOPS-committed, ACME Certificates suppressed; requires --tls-cert/--tls-key). See docs/platform/certificates.md")
 	cmd.Flags().StringVar(&o.DNS01Route53ZoneID, "dns01-route53-zone-id", "",
 		"Route53 hosted-zone ID (Z…) the DNS-01 solver writes challenge records into; acme-dns01-route53 only")
@@ -684,31 +662,35 @@ SCREAMING_SNAKE_CASE per the cluster-config.env convention).`,
 		"Comma-separated LAYER=PATH entries attaching Fleet-repository Kustomize Components to generated Flux layers (KUBE_DC_INIT_SITE_COMPONENTS)")
 	cmd.Flags().StringVar(&o.TrustedCABundle, "trusted-ca-bundle", "",
 		"Path to a certificate-only PEM CA bundle trusted by manager, backend, OIDC and OpenBao; written as a public ConfigMap and plan-pinned by SHA-256")
-	cmd.Flags().StringVar((*string)(&o.VMStorageMode), "vm-storage-mode", string(clusterinit.VMStorageLocal),
-		fmt.Sprintf("VM root-disk storage tier (optional; one of %s; default local — local-path). shared-rbd needs a rook-ceph-* object-storage mode (provides rbd-pool); shared-rbd-live-migration is installer-deferred", joinStringers(clusterinit.AllVMStorageModes)))
+	cmd.Flags().StringVar((*string)(&o.VMStorageMode), "vm-storage-mode", string(defaults.VMStorageMode),
+		fmt.Sprintf("VM root-disk storage tier (%s). Auto prepares Block images with KubeVirt on Ceph or a qualified external CSI profile. Local uses local-path. Shared-rbd prepares Filesystem images", joinStringers(clusterinit.AllVMStorageModes)))
 	cmd.Flags().StringSliceVar(&o.VMGoldens, "vm-golden", nil,
-		"FS golden OS for --vm-storage-mode=shared-rbd (repeatable/comma-sep, e.g. debian-12,alpine-3.21; default: one containerdisk golden; Windows opt-in)")
+		"Filesystem golden family for --vm-storage-mode=shared-rbd, repeatable (defaults to Debian 12 and Windows 11 where available)")
 	cmd.Flags().StringSliceVar(&o.VMGoldensBlock, "vm-golden-block", nil,
-		"Block/live-migration golden OS for --vm-storage-mode=shared-rbd-live-migration (repeatable; forward-compat — live migration is installer-deferred)")
+		"Block golden family for auto or shared-rbd-live-migration, repeatable (defaults to every prepared family in the Fleet starter)")
+	cmd.Flags().StringVar(&o.ManagedSSHImages, "managed-ssh-images", defaults.ManagedSSHImages,
+		"Prepare managed SSH images with KubeVirt (auto, on, or off). For external CSI, set VM_PREPARED_STORAGE_CLASS, VM_PREPARED_SNAPSHOT_CLASS, VM_PREPARED_CSI_DRIVER, and VM_PREPARED_FLUX_DEPENDENCY. On requires a qualified release")
+	cmd.Flags().StringVar(&o.ManagedSSHImagesRelease, "managed-ssh-images-release", "",
+		"Path to a qualified managed-ssh-images.json release manifest. Defaults to the manifest in the selected Fleet starter")
 
 	// --- Accelerators ---
-	cmd.Flags().StringVar((*string)(&o.GPUPlatform), "gpu-platform", string(clusterinit.GPUPlatformDisabled),
+	cmd.Flags().StringVar((*string)(&o.GPUPlatform), "gpu-platform", string(defaults.GPUPlatform),
 		fmt.Sprintf("GPU platform mode (one of %s)", joinStringers(clusterinit.AllGPUPlatformModes)))
-	cmd.Flags().StringVar((*string)(&o.GPUDriverSource), "gpu-driver-source", string(clusterinit.GPUDriverOperator),
+	cmd.Flags().StringVar((*string)(&o.GPUDriverSource), "gpu-driver-source", string(defaults.GPUDriverSource),
 		fmt.Sprintf("NVIDIA driver ownership (one of %s)", joinStringers(clusterinit.AllGPUDriverSources)))
-	cmd.Flags().StringVar(&o.GPUOperatorVersion, "gpu-operator-version", clusterinit.DefaultGPUOperatorVersion,
+	cmd.Flags().StringVar(&o.GPUOperatorVersion, "gpu-operator-version", defaults.GPUOperatorVersion,
 		"Pinned NVIDIA GPU Operator chart version")
-	cmd.Flags().StringVar(&o.NVIDIADriverVersion, "nvidia-driver-version", clusterinit.DefaultNVIDIADriverVersion,
+	cmd.Flags().StringVar(&o.NVIDIADriverVersion, "nvidia-driver-version", defaults.NVIDIADriverVersion,
 		"Pinned NVIDIA driver branch/version validated by kube-dc")
-	cmd.Flags().StringVar(&o.NVIDIAToolkitVersion, "nvidia-toolkit-version", clusterinit.DefaultNVIDIAToolkitVersion,
+	cmd.Flags().StringVar(&o.NVIDIAToolkitVersion, "nvidia-toolkit-version", defaults.NVIDIAToolkitVersion,
 		"Pinned NVIDIA container-toolkit version")
 	cmd.Flags().BoolVar(&o.HAMiEnabled, "hami-enabled", false,
 		"Install Shared GPU scheduling/runtime support (required by pod-hami mode)")
-	cmd.Flags().StringVar((*string)(&o.GPUSharedAllocator), "gpu-shared-allocator", string(clusterinit.GPUSharedAllocatorAuto),
+	cmd.Flags().StringVar((*string)(&o.GPUSharedAllocator), "gpu-shared-allocator", string(defaults.GPUSharedAllocator),
 		fmt.Sprintf("Shared GPU allocator (one of %s; DRA is recommended and auto fails closed if DRA qualification is unavailable)", joinStringers(clusterinit.AllGPUSharedAllocators)))
-	cmd.Flags().StringVar(&o.HAMiVersion, "hami-version", clusterinit.DefaultHAMiVersion,
+	cmd.Flags().StringVar(&o.HAMiVersion, "hami-version", defaults.HAMiVersion,
 		"Pinned Shared GPU runtime chart version")
-	cmd.Flags().StringVar(&o.HAMiSchedulerVersion, "hami-scheduler-version", clusterinit.DefaultHAMiSchedulerKubeVersion,
+	cmd.Flags().StringVar(&o.HAMiSchedulerVersion, "hami-scheduler-version", defaults.HAMiSchedulerVersion,
 		"Pinned kube-scheduler image version used by Shared GPU scheduling")
 	cmd.Flags().StringSliceVar(&gpuNodeModeFlags, "gpu-node-mode", nil,
 		"Per-node GPU owner (repeatable/comma-separated NODE=pod-hami|vm-passthrough|vm-vgpu|disabled)")
@@ -1517,12 +1499,27 @@ func runApplyEngine(ctx context.Context, out io.Writer, o *clusterinit.InitOptio
 	// Read-only; only runs in adopt mode. Escape: --allow-unpinned-adopt.
 	if o.Mode == clusterinit.ModeAdopt {
 		adoptEnv, overlayExists := effectiveAdoptEnv(o, out)
+		// The overlay's selection of the new-install profile. When an existing
+		// overlay cannot be read, assume it selects the profile: the gate then
+		// refuses only a cluster that already runs one of its components.
+		var fresh clusterinit.FreshProfile
+		if overlayExists {
+			if repoRoot, err := resolveFleetRepo(o.Repo); err == nil {
+				if fresh, err = clusterinit.ReadFreshProfile(filepath.Join(repoRoot, "clusters", o.Name)); err != nil {
+					fmt.Fprintf(out, "[adopt] could not read the overlay's profile (%v) — treating it as the new-install profile.\n", err)
+					fresh = clusterinit.FreshProfile{Core: true, CDI: true}
+				}
+			} else {
+				fresh = clusterinit.FreshProfile{Core: true, CDI: true}
+			}
+		}
 		if err := step(rep, clusterinit.StepAdoptGate, func() error {
 			return clusterinit.CheckAdoptPinned(ctx, clusterinit.AdoptGateOptions{
 				Inspector:      session.K8s,
 				Env:            adoptEnv,
 				Allow:          o.AllowUnpinnedAdopt,
 				OverlayMissing: !overlayExists,
+				FreshProfile:   fresh,
 				ClusterName:    o.Name,
 				Out:            out,
 			})
@@ -2311,7 +2308,13 @@ func discoverFleetState(o *clusterinit.InitOptions) clusterinit.FleetState {
 	if o.FleetMode != clusterinit.FleetExistingFleet || o.Repo == "" {
 		return clusterinit.FleetState{}
 	}
-	st := clusterinit.FleetState{}
+	// The repo is at hand: a missing release-pins.env is known to be empty,
+	// not unknown.
+	pins := clusterinit.ReadReleasePins(o.Repo)
+	if pins == nil {
+		pins = map[string]string{}
+	}
+	st := clusterinit.FleetState{ReleasePins: pins}
 	clusters, err := discover.ListClusters(o.Repo)
 	if err != nil {
 		// Don't fail the whole dry-run — surface "no priors" silently
@@ -2480,10 +2483,12 @@ func initEnvPrefill() map[string]string {
 		// operator pasting a secret here: an imported key ends up in Sets and
 		// then IN CLEARTEXT in cluster-config.env / --save-config output (codex
 		// 2026-08-06, P0). Dedicated secret channels live outside this namespace.
-		if strings.Contains(name, "SECRET") || strings.Contains(name, "TOKEN") || strings.Contains(name, "PASSWORD") {
+		// A key that holds a Secret's name is a setting (clusterinit.IsSecretNameKey).
+		native := strings.TrimPrefix(name, clusterinit.InitPrefix)
+		if !clusterinit.IsSecretNameKey(native) && (strings.Contains(name, "SECRET") || strings.Contains(name, "TOKEN") || strings.Contains(name, "PASSWORD")) {
 			continue
 		}
-		out[strings.TrimPrefix(name, clusterinit.InitPrefix)] = val
+		out[native] = val
 	}
 	return out
 }
@@ -2663,7 +2668,7 @@ func assertRequiredFlagsRegistered(fs *pflag.FlagSet) error {
 		"ceph-node", "ceph-storage-class", "ceph-osd-count", "ceph-osd-volume-size-gb",
 		"s3-hostname", "no-s3-exposure", "payg", "payg-managed-fees", "installation-kind", "managed-services",
 		"services-database-class", "services-storage-budget", "services-ha-storage-class", "services-ha-storage-budget", "services-egress-probe",
-		"vm-storage-mode", "vm-golden", "vm-golden-block",
+		"vm-storage-mode", "vm-golden", "vm-golden-block", "managed-ssh-images", "managed-ssh-images-release",
 		"ingress-address-layer", "ingress-node",
 		"tls-mode", "tls-cert", "tls-key", "trusted-ca-bundle",
 		"dns01-route53-zone-id", "dns01-route53-region", "dns01-route53-access-key-id", "dns01-route53-secret-key-file",
@@ -2864,10 +2869,7 @@ func gatherPanelProbe(ctx context.Context) *initform.ProbePrefill {
 // preflight (early, user-visible failure — a dry-run validates too) and
 // runApplyEngine (the value that actually ships) go through this one door.
 func loadWildcardTLSFromOptions(o *clusterinit.InitOptions) (*clusterinit.WildcardTLSMaterial, error) {
-	if o.TLSMode != clusterinit.TLSModeBYOWildcard {
-		return nil, nil
-	}
-	return clusterinit.LoadWildcardTLS(o.TLSCert, o.TLSKey, o.Domain)
+	return clusterinit.WildcardTLSFor(o)
 }
 
 // loadDNS01FromOptions loads + validates the acme-dns01-route53 solver
@@ -2875,27 +2877,21 @@ func loadWildcardTLSFromOptions(o *clusterinit.InitOptions) (*clusterinit.Wildca
 // or returns (nil, nil) in other TLS modes. Both the RunE preflight and
 // runApplyEngine go through this one door.
 func loadDNS01FromOptions(o *clusterinit.InitOptions) (*clusterinit.DNS01Route53Material, error) {
-	if o.TLSMode != clusterinit.TLSModeACMEDNS01Route53 {
-		return nil, nil
-	}
-	return clusterinit.LoadDNS01Route53(
-		o.DNS01Route53ZoneID, o.DNS01Route53Region, o.DNS01Route53AccessKeyID,
-		o.DNS01Route53SecretKeyFile, os.Getenv(clusterinit.KubeDCDNS01SecretKeyEnv))
+	return clusterinit.DNS01Route53For(o, os.Getenv)
 }
 
 // loadDNS01CloudflareFromOptions loads + validates the Cloudflare DNS-01
 // solver config; (nil, nil) when neither the dedicated mode nor the
 // wildcard opt-in (--dns01-cloudflare-zone with --tls-mode=acme) is in play.
 func loadDNS01CloudflareFromOptions(o *clusterinit.InitOptions) (*clusterinit.DNS01CloudflareMaterial, error) {
-	return clusterinit.LoadDNS01Cloudflare(o.TLSMode, o.Domain, o.DNS01CloudflareZone,
-		o.DNS01CloudflareAPITokenFile, os.Getenv(clusterinit.KubeDCDNS01CloudflareTokenEnv))
+	return clusterinit.DNS01CloudflareFor(o, os.Getenv)
 }
 
 // loadTrustedCAFromOptions validates the public CA material named by the
 // operator. Only the canonical fingerprint enters the plan; apply reloads and
 // compares it before any fleet mutation.
 func loadTrustedCAFromOptions(o *clusterinit.InitOptions) (*clusterinit.TrustedCAMaterial, error) {
-	return clusterinit.LoadTrustedCABundle(o.TrustedCABundle)
+	return clusterinit.TrustedCAFor(o)
 }
 
 // siteComponents returns the validated KUBE_DC_INIT_SITE_COMPONENTS entries.

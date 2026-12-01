@@ -132,9 +132,11 @@ func ValidateInputSpec(src map[string]string) error {
 }
 
 // IsSecretConfigKey identifies credential values, not references or boolean
-// capability flags. Known installation path fields are explicitly allowed.
+// capability flags. Known installation path fields are explicitly allowed,
+// and so are the keys that hold a Secret's name (IsSecretNameKey); every
+// other key that ends in _SECRET is a credential.
 func IsSecretConfigKey(k string) bool {
-	if IsOrchestrationKey(k) {
+	if IsOrchestrationKey(k) || IsSecretNameKey(k) {
 		return false
 	}
 	for _, suffix := range []string{"_REF", "_NAME", "_ENABLED", "_READY", "_FILE"} {

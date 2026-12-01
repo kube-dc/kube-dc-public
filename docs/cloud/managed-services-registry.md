@@ -134,6 +134,65 @@ Both are in the console (the service's operations) and as `ServiceOperation`
 objects. A registry created before these operations existed gets them once the
 platform operator adopts the current catalog for it.
 
+## Retention
+
+A development registry can remove old tags by a rule you set. Without the
+`retention` parameter every tag is kept.
+
+```yaml
+spec:
+  parameters:
+    retention:
+      mode: Preview        # Preview (default) or Delete
+      keepDays: 30         # 1 to 3650
+      keepNewest: 5        # 0 to 100
+      keepTags: ["^v[0-9]", "^release-"]   # optional, regular expressions
+```
+
+A tag is kept when it matches `keepTags`, when its image was pushed or pulled
+in the last `keepDays` days, or when it is one of the `keepNewest` most
+recently pushed tags of its repository. Every other tag is removed, and an
+image is deleted once no tag holds it.
+
+- **Start in Preview.** The registry removes nothing and writes each
+  decision to its log (`keep` or `delete`, with the repository and tag). Read
+  it with `kubectl -n <project> logs deploy/<registry>` before you switch to
+  `Delete`.
+  - Preview also pauses the hourly removal of untagged images. A registry
+    whose tags are pushed again (CI pushing `latest`) grows faster meanwhile,
+    so watch its storage and keep Preview short.
+  - The registry counts pulls only from the moment a rule exists. A tag that
+    was pulled before but pushed long ago is unknown as used: put tags whose
+    pulls matter in `keepTags`, or stay in Preview long enough for their pulls
+    to be recorded.
+- **The time is the image's, not the tag's.** Adding a new tag to an old image
+  does not make it new again, and two tags of one image share its times. Use
+  `keepTags` for tags that must stay, whatever their age.
+- **A pull is counted only when the image is downloaded.** A workload whose
+  node already has the image does not pull it, so a long-running workload can
+  use an image the rule sees as unused. Keep such images with `keepTags`.
+- **The count.** `keepNewest` counts only tags that `keepTags` and the
+  `kdc-` tags do not already keep. Tags with the same push time (tags of one
+  image) are ordered by name.
+- **A push during a cleanup.** Rarely, a tag pushed again (CI pushing
+  `latest`) at the moment the registry cleans up can be removed right after
+  the push. Push it again. Tags in `keepTags` and `kdc-` tags are never
+  affected.
+- **Applications.** Every image a Kube-DC Application build pushed, or that an
+  Application records as a release by digest, keeps a `kdc-` tag the rule
+  never removes, so its releases and rollbacks always find their images. An
+  Application that runs an image **by tag** (`source.image` with
+  `name:tag`) is kept only by your rule: add the tag to `keepTags`, or use a
+  digest (`name@sha256:…`). Those
+  images are kept until a later version of the platform releases them; the
+  rule removes only their older commit tags. Do not delete `kdc-` tags.
+- **Untagged images** (an image whose tag was pushed again) are deleted at
+  the registry's next cleanup, about hourly, with or without a rule.
+- **Production plan.** Not available; a production registry keeps every
+  image.
+
+Changing the rule restarts the registry: a short outage.
+
 ## Metrics
 
 The console's health tiles show storage, CPU and memory. The **Metrics** tab

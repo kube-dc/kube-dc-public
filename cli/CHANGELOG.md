@@ -1,5 +1,15 @@
 # kube-dc CLI changelog
 
+## Unreleased
+
+- New `kube-dc app` commands operate the Applications (`apps.kube-dc.com/v1alpha1`) of a Project, on a platform that serves the Application API. They work in the current context's Project, or the one given with `-n`:
+  - `app list` shows the Project's Applications (not their previews); `-o json` prints `[]` for none. On an installation that does not run Applications, `app list` and the commands that take an app name say so and point to plain manifests and your own GitHub Actions workflow, instead of reporting the app as missing. `app status <app>` gives one app's state in plain words (conditions, address, release, latest build). Both, and `app builds`, take `-o table|json|yaml`.
+  - `app wait <app>` waits until the app is ready for its current spec (`--timeout`, default 15 minutes) and exits 1 when the app needs attention.
+  - `app builds <app>` lists an app's builds, newest first. `app logs <app>` prints the latest build's log, or the one named with `--build` (`--tail`, default 200 lines). When the build's pod is gone it prints the tail a failed build recorded, and otherwise says that no tail was recorded. `app rebuild <app>` builds the branch head again, or the commit given with `--commit` (40 hexadecimal characters), and deploys it. `app cancel <build>` cancels a build; its record stays.
+  - `app rollback <app>` pins an earlier release, by default the one before the running one (`--to <release>` picks another), until `app resume <app>` deploys the newest release again. `app release retry <app>` runs the release command again for the release that waits on it.
+  - `app pause <app>` and `app unpause <app>` stop and resume builds and rollouts; the running version keeps serving while paused. `app open <app>` prints the app's address.
+  - `app delete <app> --yes` deletes an Application with the Deployment, address, scheduled jobs and previews it still owns; the Deployment, Service and autoscaler of a detached app keep running. Its data volume `<app>-data` is kept unless you pass `--delete-volume`, whatever `deletionPolicy.volume` the Application was created with: the command sets the policy to match before it deletes, and its output says whether the volume goes. A volume that is not the app's own (it existed before the app), or that belongs to a detached app, is kept in either case. Registry images are kept. A preview cannot be deleted this way: it goes when its pull request closes or it expires.
+
 ## v0.9.26 — 2026-11-19
 
 Installs platform bundle 0.9.25: the default starter is now `oci://ghcr.io/kube-dc/fleet-starter:v0.9.25` (`sha256:9775313bba4bc67949a870a5df72a28c2a66d7c3f0629fe74fdec546cbbfb095`); v0.9.19 and the v0.9.25 prerelease installed bundle 0.9.16 by default. That starter digest was accepted on a clean twelve-host bare-metal installation into a fleet repository on a self-managed GitLab, with a build of this source that differs only in the default bundle version: `bootstrap init` finished with exit 0 and `bootstrap accept` reported `usable`. Everything below is new since v0.9.19; the v0.9.25 prerelease already had all but the first five items.

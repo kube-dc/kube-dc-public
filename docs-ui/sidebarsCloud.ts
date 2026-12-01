@@ -137,6 +137,7 @@ const sidebars: SidebarsConfig = {
       items: [
         'creating-vm',
         'connecting-vm',
+        'managed-vm-ssh',
         'vm-lifecycle',
       ],
     },

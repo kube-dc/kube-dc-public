@@ -347,9 +347,17 @@ exceeds. The group picks the Role up as soon as it exists or is narrowed.
 | `configmaps` | full CRUD | full CRUD | get, list | get, list |
 | `persistentvolumeclaims` | full CRUD | full CRUD | get, list, watch | get, list |
 | RBAC (roles, bindings) | full CRUD | ❌ | ❌ | ❌ |
+| Pod patch or update (labels, annotations) | ❌ | ❌ | ❌ | ❌ |
 | Pod exec, attach, or port-forward | ❌ | ❌ | ❌ | ❌ |
 | VM/VMI port-forward | ❌ | ❌ | ❌ | ❌ |
 | `networkpolicies` | ❌ | ❌ | ❌ | ❌ |
+
+No Project role can patch or update a running pod, so `kubectl label pod` and
+`kubectl annotate pod` are refused with `Forbidden`. Change the labels or
+annotations in the Deployment's (or StatefulSet's) pod template instead,
+which rolls out new pods with them, or delete the pod and let its controller
+recreate it. To take one pod out of a Service for debugging, run a separate
+copy with different labels rather than relabelling the live pod.
 
 ## Troubleshooting
 

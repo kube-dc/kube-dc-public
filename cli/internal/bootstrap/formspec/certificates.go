@@ -1,4 +1,4 @@
-package initform
+package formspec
 
 import (
 	"fmt"
@@ -13,21 +13,21 @@ import (
 // writes and ImportMap reads for the TLS flags, so a value set in a row and
 // one set in the environment editor or --config are the same input.
 const (
-	keyTLSMode             = "TLS_MODE"
-	keyTLSCert             = clusterinit.InitPrefix + "TLS_CERT"
-	keyTLSKey              = clusterinit.InitPrefix + "TLS_KEY"
-	keyTrustedCA           = clusterinit.InitPrefix + "TRUSTED_CA_BUNDLE"
-	keyRoute53Zone         = "DNS01_ROUTE53_ZONE_ID"
-	keyRoute53Region       = "DNS01_ROUTE53_REGION"
-	keyRoute53AccessKey    = "DNS01_ROUTE53_ACCESS_KEY_ID"
-	keyRoute53SecretFile   = clusterinit.InitPrefix + "DNS01_ROUTE53_SECRET_KEY_FILE"
-	keyCloudflareZone      = "DNS01_CLOUDFLARE_ZONE"
-	keyCloudflareTokenFile = clusterinit.InitPrefix + "DNS01_CLOUDFLARE_API_TOKEN_FILE"
+	KeyTLSMode             = "TLS_MODE"
+	KeyTLSCert             = clusterinit.InitPrefix + "TLS_CERT"
+	KeyTLSKey              = clusterinit.InitPrefix + "TLS_KEY"
+	KeyTrustedCA           = clusterinit.InitPrefix + "TRUSTED_CA_BUNDLE"
+	KeyRoute53Zone         = "DNS01_ROUTE53_ZONE_ID"
+	KeyRoute53Region       = "DNS01_ROUTE53_REGION"
+	KeyRoute53AccessKey    = "DNS01_ROUTE53_ACCESS_KEY_ID"
+	KeyRoute53SecretFile   = clusterinit.InitPrefix + "DNS01_ROUTE53_SECRET_KEY_FILE"
+	KeyCloudflareZone      = "DNS01_CLOUDFLARE_ZONE"
+	KeyCloudflareTokenFile = clusterinit.InitPrefix + "DNS01_CLOUDFLARE_API_TOKEN_FILE"
 )
 
-// tlsMode is the selected platform TLS mode; an absent key is the acme default.
-func (s *State) tlsMode() string {
-	if m := strings.TrimSpace(s.RetainedInputs[keyTLSMode]); m != "" {
+// TLSMode is the selected platform TLS mode; an absent key is the acme default.
+func (s *State) TLSMode() string {
+	if m := strings.TrimSpace(s.RetainedInputs[KeyTLSMode]); m != "" {
 		return m
 	}
 	return clusterinit.TLSModeACME
@@ -59,11 +59,12 @@ func retainedGet(key string) func(*State) string {
 func retainedSet(key string) func(*State, string) {
 	return func(s *State, v string) {
 		s.setRetainedInput(key, v)
-		s.resolveDroppedCredentialRef(key)
+		s.ResolveDroppedCredentialRef(key)
 	}
 }
 
-func (s *State) resolveDroppedCredentialRef(key string) {
+// ResolveDroppedCredentialRef forgets the dropped-prefill marker of key.
+func (s *State) ResolveDroppedCredentialRef(key string) {
 	kept := s.DroppedCredentialRefs[:0:0]
 	for _, k := range s.DroppedCredentialRefs {
 		if k != key {
@@ -73,11 +74,11 @@ func (s *State) resolveDroppedCredentialRef(key string) {
 	s.DroppedCredentialRefs = kept
 }
 
-// unresolvedCredentialRef is the first dropped prefill the selected mode
+// UnresolvedCredentialRef is the first dropped prefill the selected mode
 // still uses, or "".
-func (s *State) unresolvedCredentialRef() string {
+func (s *State) UnresolvedCredentialRef() string {
 	for _, k := range s.DroppedCredentialRefs {
-		if s.credentialKeyApplies(k) {
+		if s.CredentialKeyApplies(k) {
 			return k
 		}
 	}
@@ -85,44 +86,44 @@ func (s *State) unresolvedCredentialRef() string {
 }
 
 func tlsModeIs(mode string) func(*State) bool {
-	return func(s *State) bool { return s.tlsMode() == mode }
+	return func(s *State) bool { return s.TLSMode() == mode }
 }
 
-// setTLSMode selects a mode and drops the inputs only another mode uses, so a
+// SetTLSMode selects a mode and drops the inputs only another mode uses, so a
 // hidden row cannot block Review or reach init. The CA bundle stays: it is
 // independent of the mode. Cloudflare inputs stay under acme, where they add
 // DNS-01 for the wildcard only.
-func (s *State) setTLSMode(mode string) {
+func (s *State) SetTLSMode(mode string) {
 	if mode == clusterinit.TLSModeACME {
 		mode = ""
 	}
-	s.setRetainedInput(keyTLSMode, mode)
+	s.setRetainedInput(KeyTLSMode, mode)
 	if mode != clusterinit.TLSModeBYOWildcard {
-		s.setRetainedInput(keyTLSCert, "")
-		s.setRetainedInput(keyTLSKey, "")
+		s.setRetainedInput(KeyTLSCert, "")
+		s.setRetainedInput(KeyTLSKey, "")
 	}
 	if mode != clusterinit.TLSModeACMEDNS01Route53 {
-		for _, k := range []string{keyRoute53Zone, keyRoute53Region, keyRoute53AccessKey, keyRoute53SecretFile} {
+		for _, k := range []string{KeyRoute53Zone, KeyRoute53Region, KeyRoute53AccessKey, KeyRoute53SecretFile} {
 			s.setRetainedInput(k, "")
 		}
 	}
 	if mode != "" && mode != clusterinit.TLSModeACMEDNS01Cloudflare {
-		s.setRetainedInput(keyCloudflareZone, "")
-		s.setRetainedInput(keyCloudflareTokenFile, "")
+		s.setRetainedInput(KeyCloudflareZone, "")
+		s.setRetainedInput(KeyCloudflareTokenFile, "")
 	}
 }
 
 func cloudflareRows(s *State) bool {
-	m := s.tlsMode()
+	m := s.TLSMode()
 	return m == clusterinit.TLSModeACME || m == clusterinit.TLSModeACMEDNS01Cloudflare
 }
 
-// validateCredentialFile accepts the absolute path of an existing regular
+// ValidateCredentialFile accepts the absolute path of an existing regular
 // file only. Certificates, keys and tokens are referenced, never pasted: a
 // pasted value would be shown on screen and saved into the draft, and it is
 // never the name of an existing file. init reads these files on this
 // workstation, so they must exist here.
-func validateCredentialFile(v string) error {
+func ValidateCredentialFile(v string) error {
 	if !strings.HasPrefix(v, "/") || strings.ContainsAny(v, " \t\r\n") {
 		return fmt.Errorf("enter the absolute path of the file, not its contents")
 	}
@@ -136,9 +137,9 @@ func validateCredentialFile(v string) error {
 // Cloudflare DNS-01 serves the wildcard only and needs the zone as its
 // explicit opt-in.
 func (s *State) cloudflareWildcardZoneMissing() bool {
-	return s.tlsMode() == clusterinit.TLSModeACME &&
-		strings.TrimSpace(s.RetainedInputs[keyCloudflareTokenFile]) != "" &&
-		strings.TrimSpace(s.RetainedInputs[keyCloudflareZone]) == ""
+	return s.TLSMode() == clusterinit.TLSModeACME &&
+		strings.TrimSpace(s.RetainedInputs[KeyCloudflareTokenFile]) != "" &&
+		strings.TrimSpace(s.RetainedInputs[KeyCloudflareZone]) == ""
 }
 
 // dropUnverifiedCredentialRefs removes credential file references that do
@@ -150,7 +151,7 @@ func (s *State) dropUnverifiedCredentialRefs() {
 	s.DroppedCredentialRefs = nil
 	var keys []string
 	for k, v := range s.RetainedInputs {
-		if clusterinit.IsCredentialFileKey(k) && strings.TrimSpace(v) != "" && validateCredentialFile(v) != nil {
+		if clusterinit.IsCredentialFileKey(k) && strings.TrimSpace(v) != "" && ValidateCredentialFile(v) != nil {
 			keys = append(keys, k)
 		}
 	}
@@ -164,15 +165,15 @@ func (s *State) dropUnverifiedCredentialRefs() {
 	s.DroppedCredentialRefs = keys
 }
 
-// credentialKeyApplies reports whether a credential file key is used by the
+// CredentialKeyApplies reports whether a credential file key is used by the
 // selected TLS mode; a dropped prefill of an unused key needs no re-entry.
-func (s *State) credentialKeyApplies(k string) bool {
+func (s *State) CredentialKeyApplies(k string) bool {
 	switch k {
-	case keyTLSCert, keyTLSKey:
-		return s.tlsMode() == clusterinit.TLSModeBYOWildcard
-	case keyRoute53SecretFile:
-		return s.tlsMode() == clusterinit.TLSModeACMEDNS01Route53
-	case keyCloudflareTokenFile:
+	case KeyTLSCert, KeyTLSKey:
+		return s.TLSMode() == clusterinit.TLSModeBYOWildcard
+	case KeyRoute53SecretFile:
+		return s.TLSMode() == clusterinit.TLSModeACMEDNS01Route53
+	case KeyCloudflareTokenFile:
 		return cloudflareRows(s)
 	}
 	return true // the private CA bundle applies to every mode

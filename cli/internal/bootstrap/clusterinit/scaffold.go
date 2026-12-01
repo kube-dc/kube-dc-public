@@ -110,7 +110,8 @@ type ScaffoldOptions struct {
 	// VMStorage carries the VM root-disk mode + golden subset. shared-rbd
 	// triggers the writer (step 9: rbd-vm.yaml + goldens overlay +
 	// kustomization resource); local writes nothing. See vmstorage.go.
-	VMStorage VMStorageSpec
+	VMStorage               VMStorageSpec
+	checkCatalogFluxRuntime func(context.Context) error
 
 	// ImageAccel wires the image-acceleration trio (tenant-addons,
 	// cdi-os-mirror, registry-depot). Default-on; see imageaccel.go.
@@ -244,6 +245,53 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	if err := ValidateGPUScaffold(opts.FleetRepo, opts.GPU); err != nil {
 		return fmt.Errorf("scaffold: %w", err)
 	}
+	reviewed := opts.Plan.StarterManagedSSHImagesDigest
+	if reviewed != nil && *reviewed != "" && opts.VMStorage.managedSSHImages == nil {
+		return fmt.Errorf("scaffold: %w: managed SSH images are disabled for the reviewed starter release", ErrPlanInputDrift)
+	}
+	if spec := opts.VMStorage.managedSSHImages; spec != nil {
+		if reviewed != nil {
+			// Re-read the actual checkout before writing any scaffold files.
+			spec.release = nil
+		}
+		if err := spec.resolveRelease(opts.FleetRepo); err != nil {
+			return fmt.Errorf("scaffold: %w", err)
+		}
+		if reviewed != nil && *reviewed != spec.release.digest() {
+			return fmt.Errorf("scaffold: %w: the reviewed managed SSH starter release changed", ErrPlanInputDrift)
+		}
+		profile, err := preparedVMStorageFrom(opts.Sets)
+		if err != nil {
+			return fmt.Errorf("scaffold: %w", err)
+		}
+		if profile.external && spec.release != nil {
+			if err := checkCatalogBootstrapFlux(opts.FleetRepo, opts.Plan.ClusterName); err != nil {
+				return fmt.Errorf("scaffold: %w", err)
+			}
+			if opts.checkCatalogFluxRuntime != nil {
+				if err := opts.checkCatalogFluxRuntime(ctx); err != nil {
+					return fmt.Errorf("scaffold: %w", err)
+				}
+			}
+		}
+	}
+	if spec := opts.VMStorage.catalogBlock; spec != nil {
+		if err := spec.resolve(opts.FleetRepo, opts.Plan.ClusterName); err != nil {
+			return fmt.Errorf("scaffold: %w", err)
+		}
+		if len(spec.candidates) != 0 && opts.checkCatalogFluxRuntime != nil {
+			if err := opts.checkCatalogFluxRuntime(ctx); err != nil {
+				if spec.required {
+					return fmt.Errorf("scaffold: %w", err)
+				}
+				spec.candidates = nil
+				spec.skipped = err.Error()
+			}
+		}
+		if spec.skipped != "" {
+			fmt.Fprintf(out, "[scaffold] using local VM storage: %s\n", spec.skipped)
+		}
+	}
 
 	// (1) Preflight: refuse if the marker file already exists.
 	// We check `cluster-config.env` rather than the bare directory
@@ -339,6 +387,14 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 		}
 		scaffoldEnv["SCAFFOLD_SERVICES_RABBITMQ_PINS"] = string(encoded)
 	}
+	// The CRD artifact digest moves with KUBE_DC_VERSION as one unit, decided
+	// from every layer before the script decides whether to write the
+	// kube-dc-crds layer (kube-dc docs/prd/crd-delivery.md).
+	crdDigest, err := resolveCRDDigest(ReadReleasePins(opts.FleetRepo), opts.Plan.InheritedDefaults, opts.Sets)
+	if err != nil {
+		return fmt.Errorf("scaffold: %w", err)
+	}
+	scaffoldEnv[ScaffoldCRDDigestEnv] = crdDigest
 	scriptArgs := []string{opts.Plan.ClusterName, opts.Plan.Domain, opts.NodeExternalIP}
 	if opts.KubeconfigPath != "" {
 		scriptArgs = append(scriptArgs, opts.KubeconfigPath)
@@ -372,6 +428,12 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	envPath := filepath.Join(clusterDir, "cluster-config.env")
 	if err := postProcessClusterConfig(envPath, opts.Plan, opts.Sets, opts.NodeCIDR, opts.GPU); err != nil {
 		return fmt.Errorf("scaffold: post-process %s: %w", envPath, err)
+	}
+	if err := writeCRDDigest(envPath, crdDigest); err != nil {
+		return err
+	}
+	if err := checkCRDWiring(clusterDir, envPath); err != nil {
+		return err
 	}
 	// The none layer's front door is the node's own address, but only a
 	// NAT-free one is what DNS names — and SingleIPNAT plus this cluster's
@@ -463,14 +525,19 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 		fmt.Fprintf(out, "[scaffold] WARNING: front door %s is inside the infra routes; Project Pods cannot reach platform hostnames. Enable managed services, or configure an internal front door (docs/platform/internal-platform-endpoints.md, Class D)\n", front)
 	}
 
-	// (9) VM root-disk storage wiring — rbd-vm.yaml (base + goldens Flux
-	// Kustomizations) + the selected FS golden subset overlay +
-	// kustomization resource. No-op for local; fails closed for
-	// shared-rbd-live-migration (Validate already refuses it, this is
-	// defense in depth). Independent of the object-storage kustomization
-	// patch (adds a different resource entry).
+	// (9) Each VM storage tier wires its own prepared-image overlays.
 	if err := WriteVMStorage(opts.FleetRepo, opts.Plan.ClusterName, opts.VMStorage, out); err != nil {
 		return fmt.Errorf("scaffold: %w", err)
+	}
+	if spec := opts.VMStorage.catalogBlock; spec != nil {
+		if err := writeCatalogBlockGoldens(opts.FleetRepo, opts.Plan.ClusterName, *spec, out); err != nil {
+			return fmt.Errorf("scaffold: %w", err)
+		}
+	}
+	if spec := opts.VMStorage.managedSSHImages; spec != nil && spec.release != nil {
+		if err := writeManagedSSHImages(opts.FleetRepo, opts.Plan.ClusterName, *spec, out); err != nil {
+			return fmt.Errorf("scaffold: %w", err)
+		}
 	}
 
 	// (9b) Tenant-cluster BASELINE — cilium CNI, coredns, metrics-server.
@@ -490,6 +557,13 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	}
 	if err != nil {
 		return fmt.Errorf("scaffold: %w", err)
+	}
+	// (9c') Managed SSH images without a release: the installation builds
+	// its own, which needs the cdi-os-mirror bucket wired just above.
+	if spec := opts.VMStorage.managedSSHImages; spec != nil && spec.release == nil {
+		if _, err := writeManagedSSHSiteImages(opts.FleetRepo, opts.Plan.ClusterName, opts.Plan.Domain, spec.required, out); err != nil {
+			return fmt.Errorf("scaffold: %w", err)
+		}
 	}
 
 	// (9d) Per-tenant metrics write path (cortex-tenant + alloy-metrics).

@@ -44,6 +44,9 @@ var settingInfo = map[string]SettingInfo{
 // means the CLI has no scalar schema for that key; it does not mean the key is
 // unsupported by Fleet.
 func KnownSetting(key string) (SettingInfo, bool) {
+	if desc, ok := secretNameKeys[key]; ok {
+		return SettingInfo{Description: desc, Format: "Kubernetes Secret name"}, true
+	}
 	info, ok := settingInfo[key]
 	return info, ok
 }
@@ -53,6 +56,11 @@ func validateKnownSetting(key, value string) error {
 		return nil // explicit empty may intentionally disable a Fleet default
 	}
 	bad := func(format string) error { return fmt.Errorf("%s must be %s", key, format) }
+	if IsSecretNameKey(key) && !validSecretName(value) {
+		// The message names the key only: a credential pasted here by
+		// mistake is not repeated.
+		return bad("the name of a Kubernetes Secret (lowercase letters, digits, '-' and '.', at most 253 characters)")
+	}
 	switch key {
 	case "EXT_NET_MTU":
 		n, err := strconv.Atoi(value)

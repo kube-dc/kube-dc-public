@@ -164,6 +164,27 @@ func TestCompileRejectsHostConflictAndSecret(t *testing.T) {
 	}
 }
 
+// DT2.08: a configFile key that holds a Secret's name is a setting.
+func TestCompileCarriesSecretNameKeys(t *testing.T) {
+	s, _ := fixture(t)
+	if err := os.WriteFile(s.Platform.ConfigFile, []byte(baseConfig("demo")+"PAYG_DB_CA_SECRET=grafana-pg-ca\nPAYG_NATIVE_LOKI_SECRET=native-loki-writer\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Compile(s)
+	if err != nil {
+		t.Fatalf("a Secret-name key was refused: %v", err)
+	}
+	if got.Init.Sets["PAYG_DB_CA_SECRET"] != "grafana-pg-ca" || got.Init.Sets["PAYG_NATIVE_LOKI_SECRET"] != "native-loki-writer" {
+		t.Fatalf("Secret-name keys were not carried: %v", got.Init.Sets)
+	}
+	if err := os.WriteFile(s.Platform.ConfigFile, []byte(baseConfig("demo")+"PAYG_DB_CA_SECRET=grafana-pg-ca\nSSO_BROKER_SECRET=broker-credential\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Compile(s); err == nil || !strings.Contains(err.Error(), "SSO_BROKER_SECRET") || strings.Contains(err.Error(), "broker-credential") {
+		t.Fatalf("expected a safe refusal of SSO_BROKER_SECRET, got %v", err)
+	}
+}
+
 func TestCompileRejectsUnsupportedCredentialRef(t *testing.T) {
 	s, _ := fixture(t)
 	s.CredentialRefs = map[string]string{"git": "agent:private-location"}

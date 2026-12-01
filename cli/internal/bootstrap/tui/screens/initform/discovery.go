@@ -2,14 +2,10 @@ package initform
 
 import (
 	"context"
-	"fmt"
-	"sort"
-	"strings"
 	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/shalb/kube-dc/cli/internal/bootstrap/clusterinit"
 	"github.com/shalb/kube-dc/cli/internal/bootstrap/setup"
 )
 
@@ -20,67 +16,13 @@ type hostSnapshot struct {
 }
 
 func (m *PanelModel) resourceRequests() ([]setup.ResourceRequest, error) {
-	if m.st.HostID == "" || m.st.SSHHost == "" {
-		return nil, fmt.Errorf("Enter the primary node name and SSH host first.")
-	}
-	targets, err := clusterinit.ParseSetPairs(splitComma(m.st.NodeSSHHosts))
+	targets, err := m.st.spec().HostTargets()
 	if err != nil {
 		return nil, err
 	}
-	if _, err := clusterinit.ParseSetPairs(splitComma(m.st.NodeSSHHostKeys)); err != nil {
-		return nil, err
-	}
-	if targets == nil {
-		targets = map[string]string{}
-	}
-	names := []string{m.st.HostID}
-	nics, err := clusterinit.ParseSetPairs(splitComma(m.st.NodeNICs))
-	if err != nil {
-		return nil, err
-	}
-	for node := range nics {
-		if _, exists := targets[node]; !exists {
-			targets[node] = ""
-		}
-	}
-	// Include assigned nodes even when their SSH target is missing. Discovery
-	// and the handoff gate must not silently omit a selected storage server.
-	if m.st.OSMode == string(clusterinit.RookCephLocal) && m.st.OSDNode != "" {
-		if _, ok := targets[m.st.OSDNode]; !ok {
-			targets[m.st.OSDNode] = ""
-		}
-	}
-	if m.st.OSMode == string(clusterinit.RookCephMultiNode) {
-		for _, pair := range m.st.CephNodes {
-			if node, _, ok := strings.Cut(pair, "="); ok {
-				if _, exists := targets[node]; !exists {
-					targets[node] = ""
-				}
-			}
-		}
-	}
-	if m.st.OSMode == string(clusterinit.RookCephMultiNode) {
-		for _, node := range splitComma(m.st.CephMonNodes) {
-			if _, ok := targets[node]; !ok {
-				targets[node] = ""
-			}
-		}
-	}
-	for node := range targets {
-		if node != m.st.HostID {
-			names = append(names, node)
-		}
-	}
-	if len(names) > 32 {
-		return nil, fmt.Errorf("Inspect at most 32 hosts in one discovery run.")
-	}
-	sort.Strings(names)
 	var requests []setup.ResourceRequest
-	for _, node := range names {
-		if err := clusterinit.ValidateK8sNodeNameField(node); err != nil {
-			return nil, err
-		}
-		requests = append(requests, m.requestForHost(node))
+	for _, t := range targets {
+		requests = append(requests, m.resourceRequest(t))
 	}
 	return requests, nil
 }

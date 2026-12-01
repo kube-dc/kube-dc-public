@@ -32,7 +32,7 @@ var version = "dev"
 
 // starterBundleVersion is the platform bundle qualified with this CLI release.
 // Installer and platform releases have independent immutable version histories.
-var starterBundleVersion = "v0.9.26"
+var starterBundleVersion = "v0.9.27"
 
 func main() {
 	rootCmd := newRootCmd()
@@ -85,12 +85,15 @@ It follows the same patterns as AWS CLI, GCloud, and other cloud provider CLIs:
 	rootCmd.AddCommand(alertsCmd())
 	rootCmd.AddCommand(bootstrapCmd())
 	rootCmd.AddCommand(secretsCmd())
+	rootCmd.AddCommand(sshCmd())
 	rootCmd.AddCommand(certificatesCmd())
 	rootCmd.AddCommand(kmsCmd())
+	rootCmd.AddCommand(appCmd())
 	rootCmd.AddCommand(dbCmd())
 	rootCmd.AddCommand(orgsCmd())
 	rootCmd.AddCommand(machineIdentitiesCmd())
 	rootCmd.AddCommand(auditCmd())
+	rootCmd.AddCommand(engineCmd())
 	rootCmd.AddCommand(versionCmd())
 	rootCmd.AddCommand(updateCmd())
 	return rootCmd
@@ -159,6 +162,7 @@ func loginCmd() *cobra.Command {
 	var deviceCode bool
 	var caCertFile string
 	var insecure bool
+	var execCommand string
 
 	cmd := &cobra.Command{
 		Use:   "login",
@@ -184,7 +188,17 @@ Two identity modes:
   --admin        Platform-admin login against the master realm and the
                  'kube-dc-admin' OIDC client. Writes a single context
                  named kube-dc/<domain>/admin with cluster-wide RBAC
-                 (via the platform:admin group claim).`,
+                 (via the platform:admin group claim).
+
+The contexts run "kube-dc credential" as kubectl's credential plugin, and name
+it as "kube-dc", which kubectl finds through PATH. A program that keeps its own
+copy of kube-dc off PATH passes --exec-command with that copy's absolute path,
+which is then written instead. Kube-DC Desktop does this.
+
+The sign-in and every context are stored together, each file replaced in one
+step. A login stopped with Ctrl+C or SIGTERM before it stored anything exits
+with code 130 and leaves the previous sign-in and kubeconfig as they were; once
+it is storing, it finishes first, then exits 0 (1 if storing failed).`,
 		Example: `  # Organization login
   kube-dc login --domain stage.kube-dc.com --org shalb
 
@@ -200,15 +214,22 @@ Two identity modes:
 			if admin && org != "" {
 				return fmt.Errorf("--admin and --org are mutually exclusive (admin always uses the master realm)")
 			}
+			execPath, err := resolveExecCommand(execCommand)
+			if err != nil {
+				return err
+			}
 			// Past flag validation everything that can fail is a RUNTIME problem
 			// (unknown realm, unreachable Keycloak, browser flow timeout). Dumping
 			// the usage block in front of those buries the actual explanation —
 			// which is the whole point of the realm pre-flight below.
 			cmd.SilenceUsage = true
+			// From here a stop either ends the login with nothing stored, or
+			// waits until the sign-in and every context are (login_save.go).
+			guard := startLoginGuard()
 			if admin {
-				return runAdminLogin(cmd.Context(), domain, caCertFile, insecure, deviceCode)
+				return runAdminLogin(cmd.Context(), guard, domain, caCertFile, insecure, deviceCode, execPath)
 			}
-			return runLogin(cmd.Context(), domain, org, caCertFile, insecure, deviceCode)
+			return runLogin(cmd.Context(), guard, domain, org, caCertFile, insecure, deviceCode, execPath)
 		},
 	}
 
@@ -218,11 +239,14 @@ Two identity modes:
 	cmd.Flags().StringVar(&caCertFile, "ca-cert", "", "Path to CA certificate file")
 	cmd.Flags().BoolVar(&insecure, "insecure", false, "Skip TLS verification (not recommended)")
 	cmd.Flags().BoolVar(&deviceCode, "device-code", false, "Authenticate by approving a code in a browser on another device (headless / SSH)")
+	cmd.Flags().StringVar(&execCommand, "exec-command", "", "Absolute path of the kube-dc binary kubectl runs as its credential plugin (default: kube-dc, found through PATH)")
 
 	return cmd
 }
 
-func runLogin(ctx context.Context, domain, org, caCertFile string, insecure, deviceCode bool) error {
+// execCommand is "" (kubectl finds kube-dc through PATH) or an absolute path
+// already checked by resolveExecCommand.
+func runLogin(ctx context.Context, guard *loginGuard, domain, org, caCertFile string, insecure, deviceCode bool, execCommand string) error {
 	reader := bufio.NewReader(os.Stdin)
 
 	// Prompt for domain if not provided
@@ -350,36 +374,35 @@ func runLogin(ctx context.Context, domain, org, caCertFile string, insecure, dev
 		Insecure: insecure,
 	}
 
-	if err := credMgr.Save(creds); err != nil {
-		return fmt.Errorf("failed to save credentials: %w", err)
-	}
-	fmt.Println("  Credentials cached to ~/.kube-dc/credentials/")
-
 	// Footgun guard: if $KUBECONFIG points at a non-default file, the
 	// new contexts land THERE — not in ~/.kube/config — and tools like
 	// kubectx that read ~/.kube/config by default won't see them.
 	// Surfacing the destination + asking for confirmation prevents the
-	// "I logged in but kubectx shows nothing" trap.
+	// "I logged in but kubectx shows nothing" trap. It is asked before
+	// anything is stored, so a "no" or a Ctrl+C here leaves both files as
+	// they were.
 	if err := warnIfNonDefaultKubeconfig(); err != nil {
 		return err
 	}
 
-	// Update kubeconfig
 	kubeMgr, err := kubeconfig.NewManager()
 	if err != nil {
 		return fmt.Errorf("failed to initialize kubeconfig manager: %w", err)
 	}
 
-	// Create one context for each accessible Project.
-	// Include domain in names to support multiple kube-dc installations
+	// One context for each accessible Project, written in one save with the
+	// sign-in. Include domain in names to support multiple kube-dc
+	// installations.
+	contexts := make([]kubeconfig.AddContextParams, 0, len(claims.Namespaces))
 	for i, ns := range claims.Namespaces {
-		params := tenantContextParams(domain, org, server, ns, apiCACert.CACert, insecure, i == 0)
+		params := tenantContextParams(domain, org, server, ns, apiCACert.CACert, insecure, i == 0, execCommand)
 		params.UseSystemCA = apiCACert.UseSystemCA
-
-		if err := kubeMgr.AddKubeDCContext(params); err != nil {
-			return fmt.Errorf("failed to add context %s: %w", params.ContextName, err)
-		}
+		contexts = append(contexts, params)
 	}
+	if err := storeLogin(guard, credMgr, creds, kubeMgr, contexts); err != nil {
+		return err
+	}
+	fmt.Println("  Credentials cached to ~/.kube-dc/credentials/")
 
 	// An Organization with NO Project yields a token with no namespaces claim.
 	// The loop above then writes zero contexts while everything still reports
@@ -422,8 +445,9 @@ func runLogin(ctx context.Context, domain, org, caCertFile string, insecure, dev
 }
 
 // tenantContextParams keeps the security-sensitive relationship between a
-// Project context and its Organization realm in one testable place.
-func tenantContextParams(domain, org, server, namespace, caCertPEM string, insecure, setCurrent bool) kubeconfig.AddContextParams {
+// Project context and its Organization realm in one testable place, with the
+// credential plugin command (--exec-command, "" for kube-dc through PATH).
+func tenantContextParams(domain, org, server, namespace, caCertPEM string, insecure, setCurrent bool, execCommand string) kubeconfig.AddContextParams {
 	projectName := namespace
 	if strings.HasPrefix(namespace, org+"-") {
 		projectName = strings.TrimPrefix(namespace, org+"-")
@@ -439,6 +463,7 @@ func tenantContextParams(domain, org, server, namespace, caCertPEM string, insec
 		Insecure:    insecure,
 		SetCurrent:  setCurrent,
 		Realm:       org,
+		ExecCommand: execCommand,
 	}
 }
 
@@ -483,6 +508,10 @@ func runLogout(server string, all, removeContexts bool) error {
 		if err != nil {
 			return fmt.Errorf("failed to list credentials: %w", err)
 		}
+
+		// Temporary files of saves that never finished belong to no listed
+		// credential, and hold tokens all the same.
+		credMgr.PurgeTemps()
 
 		if len(creds) == 0 {
 			fmt.Println("No credentials to remove.")
@@ -673,14 +702,34 @@ current Organization token are listed.`,
 // whatever was cached. A user who can no longer reach Keycloak should still be
 // able to switch between the Projects they last knew about.
 func namespacesFromToken(creds *config.Credentials, credMgr *config.CredentialsManager, server string) []string {
-	if creds.AccessToken != "" {
-		if claims, err := jwt.ParseToken(creds.AccessToken); err == nil && !claims.IsExpired() {
-			return claims.Namespaces
+	if namespaces, ok := liveTokenNamespaces(creds); ok {
+		return namespaces
+	}
+	// Take turns with any other process refreshing this credential (kubectl's
+	// exec plugin, a background refresher) and look again before spending the
+	// refresh token: see credential.Provider. Unlocked only where the
+	// filesystem cannot lock; when another process still holds the lock, use
+	// what is stored and leave the refresh to it.
+	release, lockErr := credMgr.Lock(creds)
+	if lockErr == nil {
+		defer release()
+	}
+	busy := errors.Is(lockErr, config.ErrLockBusy)
+	if lockErr == nil || busy {
+		latest, err := credMgr.LoadForRealm(server, creds.Realm)
+		if err != nil {
+			// Logged out while we waited; saving now would undo that.
+			return nil
+		}
+		*creds = *latest
+		if namespaces, ok := liveTokenNamespaces(creds); ok {
+			return namespaces
 		}
 	}
-	if creds.RefreshToken == "" {
+	if busy || creds.RefreshToken == "" {
 		return nil
 	}
+	usedRefreshToken := creds.RefreshToken
 	tok, err := auth.RefreshToken(creds.KeycloakURL, creds.Realm, creds.ClientID,
 		creds.RefreshToken, creds.CACert, creds.Insecure)
 	if err != nil {
@@ -696,8 +745,22 @@ func namespacesFromToken(creds *config.Credentials, credMgr *config.CredentialsM
 	creds.RefreshToken = tok.RefreshToken
 	creds.AccessTokenExpiry = claims.ExpiryTime()
 	creds.User.Namespaces = claims.Namespaces
-	_ = credMgr.Save(creds)
+	// Not written when a login or logout changed the store meanwhile.
+	_, _, _ = credMgr.SaveRefreshed(creds, usedRefreshToken)
 	return claims.Namespaces
+}
+
+// liveTokenNamespaces returns the Projects named by the stored access token,
+// and false when there is no token or it has expired.
+func liveTokenNamespaces(creds *config.Credentials) ([]string, bool) {
+	if creds.AccessToken == "" {
+		return nil, false
+	}
+	claims, err := jwt.ParseToken(creds.AccessToken)
+	if err != nil || claims.IsExpired() {
+		return nil, false
+	}
+	return claims.Namespaces, true
 }
 
 func runNs(args []string) error {

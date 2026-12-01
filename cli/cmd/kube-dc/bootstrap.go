@@ -117,6 +117,8 @@ Bootstrap opens the new-cluster form. To inspect an existing fleet, pass
 	cmd.AddCommand(bootstrapDoctorCmd(&fleetRepo))
 	cmd.AddCommand(bootstrapStatusCmd(&fleetRepo))
 	cmd.AddCommand(bootstrapInitCmd(&fleetRepo))
+	cmd.AddCommand(bootstrapManagedSSHImagesCmd(&fleetRepo))
+	cmd.AddCommand(bootstrapVMGoldensCmd(&fleetRepo))
 	cmd.AddCommand(bootstrapSetupCmd())
 	cmd.AddCommand(bootstrapOpenBaoCmd(&fleetRepo))
 	cmd.AddCommand(bootstrapKeycloakCmd(&fleetRepo))

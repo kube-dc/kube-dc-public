@@ -36,8 +36,10 @@ func LoadTrustedCABundle(path string) (*TrustedCAMaterial, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, nil
 	}
-	body, err := os.ReadFile(path)
-	if err != nil {
+	body, err := readInputFile(path, "the private CA bundle file (--trusted-ca-bundle)", MaxTrustedCABundleBytes)
+	if isTooLarge(err) {
+		return nil, err
+	} else if err != nil {
 		return nil, fmt.Errorf("--trusted-ca-bundle: read %s: %w", path, err)
 	}
 	remaining := body

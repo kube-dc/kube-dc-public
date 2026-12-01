@@ -986,6 +986,7 @@ kube-dc bootstrap init \
 | `--rook-osd-device` | `rook-ceph-local` only: OSD block device (bare name). The default is the fleet template's loop file (`loop0`, sized by `--rook-osd-size-gb`). Pass a real device for anything beyond a lab; when set, `init` probes it over SSH and warns if missing or non-empty |
 | `--ceph-storage-class` / `--ceph-osd-count` / `--ceph-osd-volume-size-gb` | `rook-ceph-pvc` only: the StorageClass backing the OSD PVCs (required), OSD PVC count (0 = fleet default 2) and size in GB (0 = fleet default 200). For servers that get their volumes from a storage array or a cloud volume service instead of raw disks. The class must be able to bind Block volumes while `init` runs: a CSI driver that already works, or static PersistentVolumes you create before `init`. See [Plan the storage layout](installation-storage-layout.md#ceph-on-volumes-from-an-array-rook-ceph-pvc) |
 | `CEPH_OSD_DEVICE_CLASS`, `CEPH_CAPACITY_OSD_*`, `CEPH_*_DEVICE_CLASS`, `CEPH_RGW_DATA_EC` | `rook-ceph-pvc` only, config-file keys (`--set` or `--config`). Split Ceph across two kinds of storage: `CEPH_OSD_DEVICE_CLASS` names the CRUSH class of the OSDs above (for example `ssd`). `CEPH_CAPACITY_OSD_STORAGE_CLASS`, `_COUNT` and `_VOLUME_SIZE_GB` add a second OSD set (class `CEPH_CAPACITY_OSD_DEVICE_CLASS`, default `hdd`; `CEPH_CAPACITY_OSD_PORTABLE=true` when its StorageClass can attach a volume on any node). `CEPH_BLOCK_POOL_DEVICE_CLASS`, `CEPH_RGW_METADATA_DEVICE_CLASS` and `CEPH_RGW_DATA_DEVICE_CLASS` pin `ceph-block`, the bucket index and the bucket data to a class. `CEPH_RGW_DATA_EC=K+M` (for example `4+2`) makes the bucket data pool erasure-coded; replicated pools need `CEPH_REPLICATION_SIZE` OSDs in their class and EC at least K+M, all on distinct hosts. EC **must be chosen before the first install**, because Ceph cannot convert an existing pool. Without these keys the overlay is unchanged. Which data to put on which set: [Plan the storage layout](installation-storage-layout.md#two-kinds-of-storage-in-one-ceph) |
+| `--managed-ssh-images` / `--managed-ssh-images-release` | Managed SSH guest disk imports: `auto` (default) prepares the release in the Fleet starter on an eligible KubeVirt and storage installation, `on` requires one, `off` omits them. A starter without a release cannot prepare the disks: pass a reviewed `managed-ssh-images.json` with `--managed-ssh-images-release`. Imports alone do not enable managed SSH; see [Set up managed SSH for persistent VMs](managed-vm-ssh.md) |
 | `--no-kubevirt` | VMs are out of scope for this cluster (for example, a cluster that runs only Managed Clusters). It skips the KubeVirt-eligibility (`/dev/kvm`) preflight, so the install does not block on nodes with no nested virtualization. **Leave it off for any cluster that will host tenant VMs.** Distinct from `--allow-no-kubevirt-eligible`, which keeps the VM feature but bypasses the *eligibility gate* on a single non-KVM node |
 | `--site-components` | `LAYER=PATH` entries (comma-separated; `KUBE_DC_INIT_SITE_COMPONENTS` in a config file). Each attaches a Kustomize Component kept in the Fleet repository to the generated Flux Kustomization named `LAYER` (`infra-core`, `platform`, `infra-object-storage`, …), with the path made relative to that layer. Use it for site settings the starter does not express, instead of editing generated files. Entries for one layer are appended in order |
 | `--ssh-host` | Control-plane SSH target. It enables kubeconfig auto-pull **and** NAT-topology detection (§3.2) |
@@ -2125,6 +2126,34 @@ curl -v https://console.example.com
 # Check MetalLB floating IP
 curl -v http://203.0.113.20
 ```
+
+### Check how tenant hostnames are placed
+
+Tenant HTTPS hostnames each take a listener on the shared Gateway. On its
+first start the manager writes ConfigMap `kube-dc-exposure-state` in the
+`kube-dc` namespace with `listenerPlacement: gateway` and `claims:
+annotations`: tenant listeners go on Gateway `eg`, which allows 64 listeners
+for the platform and all tenants together, and no custom hostnames are
+counted yet.
+
+```bash
+kubectl -n kube-dc get configmap kube-dc-exposure-state -o yaml
+```
+
+To serve more hostnames than one Gateway holds, tenant listeners go into
+ListenerSets instead. That needs Envoy Gateway v1.10.0 or later and
+`spec.allowedListeners.namespaces.from: Same` on Gateway `eg`. Once hostname
+claims are authoritative, each organization is limited by its custom hostname
+limit (64 by default, chart value `manager.exposureCustomHostnamesDefault`,
+or `spec.exposure.customHostnameLimit` on one Organization). See
+[Where tenant hostnames get their listener](architecture-networking.md#where-tenant-hostnames-get-their-listener)
+and
+[Custom hostname limit per organization](architecture-networking.md#custom-hostname-limit-per-organization).
+
+Tenants read the state of each hostname on its Service, in
+`service.nlb.kube-dc.com/route-state` (`Published`, `Waiting` or `Refused`
+with a reason). See
+[Service exposure](/cloud/service-exposure#check-whether-a-hostname-is-published).
 
 ---
 

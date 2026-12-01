@@ -559,6 +559,12 @@ func Apply(ctx context.Context, opts ApplyOptions) error {
 	// Set by the scaffold: the overlay it wrote references the registry-depot
 	// credential, so the bootstrap commit must carry it (overlayCommitCheck).
 	var credentialWired bool
+	var runtimeFluxCheck func(context.Context) error
+	if !opts.NoPush {
+		runtimeFluxCheck = func(ctx context.Context) error {
+			return checkCatalogRuntimeFlux(ctx, opts.K8s)
+		}
+	}
 	if err := Scaffold(ctx, ScaffoldOptions{
 		Plan:                    opts.Plan,
 		FleetRepo:               opts.FleetRepo,
@@ -568,6 +574,7 @@ func Apply(ctx context.Context, opts ApplyOptions) error {
 		NodeNICs:                opts.NodeNICs,
 		ObjectStorage:           opts.ObjectStorage,
 		VMStorage:               opts.VMStorage,
+		checkCatalogFluxRuntime: runtimeFluxCheck,
 		ImageAccel:              opts.ImageAccel,
 		WildcardTLS:             opts.WildcardTLS,
 		DNS01Route53:            opts.DNS01Route53,

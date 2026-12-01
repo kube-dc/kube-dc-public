@@ -34,6 +34,7 @@ import (
 
 	"github.com/shalb/kube-dc/cli/internal/auth"
 	"github.com/shalb/kube-dc/cli/internal/backend"
+	"github.com/shalb/kube-dc/cli/internal/config"
 	"github.com/shalb/kube-dc/cli/internal/k8sapi"
 	"github.com/shalb/kube-dc/cli/internal/kubeconfig"
 	"github.com/shalb/kube-dc/cli/internal/platform"
@@ -59,6 +60,7 @@ import (
 //     mismatched chain would 502 every backend call.
 type secretsScope struct {
 	Domain      string // e.g. kube-dc.cloud (without https:// or backend. prefix)
+	Realm       string // Realm pinned by the active kube-dc context
 	APIServer   string // e.g. https://kube-api.kube-dc.cloud:6443
 	Namespace   string // K8s namespace (e.g. shalb-envoy)
 	AccessToken string
@@ -98,6 +100,10 @@ Permissions follow the exact standard Project roles:
 // kubeconfig context's `namespace` field is used. Errors when the
 // user is not logged in OR the current context isn't kube-dc-managed.
 func resolveScope(nsOverride string) (*secretsScope, error) {
+	return resolveScopeWithCredentialLoad(nsOverride, (*credential.Provider).LoadAndRefresh)
+}
+
+func resolveScopeWithCredentialLoad(nsOverride string, load func(*credential.Provider, string, string) (*config.Credentials, error)) (*secretsScope, error) {
 	kubeMgr, err := kubeconfig.NewManager()
 	if err != nil {
 		return nil, fmt.Errorf("load kubeconfig: %w", err)
@@ -156,7 +162,7 @@ func resolveScope(nsOverride string) (*secretsScope, error) {
 	}
 	// LoadAndRefresh auto-refreshes the access token if expired
 	// (M1-T07 first-review-pass P2 — was previously a hard error).
-	creds, err := provider.LoadAndRefresh(serverURL, realm)
+	creds, err := load(provider, serverURL, realm)
 	if err != nil {
 		return nil, err
 	}
@@ -176,6 +182,7 @@ func resolveScope(nsOverride string) (*secretsScope, error) {
 	}
 	scope := &secretsScope{
 		Domain:      domain,
+		Realm:       realm,
 		APIServer:   serverURL,
 		Namespace:   ns,
 		AccessToken: creds.AccessToken,

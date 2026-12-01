@@ -142,12 +142,16 @@ func LoadWildcardTLS(certPath, keyPath, domain string) (*WildcardTLSMaterial, er
 	if certPath == "" || keyPath == "" {
 		return nil, fmt.Errorf("--tls-mode=%s requires --tls-cert and --tls-key", TLSModeBYOWildcard)
 	}
-	certPEM, err := os.ReadFile(certPath)
-	if err != nil {
+	certPEM, err := readInputFile(certPath, "the wildcard certificate file (--tls-cert)", MaxTLSFileBytes)
+	if isTooLarge(err) {
+		return nil, err
+	} else if err != nil {
 		return nil, fmt.Errorf("read --tls-cert %s: %w", certPath, err)
 	}
-	keyPEM, err := os.ReadFile(keyPath)
-	if err != nil {
+	keyPEM, err := readInputFile(keyPath, "the wildcard key file (--tls-key)", MaxTLSFileBytes)
+	if isTooLarge(err) {
+		return nil, err
+	} else if err != nil {
 		return nil, fmt.Errorf("read --tls-key %s: %w", keyPath, err)
 	}
 

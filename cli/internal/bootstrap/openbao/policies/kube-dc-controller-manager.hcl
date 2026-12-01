@@ -82,6 +82,59 @@ path "+/+/metadata/kube-dc-svc-*" { capabilities = ["deny"] }
 path "+/+/delete/kube-dc-svc-*"   { capabilities = ["deny"] }
 path "+/+/undelete/kube-dc-svc-*" { capabilities = ["deny"] }
 path "+/+/destroy/kube-dc-svc-*"  { capabilities = ["deny"] }
+# Managed VM SSH (internal/organization/res_openbao_vmssh.go), for pilot
+# Organizations only: the personal-key registry is a KV v2 mount
+# kube-dc-ssh-keys-<org UID> whose /config the manager sets to cas_required;
+# the user-certificate signer is an ssh mount kube-dc-ssh-ca-<org UID> whose
+# CA the manager generates and reads (/config/ca) and whose one role it writes
+# (/roles/managed-user). Signing stays with the backend's own role. A `+`
+# cannot match a mount-name prefix, so the mount segment is `+`.
+# OpenBao uses the single most specific match. These exact paths outrank the
+# trailing globs below (+/pki_int/*, +/transit/*, +/database/roles/+), so
+# those engines' paths of the same shape keep their capabilities explicitly,
+# and database/config stays denied. A KV mount's bare /config (versions, CAS)
+# becomes writable; the manager could already remount any of them.
+path "+/+/config"                  { capabilities = ["create","read","update"] }
+path "+/+/config/ca"               { capabilities = ["create","read","update"] }
+path "+/+/roles/managed-user"      { capabilities = ["create","update"] }
+path "+/pki_int/config"            { capabilities = ["create","read","update","delete","list"] }
+path "+/pki_int/config/ca"         { capabilities = ["create","read","update","delete","list"] }
+path "+/pki_int/roles/managed-user" { capabilities = ["create","read","update","delete","list"] }
+path "+/transit/config"            { capabilities = ["create","read","update","delete","list"] }
+path "+/transit/config/ca"         { capabilities = ["create","read","update","delete","list"] }
+path "+/transit/roles/managed-user" { capabilities = ["create","read","update","delete","list"] }
+path "+/database/config"           { capabilities = ["deny"] }
+path "+/database/config/ca"        { capabilities = ["deny"] }
+path "+/database/roles/managed-user" { capabilities = ["create","read","update","delete"] }
+# An Organization's own system and identity backends are not engines.
+path "+/sys/config"                { capabilities = ["deny"] }
+path "+/sys/config/*"              { capabilities = ["deny"] }
+path "+/sys/roles/*"               { capabilities = ["deny"] }
+path "+/identity/config"           { capabilities = ["deny"] }
+path "+/identity/config/*"         { capabilities = ["deny"] }
+path "+/identity/roles/*"          { capabilities = ["deny"] }
+# Exact paths outrank the trailing globs, so the VM SSH shapes are denied
+# by name as well.
+path "+/sys/config/ca"             { capabilities = ["deny"] }
+path "+/sys/roles/managed-user"    { capabilities = ["deny"] }
+path "+/identity/config/ca"        { capabilities = ["deny"] }
+path "+/identity/roles/managed-user" { capabilities = ["deny"] }
+# This token lives in the ROOT namespace, so every `+/+/...` rule in this
+# policy also matches three- and four-segment root paths. Keep the root
+# auth, system and identity configuration and roles closed:
+# auth/k8s-host/config would let this token repoint TokenReview and log in as
+# any k8s-host role, and auth/token/roles/* would let it define token roles.
+# The first wildcard comes later than in `+/+/...`, so these outrank it; the
+# names are reserved and can never be Organization namespaces.
+path "auth/+/config"               { capabilities = ["deny"] }
+path "auth/+/config/*"             { capabilities = ["deny"] }
+path "auth/+/roles/*"              { capabilities = ["deny"] }
+path "sys/+/config"                { capabilities = ["deny"] }
+path "sys/+/config/*"              { capabilities = ["deny"] }
+path "sys/+/roles/*"               { capabilities = ["deny"] }
+path "identity/+/config"           { capabilities = ["deny"] }
+path "identity/+/config/*"         { capabilities = ["deny"] }
+path "identity/+/roles/*"          { capabilities = ["deny"] }
 # Per-Org PKI engine (M2 Certificate Manager). EnsureOrgIntermediate
 # creates the <org>/pki_int mount; EnsureProjectRole writes
 # <org>/pki_int/roles/<project>; cert-manager's vault Issuer then

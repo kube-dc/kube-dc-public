@@ -81,7 +81,7 @@ Run it again to update them. Apps without skills (ChatGPT, Claude web,
 Le Chat) need nothing extra: the MCP server itself serves the guides (see
 **Guides** below).
 
-**Tools.** The server offers 39 tools. The ten read tools are `whoami`,
+**Tools.** A standard full session offers 40 tools. The ten read tools are `whoami`,
 `list`, `get_vm`, `get_quota`, `get_logs`, `get_resources`, `rollout_status`,
 `list_secrets`, `search_docs`, and `get_doc` (the last two search and read
 this documentation). A read-only URL also has `query`: the assistant writes a
@@ -95,12 +95,13 @@ work on any Kubernetes object you may change. For every tool and its effect,
 see
 [Hosted MCP for administrators](mcp-for-administrators.md#what-the-tools-can-do).
 `create_managed_service` goes through the console's own path: its first call
-returns the price, and the service is created only when the app calls it
+returns the price, or says why the plan has no upfront price (many plans are
+billed from measured usage), and the service is created only when the app calls it
 again to confirm, with your choice of what deleting the service later does
 with its data (delete it, keep a final backup, or retain it). The credentials
 are delivered to a Secret in the Project. `create_cluster` creates a managed Kubernetes cluster with
 the console's defaults, and `get_kubeconfig` returns its admin kubeconfig
-after you confirm. VMs get the project key pair, as in the console. Tools that delete or stop something are marked so your app
+after you confirm. For a persistent VM with named SSH access, use `vm_ssh`. Use `create_vm` when you choose Project-key access. Tools that delete or stop something are marked so your app
 asks you first. Everything runs as you: what you may not do in the console,
 the assistant may not do either.
 
@@ -216,7 +217,7 @@ A generic Kubernetes MCP server lets an AI assistant run `kubectl`, but it does 
 | `create-project` | Create a project with VPC networking and correct network type |
 | `deploy-app` | Deploy an app as an Application (from an image or a GitHub repository) or as a plain workload, with optional storage, managed database and HTTPS; keyless deploys, builds on push and pull request previews from GitHub, with a managed container registry or your own |
 | `deploy-web-stack` | Web app + managed database + volume + HTTPS hostname (no public IP) in one procedure; WordPress, CMSs, APIs |
-| `create-vm` | Provision a VM with SSH access, cloud-init, and guest agent |
+| `create-vm` | Provision a VM with Project-key SSH or use the managed SSH ephemeral pilot when available |
 | `create-database` | Create a managed database (PostgreSQL, MySQL, MariaDB, ClickHouse) or Valkey cache as a ManagedService, deliver its credentials with a ServiceBinding Secret, back up and restore |
 | `manage-database-credentials` | Deliver credential roles to workloads as Secrets and rotate them on demand or on a schedule |
 | `expose-service` | Expose through Gateway Route (HTTPS) or Direct EIP (TCP/UDP) |
@@ -228,7 +229,7 @@ A generic Kubernetes MCP server lets an AI assistant run `kubectl`, but it does 
 | `manage-certificates` | X.509 certificates from the Organization private CA or public ACME |
 | `manage-kms` | Per-Project encryption keys + envelope encryption helpers (Go/Python) |
 | `check-quota` | Inspect Organization and Project resource quotas before deploying |
-| `ssh-into-vm` | SSH into a VM using the project's auto-generated keypair |
+| `ssh-into-vm` | Connect to a VM through managed SSH or the Project-key path |
 | `use-kube-dc-cli` | Authentication, context switching and Project selection through the kube-dc CLI |
 | `install-kube-dc` | For platform operators: plan and install a new Kube-DC platform (host and disk checks, network, front door, Ceph, DNS, certificates) with the kube-dc CLI |
 
@@ -593,7 +594,7 @@ Recommended for production use due to its safety modes and single-binary deploym
 
 ## MCP server capabilities
 
-Kubernetes MCP servers expose different tool sets. Kube-DC standard Project roles can inspect events and logs, but they do not grant pod exec, pod attach, pod port-forward, or VM/VMI port-forward. An admission policy also blocks exec and attach in Project backing namespaces, even if a custom Role grants those subresources. Port-forward has a different boundary: a platform operator can grant it through separate diagnostic RBAC. Use an External IP, LoadBalancer, Gateway Route, or the VM browser console for normal interactive access. Common capabilities, subject to the kubeconfig's RBAC, include:
+Kubernetes MCP servers expose different tool sets. Kube-DC standard Project roles can inspect events and logs, but they do not grant pod exec, pod attach, pod port-forward, or VM/VMI port-forward, and they cannot patch or update pods: changing a running pod's labels or annotations (`kubectl label pod`, `kubectl annotate pod`) is refused. Change the Deployment's pod template instead, which rolls out new pods, or delete the pod and let its controller recreate it. An admission policy also blocks exec and attach in Project backing namespaces, even if a custom Role grants those subresources. Port-forward has a different boundary: a platform operator can grant it through separate diagnostic RBAC. Use an External IP, LoadBalancer, Gateway Route, or the VM browser console for normal interactive access. Common capabilities, subject to the kubeconfig's RBAC, include:
 
 | Operation | Example natural language prompt |
 |-----------|--------------------------------|
@@ -652,7 +653,14 @@ Create an Ubuntu 24.04 VM called "dev-box" with 4 CPU cores and 8GB RAM
 in Project production in Organization acme. I need to SSH into it from outside the cluster.
 ```
 
-The agent will: create a DataVolume + VirtualMachine with `qemu-guest-agent`, expose port 22 with a LoadBalancer Service on the Project gateway address (`bind-on-default-gw-eip`, no new IP; a dedicated EIP or floating IP only if you ask), extract the SSH private key, and provide the connection command.
+On the full hosted MCP endpoint, ask the agent to call `vm_ssh` with the
+`list-images` action for your Project. If it offers the OS you want, use
+`create` with the exact alias. The agent can follow the same operation ID
+through enrollment and use `get-access` to report your username, host
+fingerprint and connection options. To connect with a personal key, provide
+its public half. Your private key stays on your workstation. If you choose
+a Project-key VM, ask for the separate `create_vm` flow.
+[Managed SSH action workflow](../platform/managed-vm-ssh.md#create-and-connect-through-hosted-mcp)
 
 ### Scale a Managed Cluster
 

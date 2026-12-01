@@ -15,6 +15,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/shalb/kube-dc/cli/internal/bootstrap/clusterinit"
+	"github.com/shalb/kube-dc/cli/internal/bootstrap/formspec"
 	"github.com/shalb/kube-dc/cli/internal/bootstrap/setup"
 	"github.com/shalb/kube-dc/cli/internal/bootstrap/setupdemo"
 )
@@ -116,31 +117,13 @@ func (m *PanelModel) request() setup.ResourceRequest {
 }
 
 func (m *PanelModel) requestForHost(node string) setup.ResourceRequest {
-	h := setup.Host{ID: m.st.HostID, SSHAlias: m.st.SSHHost, Role: "server", Primary: true, HostKeySHA256: m.st.HostKeySHA256, ManagementAddress: m.st.ManagementAddress, NIC: m.st.NetInterface}
-	if node != m.st.HostID {
-		targets, _ := clusterinit.ParseSetPairs(splitComma(m.st.NodeSSHHosts))
-		keys, _ := clusterinit.ParseSetPairs(splitComma(m.st.NodeSSHHostKeys))
-		h = setup.Host{ID: node, SSHAlias: targets[node], HostKeySHA256: keys[node], Role: "agent", NIC: m.st.NetInterface}
-	}
-	for _, pair := range splitComma(m.st.NodeNICs) {
-		node, nic, ok := strings.Cut(pair, "=")
-		if ok && node == h.ID {
-			h.NIC = nic
-		}
-	}
+	return m.resourceRequest(m.st.spec().HostTarget(node))
+}
 
-	if m.st.OSMode == string(clusterinit.RookCephLocal) && m.st.OSDNode == h.ID {
-		h.Disk = "/dev/" + strings.TrimPrefix(nonEmpty(m.st.OSDDevice, "loop0"), "/dev/")
-	}
-	if m.st.OSMode == string(clusterinit.RookCephMultiNode) {
-		for _, pair := range m.st.CephNodes {
-			node, disk, ok := strings.Cut(pair, "=")
-			if ok && node == h.ID {
-				h.Disk = "/dev/" + strings.TrimPrefix(strings.Split(disk, ",")[0], "/dev/")
-			}
-		}
-	}
-	return setup.ResourceRequest{Host: h, Intent: clusterinit.Mode(m.st.Mode), KVMRequired: !m.st.NoKubeVirt && !m.st.AllowNoKubevirtEligible, PlatformInit: true}
+// resourceRequest is the discovery request for one host the form names.
+func (m *PanelModel) resourceRequest(t formspec.HostTarget) setup.ResourceRequest {
+	h := setup.Host{ID: t.ID, SSHAlias: t.SSHAlias, Role: t.Role, Primary: t.Primary, HostKeySHA256: t.HostKeySHA256, ManagementAddress: t.ManagementAddress, NIC: t.NIC, Disk: t.Disk}
+	return setup.ResourceRequest{Host: h, Intent: clusterinit.Mode(m.st.Mode), KVMRequired: m.st.spec().KVMRequired(), PlatformInit: true}
 }
 
 func fingerprint(value any) string {
@@ -362,7 +345,7 @@ func (m *PanelModel) activateWorkflow(action string) tea.Cmd {
 		m.changed()
 		m.notice = "Synthetic fingerprint restored."
 	case action == "scenario":
-		w.scenario = cycleOption([]string{"success", "blocked", "failed", "stopped"}, w.scenario)
+		w.scenario = cycleOption(setupdemo.Scenarios, w.scenario)
 		m.changed()
 	case action == "run":
 		if w.services.Demo == nil || !w.review.CanRun || w.reviewedHash == "" || w.reviewedHash != w.reviewHash || w.reviewHash != m.stateHash() {
@@ -440,16 +423,8 @@ func (m *PanelModel) activateWorkflow(action string) tea.Cmd {
 			m.notice = "The disk is not in this host's current inventory."
 			return nil
 		}
-		device := strings.TrimPrefix(path, "/dev/")
-		if m.st.OSMode == string(clusterinit.RookCephLocal) {
-			m.st.OSDNode, m.st.OSDDevice = node, device
-		} else if m.st.OSMode == string(clusterinit.RookCephMultiNode) {
-			if err := m.st.setStorageDevice(node, device); err != nil {
-				m.notice = err.Error()
-				return nil
-			}
-		} else {
-			m.notice = "Choose local or multi-node raw Ceph storage before selecting a disk."
+		if err := m.st.spec().AssignStorageDisk(node, strings.TrimPrefix(path, "/dev/")); err != nil {
+			m.notice = err.Error()
 			return nil
 		}
 		m.changed()
@@ -488,31 +463,19 @@ func (m *PanelModel) rebuildWorkflowFields() {
 	action := func(section, label, id, desc string) panelField {
 		return panelField{Section: section, Label: label, Action: id, Kind: panelAction, Desc: desc}
 	}
-	hostFields := []panelField{
-		{Section: "Hosts", Label: "Primary node name", Kind: panelText, Get: func(s *State) string { return s.HostID }, Set: func(s *State, v string) { s.HostID = v }, Validate: clusterinit.ValidateK8sNodeNameField, Desc: "The Kubernetes node name for per-node NIC and disk assignments."},
-		{Section: "Hosts", Label: "Primary server host key", Kind: panelText, Get: func(s *State) string { return s.HostKeySHA256 }, Set: func(s *State, v string) {
-			fingerprint, _ := clusterinit.NormalizeSSHHostKeyInput(v) // validated before Set
-			s.HostKeySHA256 = fingerprint
-		}, Validate: func(v string) error {
-			_, err := clusterinit.NormalizeSSHHostKeyInput(v)
-			return err
-		}, Desc: "From a trusted console, paste /etc/ssh/ssh_host_ed25519_key.pub or its SHA256 fingerprint. Your ~/.ssh/id_ed25519.pub is a login key."},
-		{Section: "Hosts", Label: "Primary management IP", Kind: panelText, Get: func(s *State) string { return s.ManagementAddress }, Set: func(s *State, v string) { s.ManagementAddress = v }, Validate: clusterinit.ValidateNodeIPField, Desc: "The address on this host used for management. Discovery does not select it."},
-		{Section: "Hosts", Label: "Other SSH targets", Kind: panelText, Get: func(s *State) string { return s.NodeSSHHosts }, Set: func(s *State, v string) { s.NodeSSHHosts = v }, Validate: func(v string) error {
-			return clusterinit.ValidateInputSpec(map[string]string{clusterinit.KeyNodeSSHHosts: v})
-		}, Desc: "Additional network or storage hosts: NODE=user@host, separated by commas. Each target uses strict known_hosts."},
-		{Section: "Hosts", Label: "Other host keys", Kind: panelText, Get: func(s *State) string { return s.NodeSSHHostKeys }, Set: func(s *State, v string) { s.NodeSSHHostKeys = v }, Validate: func(v string) error {
-			return clusterinit.ValidateInputSpec(map[string]string{clusterinit.KeyNodeSSHHostKeys: v})
-		}, Desc: "SHA256 host-key pins for additional hosts: NODE=SHA256:fingerprint."},
-		action("Hosts", "Discover host resources", "discover", "Read the displayed server over verified SSH. Choose it with Inspect server in Network or Storage. No host changes."),
+	var hostFields []panelField
+	for _, f := range formspec.HostFields() {
+		hostFields = append(hostFields, fromSpec(f, nil))
 	}
+	hostFields = append(hostFields,
+		action("Hosts", "Discover host resources", "discover", "Read the displayed server over verified SSH. Choose it with Inspect server in Network or Storage. No host changes."))
 	if w.services.Demo != nil {
 		hostFields = append(hostFields, action("Hosts", "Demo scenario", "scenario", "Enter cycles success, blocked, failed, stopped."), action("Hosts", "Restore demo fingerprint", "demo-pin", "Use the synthetic fingerprint for this fixture."))
 	}
 	for _, f := range base {
 		if f.Section == "Network" {
 			if !networkAdded {
-				fields = append(fields, m.networkFields(base)...)
+				fields = append(fields, m.networkFields()...)
 				networkAdded = true
 			}
 			continue
@@ -649,9 +612,4 @@ func (m *PanelModel) saveDemoDraft() {
 
 // SetDemoHostDefaults seeds the SAME form for fixture testing. No alternate
 // field schema or demo-specific editor is constructed.
-func (m *PanelModel) SetDemoHostDefaults() {
-	m.st.HostID = "server-1"
-	m.st.HostKeySHA256 = setupdemo.HostKey
-	m.st.ManagementAddress = "192.0.2.10"
-	m.st.DisabledConsent = false
-}
+func (m *PanelModel) SetDemoHostDefaults() { setupdemo.SeedHosts(m.st.spec()) }

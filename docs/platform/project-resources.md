@@ -163,19 +163,25 @@ before confirming again. The console shows **Deleting** while cleanup runs and
 stops requesting namespace quotas and members. A Project that is being deleted
 returns `409` from the quota API; this does not grant any additional access.
 
-Deleting a Project is a coordinated teardown. The controller first removes its
-permissions from Organization Groups, preserving each group and its permissions
-for other Projects. The controller:
+Deleting a Project is a coordinated teardown. The controller first annotates
+the backing namespace with `kube-dc.com/project-deleting` (the time deletion
+began), so that controllers with objects in it stop re-creating them. The
+controller then:
 
 1. removes cluster-scoped golden snapshot content owned by the Project;
-2. drains external-state workloads such as Managed Clusters and object buckets;
-3. removes public egress and default SNAT state;
-4. releases external addresses and VPC DNS resources;
-5. deletes the backing namespace so namespaced workloads and addresses drain;
-6. normally deletes retained Pod IP allocations after the namespace disappears,
+2. drains external-state workloads such as Managed Clusters and object buckets,
+   reporting the objects it waits for in the Project's `WorkloadDrain`
+   condition;
+3. removes the Project's permissions from Organization Groups (preserving each
+   group and its permissions for other Projects), then its Roles, RoleBindings,
+   and Keycloak project role, so its users keep access while step 2 waits;
+4. removes public egress and default SNAT state;
+5. releases external addresses and VPC DNS resources;
+6. deletes the backing namespace so namespaced workloads and addresses drain;
+7. normally deletes retained Pod IP allocations after the namespace disappears,
    including StatefulSet or VM allocations on the infrastructure network;
-7. waits for Kube-OVN to release those allocations, then removes the subnet and VPC;
-8. cleans up per-Project identity and security-service state.
+8. waits for Kube-OVN to release those allocations, then removes the subnet and VPC;
+9. cleans up per-Project identity and security-service state.
 
 Finalizers protect this order. A Project can remain `Terminating` while a
 dependent controller releases infrastructure. When a resource disappears,

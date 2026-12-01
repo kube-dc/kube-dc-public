@@ -66,6 +66,8 @@ const (
 	KeyVMStorageMode      = InitPrefix + "VM_STORAGE_MODE"
 	KeyVMGolden           = InitPrefix + "VM_GOLDEN"
 	KeyVMGoldenBlock      = InitPrefix + "VM_GOLDEN_BLOCK"
+	KeyManagedSSHImages   = InitPrefix + "MANAGED_SSH_IMAGES"
+	KeyManagedSSHRelease  = InitPrefix + "MANAGED_SSH_IMAGES_RELEASE"
 	KeyGPUPlatform        = InitPrefix + "GPU_PLATFORM"
 	KeyGPUAllowUnassigned = InitPrefix + "GPU_ALLOW_UNASSIGNED"
 	KeyVGPUSecretReady    = InitPrefix + "VGPU_SECRET_READY"
@@ -91,6 +93,7 @@ var orchestrationKeys = map[string]bool{
 	KeyNoKubeVirt: true,
 	KeyNodeEgress: true, KeyNodeNICs: true, KeyIngressNodes: true,
 	KeyVMStorageMode: true, KeyVMGolden: true, KeyVMGoldenBlock: true,
+	KeyManagedSSHImages: true, KeyManagedSSHRelease: true,
 	KeyGPUPlatform: true, KeyGPUAllowUnassigned: true, KeyVGPUSecretReady: true,
 	KeyPAYG:                 true,
 	KeyPAYGManagedFees:      true,
@@ -261,6 +264,7 @@ var specOrder = []string{
 	"TLS_MODE", "DNS01_ROUTE53_ZONE_ID", "DNS01_ROUTE53_REGION", "DNS01_ROUTE53_ACCESS_KEY_ID",
 	"DNS01_CLOUDFLARE_ZONE", "DNS01_CLOUDFLARE_SCOPE",
 	KeyVMStorageMode, KeyVMGolden, KeyVMGoldenBlock,
+	KeyManagedSSHImages, KeyManagedSSHRelease,
 	KeyGPUPlatform, "GPU_DRIVER_SOURCE", "GPU_OPERATOR_VERSION",
 	"NVIDIA_DRIVER_VERSION", "NVIDIA_TOOLKIT_VERSION", "HAMI_ENABLED", "GPU_SHARED_ALLOCATOR",
 	"HAMI_VERSION", "HAMI_KUBE_SCHEDULER_VERSION", "GPU_NODE_MODES", "GPU_PROFILES",
@@ -596,6 +600,18 @@ func ImportMap(o *InitOptions, src map[string]string, flagChanged func(flag stri
 			o.VMGoldensBlock = splitCSVList(v)
 		}
 	}
+	if v, ok := src[KeyManagedSSHImages]; ok {
+		seen[KeyManagedSSHImages] = true
+		if !flagChanged("managed-ssh-images") {
+			o.ManagedSSHImages = strings.TrimSpace(v)
+		}
+	}
+	if v, ok := src[KeyManagedSSHRelease]; ok {
+		seen[KeyManagedSSHRelease] = true
+		if !flagChanged("managed-ssh-images-release") {
+			o.ManagedSSHImagesRelease = strings.TrimSpace(v)
+		}
+	}
 
 	// --- everything else → o.Sets overlay (deny-list) ---
 	// Any remaining key that the scaffold/preset doesn't OWN (denyImport)
@@ -819,18 +835,17 @@ func ExportMap(o *InitOptions) map[string]string {
 	if o.VGPUSecretReady {
 		m[KeyVGPUSecretReady] = "true"
 	}
-	// VM root-disk storage — only when non-default (local == the default;
-	// omitting the keys reproduces it). Goldens canonicalized (deduped +
-	// sorted) so the saved spec is order-stable.
-	if o.VMStorageMode != "" && o.VMStorageMode != VMStorageLocal {
+	if o.VMStorageMode != "" && o.VMStorageMode != VMStorageAuto {
 		put(KeyVMStorageMode, string(o.VMStorageMode))
-		if g := canonicalGoldens(o.VMGoldens); len(g) > 0 {
-			put(KeyVMGolden, strings.Join(g, ","))
-		}
-		if g := canonicalGoldens(o.VMGoldensBlock); len(g) > 0 {
-			put(KeyVMGoldenBlock, strings.Join(g, ","))
-		}
 	}
+	if g := canonicalGoldens(o.VMGoldens); len(g) > 0 {
+		put(KeyVMGolden, strings.Join(g, ","))
+	}
+	if g := canonicalGoldens(o.VMGoldensBlock); len(g) > 0 {
+		put(KeyVMGoldenBlock, strings.Join(g, ","))
+	}
+	put(KeyManagedSSHImages, o.managedSSHImagesModeForHash())
+	put(KeyManagedSSHRelease, o.ManagedSSHImagesRelease)
 	return m
 }
 

@@ -70,12 +70,16 @@ succeeded and 5 other builds by default). A failed build also keeps
 
 ### Images in the registry
 
-Every build pushes a new image into the project's registry, and the
-registry keeps it: images are not deleted on their own, so the registry's
-storage fills over time. The registry's Overview shows how full it is;
-raise its storage before it is full, because a full registry makes builds
-fail with `PushFailed`. Do not delete an app's images with registry tools:
-a release you may roll back to, or a preview, can still need them.
+Every build pushes a new image into the project's registry with two tags:
+the commit, and a `kdc-` tag only that build uses (also to a registry you
+push to with a push Secret; GHCR gets the commit tag only). The `kdc-` tags keep
+every image a build made or a release names, also when the registry has a
+[retention rule](managed-services-registry.md#retention), so releases and
+rollbacks always find their images. The registry's storage therefore fills
+over time. Its Overview shows how full it is; raise its storage before it is
+full, because a full registry makes builds fail with `PushFailed`. Do not
+delete `kdc-` tags or an app's images with registry tools: a release you may
+roll back to, or a preview, can still need them.
 
 - A change to what the pods run makes a new numbered release: the image,
   variables, resources, port, health path, pull Secrets, and adding or

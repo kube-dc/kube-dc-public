@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -240,5 +242,116 @@ func TestCheckAdoptPinned_InspectorErrorPropagates(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "adopt preflight") {
 		t.Errorf("a cluster-read error must propagate as an adopt-preflight error, got %v", err)
+	}
+}
+
+// DT5.02: an overlay on the new-install profile (core-managed-v3) upgrades
+// Kyverno, Rook and CDI instead of adopting them, so a cluster that already
+// runs any of them is refused, even when every Helm version is pinned.
+func TestCheckAdoptPinned_FreshCoreProfileRefusesRunningComponents(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		crd  string
+	}{
+		{"Kyverno", "clusterpolicies.kyverno.io"},
+		{"Rook-Ceph", "cephclusters.ceph.rook.io"},
+		{"CDI", "cdis.cdi.kubevirt.io"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			insp := gateInspector{crds: []string{tc.crd}, charts: map[string]string{"rook-ceph/rook-ceph": "v1.20.10"},
+				crFields: map[string]string{"cdi": "v1.66.1"}}
+			env := gateEnv{"ROOK_CEPH_VERSION": "v1.20.10", "KUBEVIRT_CDI_VERSION": "v1.66.1"}
+			err := CheckAdoptPinned(context.Background(), AdoptGateOptions{
+				Inspector: insp, Env: env, FreshProfile: FreshProfile{Core: true, CDI: true}, ClusterName: "acme", Out: &buf,
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.name) || !strings.Contains(err.Error(), "core-managed-v3") {
+				t.Fatalf("running %s on the fresh profile must fail closed, got %v", tc.name, err)
+			}
+			if !strings.Contains(buf.String(), "core-managed-v2") {
+				t.Errorf("expected the core-managed-v2 remediation, got %q", buf.String())
+			}
+			// The same cluster on its existing profile adopts in place.
+			buf.Reset()
+			if err := CheckAdoptPinned(context.Background(), AdoptGateOptions{
+				Inspector: insp, Env: env, ClusterName: "acme", Out: &buf,
+			}); err != nil {
+				t.Fatalf("without the fresh profile the pinned cluster must pass, got %v", err)
+			}
+			// The escape hatch downgrades it to a warning.
+			buf.Reset()
+			if err := CheckAdoptPinned(context.Background(), AdoptGateOptions{
+				Inspector: insp, Env: env, FreshProfile: FreshProfile{Core: true, CDI: true}, Allow: true, ClusterName: "acme", Out: &buf,
+			}); err != nil || !strings.Contains(buf.String(), "RISKY") {
+				t.Fatalf("--allow-unpinned-adopt must warn and proceed, got %v / %q", err, buf.String())
+			}
+		})
+	}
+}
+
+// A greenfield cluster (none of the components) adopts onto the fresh profile.
+func TestCheckAdoptPinned_FreshCoreProfileGreenfieldPasses(t *testing.T) {
+	var buf bytes.Buffer
+	if err := CheckAdoptPinned(context.Background(), AdoptGateOptions{
+		Inspector: gateInspector{}, Env: gateEnv{}, FreshProfile: FreshProfile{Core: true, CDI: true}, ClusterName: "acme", Out: &buf,
+	}); err != nil {
+		t.Fatalf("greenfield on the fresh profile must pass, got %v", err)
+	}
+}
+
+func TestReadFreshProfile(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := ReadFreshProfile(dir); err == nil {
+		t.Fatal("a missing infrastructure.yaml must be an error (the caller fails closed)")
+	}
+	write := func(name, s string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		infra, platform string
+		want            FreshProfile
+	}{
+		{"spec:\n  path: ./infrastructure/core-managed-v2\n", "", FreshProfile{}},
+		{"spec:\n  # path: ./infrastructure/core-managed-v3\n  path: ./infrastructure/core\n", "", FreshProfile{}},
+		{"---\nspec:\n  path: ./infrastructure/cni-managed-v2\n---\nspec:\n  path: ./infrastructure/core-managed-v3\n", "", FreshProfile{Core: true}},
+		{"spec:\r\n  path: \"infrastructure/core-managed-v3/\"\r\n", "", FreshProfile{Core: true}},
+		{"spec:\n  path: ./infrastructure/core-managed-v2\n", "spec:\n  components:\n    - ./kubevirt/components/cdi-v1.66\n", FreshProfile{CDI: true}},
+		{"spec:\n  path: ./infrastructure/core-managed-v2\n", "spec:\n  components:\n    # - ./kubevirt/components/cdi-v1.66\n    - ./kube-dc/components/ui-v1\n", FreshProfile{}},
+	} {
+		write("infrastructure.yaml", tc.infra)
+		_ = os.Remove(filepath.Join(dir, "platform.yaml"))
+		if tc.platform != "" {
+			write("platform.yaml", tc.platform)
+		}
+		got, err := ReadFreshProfile(dir)
+		if err != nil || got != tc.want {
+			t.Errorf("infra %q platform %q: got %+v, %v; want %+v", tc.infra, tc.platform, got, err, tc.want)
+		}
+	}
+	write("infrastructure.yaml", "spec: [unclosed\n")
+	if _, err := ReadFreshProfile(dir); err == nil {
+		t.Fatal("an unparsable infrastructure.yaml must be an error")
+	}
+}
+
+// Only the selected part of the profile counts: an overlay that keeps
+// core-managed-v2 but lists the CDI component is refused for a running CDI,
+// not for a running Kyverno.
+func TestCheckAdoptPinned_FreshProfileParts(t *testing.T) {
+	var buf bytes.Buffer
+	insp := gateInspector{crds: []string{"clusterpolicies.kyverno.io"}}
+	if err := CheckAdoptPinned(context.Background(), AdoptGateOptions{
+		Inspector: insp, Env: gateEnv{}, FreshProfile: FreshProfile{CDI: true}, ClusterName: "acme", Out: &buf,
+	}); err != nil {
+		t.Fatalf("Kyverno is not selected by the CDI component, got %v", err)
+	}
+	insp = gateInspector{crds: []string{"cdis.cdi.kubevirt.io"}, crFields: map[string]string{"cdi": "v1.65.0"}}
+	err := CheckAdoptPinned(context.Background(), AdoptGateOptions{
+		Inspector: insp, Env: gateEnv{"KUBEVIRT_CDI_VERSION": "v1.65.0"}, FreshProfile: FreshProfile{CDI: true}, ClusterName: "acme", Out: &buf,
+	})
+	if err == nil || !strings.Contains(err.Error(), "CDI") {
+		t.Fatalf("a running CDI with the CDI component selected must fail closed, got %v", err)
 	}
 }

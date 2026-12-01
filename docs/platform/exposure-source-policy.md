@@ -35,7 +35,7 @@ namespaces:
 
 | Policy | Rule |
 |---|---|
-| `kube-dc-tenant-service-exposure` | Only the core controller changes the enforcement acknowledgment and hostname ownership annotations; the HTTPS redirect annotation must be valid |
+| `kube-dc-tenant-service-exposure` | Only the core controller changes the enforcement acknowledgment, hostname ownership and `service.nlb.kube-dc.com/route-state` annotations; the HTTPS redirect annotation must be valid |
 | `kube-dc-tenant-certificate-issuers` | Tenant Issuers cannot solve ACME HTTP-01 on the platform Gateway, and tenant Certificates cannot use ClusterIssuers |
 
 An HTTP-01 Issuer on the platform Gateway or a platform ClusterIssuer in tenant
@@ -61,6 +61,35 @@ A `ManagedCertificate` is issued by the manager, which the policy exempts. Its
 admission limits public names to the Organization's
 `spec.security.certificateDomains[].publicDnsNames`, which allows no names by
 default.
+
+## Restricted exposures in tenant ListenerSets
+
+With `listenerPlacement: listenerset` (see
+[Where tenant hostnames get their listener](architecture-networking.md#where-tenant-hostnames-get-their-listener)),
+restricted exposures get their listeners in tenant ListenerSets too. Tenants
+see the wait on the Service as route state `Waiting`, reason `Policy`.
+
+- **Restricted HTTPS.** The source policy targets the exposure's HTTPRoute, so
+  it covers the route on a ListenerSet parent as it does on the Gateway. The
+  route forwards nothing until Envoy Gateway reports the policy `Accepted` for
+  the route's parent at the policy's current generation.
+- **Restricted TLS passthrough.** The policy targets the listener. A new
+  listener in a set is created closed to tenant routes, the policy is pointed
+  at it, the listener opens once the policy is `Accepted` for it, and the
+  route attaches once the listener is `Programmed`. When an organization
+  migrates, a policy that is never confirmed on the new listener leaves the
+  listener on the Gateway, serving as before. During the hand-over, allowed
+  clients can lose service for a few seconds; a denied client is never
+  answered.
+
+Refusals (`Refused` with `HostnameTaken`, `HostnameLimit`,
+`DomainNotVerified` or `PlatformName`) and the organization's custom hostname
+limit apply to restricted exposures as to open ones; see the reasons in
+[Service exposure](pathname:///cloud/service-exposure#check-whether-a-hostname-is-published).
+
+Qualify the ListenerSet path like the Gateway path: test allow and deny for a
+restricted HTTPS and a restricted TLS passthrough exposure whose listener is in
+a tenant set, and check that the policy's status names the set as an ancestor.
 
 ## Gather inventory
 

@@ -8,7 +8,9 @@ import "context"
 // add-node (V4 will drive `install-agent.sh` over SSH).
 //
 // **Auth flow** (per B-004 resolution):
-//  1. ssh-agent first (via `$SSH_AUTH_SOCK`).
+//  1. ssh-agent first (via `$SSH_AUTH_SOCK`). On Windows, without
+//     `$SSH_AUTH_SOCK`, the OpenSSH for Windows agent and Pageant, through
+//     their named pipes.
 //  2. Fall back to `IdentityFile` from `~/.ssh/config` parsed via
 //     kevinburke/ssh_config or equivalent.
 //  3. For explicit user@host/IP targets without a Host block, try OpenSSH's

@@ -125,6 +125,10 @@ A persistent volume `<app>-data` (ReadWriteOnce) is mounted at `path`.
   pod before it starts the new one (two pods cannot mount the volume). A
   volume cannot be combined with `autoscale`, `keepPreviousWarm` or more than
   one replica.
+- **Non-root images**: the volume is writable by an image that runs as a
+  non-root user (n8n, Gitea, Grafana): its pods run with group 2000 as
+  `fsGroup`, which owns the volume. A volume created by an earlier platform
+  version is mounted as before, without it.
 - **Size**: it can grow; a smaller size is ignored.
 - **Deleting the app**: `kubectl delete app` keeps the volume and its data
   unless `deletionPolicy.volume` is `Delete`. `kube-dc app delete` (with a

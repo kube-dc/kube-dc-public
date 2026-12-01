@@ -9,7 +9,7 @@ import (
 )
 
 func TestTenantContextParamsPinsOrganizationRealm(t *testing.T) {
-	p := tenantContextParams("kube-dc.cloud", "acme", "https://kube-api.kube-dc.cloud:6443", "acme-production", "test-ca", false, true)
+	p := tenantContextParams("kube-dc.cloud", "acme", "https://kube-api.kube-dc.cloud:6443", "acme-production", "test-ca", false, true, "")
 
 	if p.Realm != "acme" {
 		t.Fatalf("Realm = %q, want acme", p.Realm)
@@ -39,7 +39,7 @@ func TestRunNsUsesCurrentContextRealm(t *testing.T) {
 		t.Fatalf("new kubeconfig manager: %v", err)
 	}
 	if err := kubeMgr.AddKubeDCContext(tenantContextParams(
-		"kube-dc.cloud", "acme", server, "acme-production", "", false, true,
+		"kube-dc.cloud", "acme", server, "acme-production", "", false, true, "",
 	)); err != nil {
 		t.Fatalf("add tenant context: %v", err)
 	}

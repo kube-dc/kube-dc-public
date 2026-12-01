@@ -49,7 +49,27 @@ UI and the create-VM flow, and neither required a line of UI change.
 If you add a producer, produce this. Do not extend the contract to describe your
 producer.
 
-## Producer 1: Linux (conversion)
+## Prepare a Block catalog release
+
+On a supported Ceph and KubeVirt installation, the installer prepares Block/RWX
+roots from the sources in the Fleet starter. To add a candidate to an existing
+installation, run this command from your Fleet checkout and review the changes.
+
+```bash
+kube-dc bootstrap vm-goldens TARGET --family FAMILY
+```
+
+Replace `TARGET` with the Fleet target and `FAMILY` with its catalog family ID.
+Omit `--family` to prepare every family with a source in the Fleet checkout.
+Flux waits for each checksum-verified HTTPS or digest-pinned OCI import to bind
+its Block/RWX PVC before taking a retained snapshot. Boot a disposable clone
+and verify the guest access method before changing the selection.
+
+Use [a selection](#promotion-prefer-a-goldenimageselection) to make that
+prepared image the default for new VMs. Managed SSH requires a guest image and
+Project approval qualified for managed enrollment.
+
+## Linux conversion pipeline
 
 Distros publish *cloud images*: already installed, already generalised. The pipeline only
 changes format and snapshots them. Three chained Flux Kustomizations over
@@ -226,6 +246,9 @@ KEEP=1 MEM=8Gi ./hack/windows/automated/validate-clone.sh <project-ns> <snapshot
   KubeVirt needs `privileged`; do not relax a Flux-managed system namespace to force it.
 - **`MEM` must be ≥ 8Gi** (the catalog `minMemory`). A failure below that is
   inconclusive, not a regression.
+- **Allow time for Windows Setup and Cloudbase-Init to restart the VM.** The
+  gate verifies the negotiated RDP response, the key login and assigned
+  hostname, and the guest agent after provisioning.
 - **Use `KEEP=1`** when you might need to diagnose. The default deletes the VM on exit,
   taking the evidence with it.
 
@@ -260,8 +283,15 @@ spec:
 Create the selection pointing at the current snapshot before staging its replacement.
 Keep selection objects in `golden-images` for both modes. A `Block` selection
 points to a snapshot in `golden-images-block`. Commit the new versioned
-DataVolume and VolumeSnapshot, test the candidate, then change `snapshotName`
-in a separate commit. Restore the previous value to roll back.
+DataVolume and VolumeSnapshot, test the candidate, then update `snapshotName`
+and `releaseDigest` together in a separate commit. Keep the previous import and
+snapshot so you can restore the previous pair to roll back.
+
+For a Block canary, set `kube-dc.com/catalog-project-namespace` on the
+selection to the exact Project namespace. Open **Create virtual machine** in
+that Project and confirm the prepared image defaults to Block/RWX. Verify
+the catalog in a second Project before removing the annotation to expand the
+rollout.
 
 **It fails closed.** A family whose selection names a missing or unready snapshot is
 **skipped**, not served from a sibling. Skipping is safe, because projects already

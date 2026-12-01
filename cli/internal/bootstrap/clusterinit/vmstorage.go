@@ -1,30 +1,6 @@
-// VM-STORAGE — VM root-disk storage scaffold writer (PRD
-// docs/prd/vm-storage-mode.md). Runs as a Scaffold step after
-// object-storage, before the commit. Mirrors objectstorage.go, but VM
-// storage is an OPTIONAL VM-capability tier (not load-bearing): the
-// default `local` writes nothing (VMs use local-path), and the
-// `shared-rbd` modes require an object-storage mode that already
-// provides the `rbd-pool` CephBlockPool (the rook-ceph-* modes do; the
-// installer VERIFIES this — it never creates or owns the pool).
-//
-// For `shared-rbd` it writes, against the Phase-1 fleet split
-// (platform/rbd-vm/{base,goldens-fs}):
-//
-//  1. clusters/<name>/rbd-vm-goldens/kustomization.yaml — the SELECTED
-//     FS golden subset (one file per OS from the shared os/ catalog).
-//     Explicit, never all-by-default: the 70 Gi windows-11-golden and
-//     every other OS are opt-in via --vm-golden.
-//  2. clusters/<name>/rbd-vm.yaml — two Flux Kustomizations: rbd-vm-base
-//     (-> platform/rbd-vm/base) + rbd-vm-goldens (-> the subset overlay,
-//     dependsOn rbd-vm-base, keeps postBuild for ${S3_HOSTNAME}).
-//  3. kustomization.yaml — resources gains `- rbd-vm.yaml`.
-//
-// `shared-rbd-live-migration` FAILS CLOSED at scaffold time: its Block
-// converter overlay carries a RUNTIME value (the live cluster's Envoy
-// Gateway ClusterIP, for the converter's S3 egress) plus an unresolved
-// Block-golden source catalog (PRD §3.2b) — neither is knowable during
-// `bootstrap init`. Enable shared-rbd now; add live migration
-// post-install (see clusters/<name>/rbd-vm-block/).
+// VM root-disk settings. Auto prepares the Block catalog on supported Ceph
+// installations. Local uses node-local storage. Shared RBD prepares the
+// selected Filesystem goldens through the established rbd-vm overlay.
 package clusterinit
 
 import (
@@ -42,21 +18,20 @@ import (
 type VMStorageMode string
 
 const (
-	// VMStorageLocal — node-local (local-path) VM disks. Default; the VM
-	// default in every mode. No goldens, no snapshots, no live migration.
+	VMStorageAuto VMStorageMode = "auto"
+	// VMStorageLocal uses node-local VM disks.
 	VMStorageLocal VMStorageMode = "local"
 	// VMStorageSharedRBD — Ceph-RBD (rbd-vm) VM disks + a selected FS
 	// golden subset. Snapshots + fast prepared-image clones. Not
 	// live-migratable.
 	VMStorageSharedRBD VMStorageMode = "shared-rbd"
-	// VMStorageSharedRBDLiveMigration — shared-rbd + the RWX-Block
-	// converter for live migration. Installer-deferred (see file header).
+	// VMStorageSharedRBDLiveMigration explicitly requires the Block catalog.
 	VMStorageSharedRBDLiveMigration VMStorageMode = "shared-rbd-live-migration"
 )
 
 // AllVMStorageModes lists the accepted --vm-storage-mode values.
 var AllVMStorageModes = []VMStorageMode{
-	VMStorageLocal, VMStorageSharedRBD, VMStorageSharedRBDLiveMigration,
+	VMStorageAuto, VMStorageLocal, VMStorageSharedRBD, VMStorageSharedRBDLiveMigration,
 }
 
 func joinVMStorageModes(m []VMStorageMode) string {
@@ -99,18 +74,27 @@ type VMStorageSpec struct {
 	// fleet's goldens-fs/os/ catalog at write time). Empty = the single
 	// defaultVMGolden.
 	Goldens []string
-	// GoldensBlock is the selected Block (live-migration) golden set —
-	// carried for forward-compat; live-migration is installer-deferred.
-	GoldensBlock []string
+	// GoldensBlock selects prepared Block catalog families. Empty selects all.
+	GoldensBlock     []string
+	catalogBlock     *catalogBlockOptions
+	managedSSHImages *managedSSHImageOptions
 }
 
 // VMStorage projects the spec out of InitOptions.
 func (o *InitOptions) VMStorage() VMStorageSpec {
-	return VMStorageSpec{
+	spec := VMStorageSpec{
 		Mode:         o.VMStorageMode,
 		Goldens:      o.VMGoldens,
 		GoldensBlock: o.VMGoldensBlock,
+		catalogBlock: o.vmCatalogBlockOptions(),
 	}
+	if o.supportsPreparedVMStorage() && o.ManagedSSHImages != "off" {
+		spec.managedSSHImages = &managedSSHImageOptions{
+			required: o.ManagedSSHImages == "on",
+			release:  o.managedSSHImagesManifest,
+		}
+	}
+	return spec
 }
 
 // scaffoldsVMStorage reports whether the mode writes rbd-vm wiring.
@@ -122,24 +106,16 @@ func scaffoldsVMStorage(m VMStorageMode) bool {
 	return false
 }
 
-// ErrVMStorageLiveMigrationDeferred fails --vm-storage-mode=
-// shared-rbd-live-migration closed at scaffold time (see file header).
-var ErrVMStorageLiveMigrationDeferred = fmt.Errorf(
-	"vm-storage: shared-rbd-live-migration is not yet installer-scaffoldable — its Block converter needs a RUNTIME egress target (the live cluster's Envoy Gateway ClusterIP) and a Block-golden source catalog (PRD docs/prd/vm-storage-mode.md §3.2b), neither known at install time. Install with --vm-storage-mode=shared-rbd now, then add live migration post-install per clusters/<name>/rbd-vm-block/")
-
-// WriteVMStorage scaffolds the rbd-vm wiring for shared-rbd. `local`
-// (and empty) write nothing. shared-rbd-live-migration fails closed.
+// WriteVMStorage writes the established Filesystem golden overlay for shared-rbd.
 func WriteVMStorage(fleetRepo, clusterName string, spec VMStorageSpec, out io.Writer) error {
 	if out == nil {
 		out = io.Discard
 	}
-	if spec.Mode == "" || spec.Mode == VMStorageLocal {
-		return nil // VMs use local-path; nothing to scaffold
-	}
-	if spec.Mode == VMStorageSharedRBDLiveMigration {
-		return ErrVMStorageLiveMigrationDeferred
-	}
-	if !scaffoldsVMStorage(spec.Mode) {
+	switch spec.Mode {
+	case "", VMStorageLocal, VMStorageAuto, VMStorageSharedRBDLiveMigration:
+		return nil
+	case VMStorageSharedRBD:
+	default:
 		return fmt.Errorf("vm-storage: mode %q has no scaffold", spec.Mode)
 	}
 

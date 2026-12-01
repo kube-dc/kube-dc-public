@@ -94,12 +94,12 @@ route hostnames.
 
 ### Tools
 
-The server offers 39 tools. A read-only URL offers only the ten read tools:
+Use `tools/list` on the selected URL to discover its tools. The standard full session offers 40 tools. Its `vm_ssh` tool groups seven managed SSH actions. [Set up and use managed VM SSH](managed-vm-ssh.md#create-and-connect-through-hosted-mcp)
 
 | Group | Tools |
 |---|---|
 | Read | `whoami`, `list`, `get_vm`, `get_quota`, `get_logs`, `get_resources`, `rollout_status`, `list_secrets`, `search_docs`, `get_doc` |
-| Projects and VMs | `create_project`, `create_vm`, `vm_power`, `expose_vm`, `create_disk`, `attach_disk`, `detach_disk`, `create_snapshot`, `restore_snapshot` |
+| Projects and VMs | `create_project`, `create_vm`, `vm_ssh`, `vm_power`, `expose_vm`, `create_disk`, `attach_disk`, `detach_disk`, `create_snapshot`, `restore_snapshot` |
 | Managed clusters | `create_cluster`, `get_kubeconfig` |
 | Networking and storage | `create_floating_ip`, `create_external_ip`, `create_bucket` |
 | Apps and services | `deploy_app`, `create_managed_service`, `backup_service`, `restore_backup`, `create_secret`, `run_job`, `schedule_job`, `restart`, `rollback`, `apply_manifest`, `extend_preview`, `create_webhook` |
@@ -224,6 +224,8 @@ The page's **Prerequisites** panel checks what the endpoint depends on:
    `/.well-known/oauth-protected-resource/mcp`). A URL on another host needs a
    Gateway listener, a certificate, and its own route. The chart refuses a
    `publicURL` that is not `https`, or that has a query or a trailing slash.
+
+   The `vm_ssh` tool sends the exchanged user token to the tenant API over verified HTTPS. When `backend.gateway.hostname` is set, the chart uses it for `MCP_VM_SSH_BACKEND_URL`. Without that setting, the adapter uses the HTTPS origin of `MCP_PUBLIC_URL`, which must also serve `/api/vm-ssh`. Make sure the MCP Pod can reach the hostname and trusts its issuing CA. A failed certificate or hostname check stops the call.
 
 3. Wait for the manager. It configures every Organization realm on its next
    reconcile, and the Secret `kube-dc-mcp-requesters` gets one key for each

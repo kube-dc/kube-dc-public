@@ -70,7 +70,7 @@ hello                         Ready    https://hello-acme-demo.<platform-domain>
 ```
 
 The certificate for the address takes 1 to 3 minutes. Until it is issued,
-the `URL` column is empty and `kubectl get app` shows **Degraded**;
+the `URL` column is empty and `kubectl get app` shows **Deploying**;
 `kubectl wait` returns once the address is live.
 
 Behind the scenes the platform has created a Deployment and a Service named
@@ -92,6 +92,32 @@ address.
 
 If the app does not become ready, `kubectl describe app hello` shows which
 step waits and why, for example an image that cannot be pulled.
+
+If the pods run but the `URL` column stays empty, ask the Service `hello`
+whether its address is published:
+
+```bash
+kubectl get svc hello \
+  -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-state}'
+```
+
+```json
+{"state":"Waiting","reason":"Certificate","hostname":"hello-acme-demo.<platform-domain>","since":"2026-11-29T10:28:29Z"}
+```
+
+- `Waiting` means the platform publishes the address by itself once the
+  reason clears; `Certificate` is the usual one for the first few minutes.
+- `Refused` means you have to change something. With a
+  [custom domain](applications.md#use-your-own-domain), the common reasons are
+  `DomainNotVerified` (verify the domain first) and `HostnameLimit`: every
+  hostname outside the platform domain counts toward your organization's
+  custom hostname limit, 64 by default.
+
+The platform address of this example never counts toward that limit. See
+[Check whether a hostname is published](service-exposure.md#check-whether-a-hostname-is-published)
+for every state and reason, and
+[Custom hostname limit](service-exposure.md#custom-hostname-limit) for how to
+read your organization's count.
 
 ## 3. Ship a new version
 

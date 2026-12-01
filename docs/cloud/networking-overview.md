@@ -111,6 +111,14 @@ Client  →  DNS (*.<configured-base-domain>)  →  Envoy Gateway (shared IP, po
 
 One shared Envoy Gateway handles HTTPS traffic. By default, each Service receives a hostname in the form `<service>-<workload-namespace>.<base-domain>`. The platform issues the HTTPS certificate; see [Service exposure](service-exposure.md).
 
+Each exposed Service reports whether its hostname is served, in the annotation `service.nlb.kube-dc.com/route-state`:
+
+- `Published`: the hostname is served.
+- `Waiting`, with a reason such as `Certificate` or `ListenerSlot`: the platform publishes it by itself when the reason clears.
+- `Refused`, with a reason such as `HostnameTaken`, `HostnameLimit` or `DomainNotVerified`: you need to change something, for example choose another hostname or verify your domain.
+
+Hostnames outside the platform domain, such as `shop.example.com`, count toward your organization's custom hostname limit (64 by default; the operator can set another limit per organization). The Organization's `status.quotaUsage.customHostnames` shows how many are used. See [Check whether a hostname is published](service-exposure.md#check-whether-a-hostname-is-published) and [Custom hostname limit](service-exposure.md#custom-hostname-limit).
+
 ### Inbound through EIP + LoadBalancer
 
 <details data-github-only>

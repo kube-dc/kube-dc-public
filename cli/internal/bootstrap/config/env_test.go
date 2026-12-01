@@ -160,3 +160,35 @@ func TestAppendComment_AndBlank(t *testing.T) {
 		}
 	}
 }
+
+// ParseEnv is LoadEnv's parser for text in memory. RenderVerbatim keeps every
+// line Set did not write as it was read; Delete removes every line of a key.
+func TestParseEnvRenderVerbatimAndDelete(t *testing.T) {
+	text := "# head\r\nA = \"one\"\r\nB=two\n\nA=three\nnot a setting\n"
+	e, err := ParseEnv(strings.NewReader(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := e.Get("A"); v != "three" {
+		t.Errorf("A = %q: the last line of a key is the one read", v)
+	}
+	if got := e.Pairs(); len(got) != 3 || got[0] != (Pair{"A", "one"}) || got[2] != (Pair{"A", "three"}) {
+		t.Errorf("pairs %+v", got)
+	}
+	if got, want := e.RenderVerbatim(), "# head\nA = \"one\"\nB=two\n\nA=three\nnot a setting\n"; got != want {
+		t.Errorf("verbatim %q, want %q", got, want)
+	}
+	c := e.Clone()
+	c.Set("B", "2")
+	c.Delete("A")
+	c.Set("C", "3")
+	if got, want := c.RenderVerbatim(), "# head\nB=2\n\nnot a setting\nC=3\n"; got != want {
+		t.Errorf("after edits %q, want %q", got, want)
+	}
+	if _, ok := c.Get("A"); ok {
+		t.Error("a deleted key is still read")
+	}
+	if got, want := e.RenderVerbatim(), "# head\nA = \"one\"\nB=two\n\nA=three\nnot a setting\n"; got != want {
+		t.Errorf("the clone shares lines with the original: %q", got)
+	}
+}

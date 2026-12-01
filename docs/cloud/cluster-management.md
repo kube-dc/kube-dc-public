@@ -91,17 +91,29 @@ When you create a `Service` of type `LoadBalancer` inside your Managed Cluster, 
 3. A corresponding LoadBalancer Service is created in the Project's backing namespace on the platform cluster
 4. An external IP is allocated and reported back to the Managed Cluster service
 
-All `service.nlb.kube-dc.com/*` and `network.kube-dc.com/*` annotations on the
-Managed Cluster Service are copied to the platform-side Service, so every exposure
-method from the [Service exposure](service-exposure.md) guide also works from
-inside a
-Managed Cluster.
+The CCM copies the platform's exposure annotations from the Managed Cluster
+Service to the platform-side Service, so the exposure methods from the
+[Service exposure](service-exposure.md) guide also work from inside a Managed
+Cluster, including an HTTPS route on the shared Gateway with a certificate.
+These annotations are copied:
 
-:::warning[Annotations are copied at creation time only]
-The CCM copies annotations when it first creates the platform-side
-Service. Adding or changing an annotation on an existing Managed Cluster Service has
-no effect. Delete the Service and recreate it with the annotations in place.
+- `service.nlb.kube-dc.com/`: `expose-route`, `route-hostname`, `route-port`,
+  `route-redirect-to`, `https-redirect`, `tls-issuer`, `tls-issuer-kind`,
+  `tls-secret`, `bind-on-eip`, `bind-on-default-gw-eip`, `create-gateway-backend`
+- `network.kube-dc.com/`: `allowed-cidrs`, `external-network-type`
+
+Other annotations are not copied. A change to a copied annotation on an existing
+Managed Cluster Service is applied to the platform-side Service, except
+`external-network-type`: the network is chosen when the Service is created, so
+delete and recreate the Service to change it.
+
+:::warning[Source allow-lists on HTTPS routes]
+A source allow-list (`network.kube-dc.com/allowed-cidrs`) on an HTTPS route
+(`expose-route`) from a Managed Cluster is not supported yet: the route stays
+`Waiting`. Publish the route without an allow-list.
 :::
+
+For HTTPS, see [Expose a Service with an HTTPS Gateway route](#expose-a-service-with-an-https-gateway-route).
 
 ### Example: Expose a web application
 
@@ -289,8 +301,10 @@ curl https://my-app-acme-production.example.com
 ```
 
 Issuance typically completes in one to two minutes. `http` and
-`tls-passthrough` route types work the same way. See the
-[Service exposure](service-exposure.md) for all annotations.
+`tls-passthrough` route types work the same way. The annotations a Managed
+Cluster Service can use are listed under
+[How LoadBalancer Services work](#how-loadbalancer-services-work); the
+[Service exposure](service-exposure.md) guide describes each of them.
 
 ## Persistent storage (KubeVirt CSI)
 

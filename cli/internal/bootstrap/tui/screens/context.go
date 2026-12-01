@@ -179,7 +179,7 @@ func (m *ContextModel) load() error {
 // present, never on name alone.
 func classifyContext(name string, cl kubeconfig.Cluster, us kubeconfig.User) (Identity, string) {
 	hasKubeDCExec := us.Exec != nil &&
-		us.Exec.Command == "kube-dc" &&
+		kubeconfig.IsKubeDCExecCommand(us.Exec.Command) &&
 		len(us.Exec.Args) > 0 &&
 		us.Exec.Args[0] == "credential"
 

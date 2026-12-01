@@ -632,6 +632,9 @@ func sameMap(a, b map[string]string) bool {
 }
 
 func secretKey(key string) bool {
+	if clusterinit.IsSecretNameKey(key) {
+		return false
+	} // holds a Secret's name, not its contents
 	u := strings.ToUpper(key)
 	if u == clusterinit.KeySSHHostKeySHA256 {
 		return false

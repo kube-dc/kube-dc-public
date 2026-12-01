@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
+	"github.com/shalb/kube-dc/cli/internal/atomicfile"
 	"gopkg.in/yaml.v3"
 )
 
@@ -159,7 +161,7 @@ func (m *Manager) ClusterCA(clusterName, server string) (string, error) {
 
 // Load loads the kubeconfig file
 func (m *Manager) Load() (*Config, error) {
-	data, err := os.ReadFile(m.path)
+	data, err := atomicfile.ReadFile(m.path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			// Return empty config
@@ -182,31 +184,159 @@ func (m *Manager) Load() (*Config, error) {
 	return &config, nil
 }
 
-// Save saves the kubeconfig file
+// Save replaces the kubeconfig file with config in one step.
+//
+// The file is never written in place: the new contents go to a temporary file
+// in the same folder, which is flushed and then renamed over the kubeconfig
+// (internal/atomicfile). A reader, or a process stopped at any point, finds the
+// previous kubeconfig or the complete new one, never an empty or half-written
+// file. Everything a write in place would have kept is kept:
+//
+//   - A symbolic link is followed and the file it names is replaced, so the
+//     link stays a link.
+//   - The file keeps its permission bits, and on Unix its owner and group
+//     where the system allows it. A new file is created 0600.
+//   - A file the user may not write is refused, as a write in place would
+//     refuse it, although the rename alone could replace it.
+//
+// A hard link to the kubeconfig is not kept: the rename gives the path a new
+// file, and the other name keeps the previous contents. The same holds for a
+// container that mounts the kubeconfig file itself: it keeps the previous file
+// until it is mounted again. A path that is not a regular file (a device such
+// as /dev/null, or a pipe) is written to in place, as before.
+//
+// On Windows a program that keeps the kubeconfig open for the 2 seconds the
+// replace retries makes Save fail with an error that matches
+// atomicfile.ErrInUse and says the file was left as it was.
 func (m *Manager) Save(config *Config) error {
 	data, err := yaml.Marshal(config)
 	if err != nil {
 		return fmt.Errorf("failed to marshal kubeconfig: %w", err)
 	}
 
-	if err := os.WriteFile(m.path, data, 0600); err != nil {
+	target, err := resolveLinks(m.path)
+	if err != nil {
 		return fmt.Errorf("failed to write kubeconfig: %w", err)
 	}
-
+	old, err := os.Stat(target)
+	switch {
+	case os.IsNotExist(err):
+		err = atomicfile.Write(target, data, 0600)
+	case err != nil:
+	case !old.Mode().IsRegular():
+		// A device or pipe, such as KUBECONFIG=/dev/null to keep no
+		// kubeconfig: written to as before. Renaming over it would replace
+		// the device itself.
+		err = os.WriteFile(target, data, 0600)
+	default:
+		err = checkWritable(target, old)
+		if err == nil {
+			err = atomicfile.Replace(target, data, old)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("failed to write kubeconfig: %w", err)
+	}
 	return nil
+}
+
+// maxLinks bounds resolveLinks, as the kernel bounds a lookup (ELOOP).
+const maxLinks = 40
+
+// resolveLinks follows path through symbolic links to the file a write would
+// change. A path that is not a link is used as it is. A link to a file that
+// does not exist yet resolves to that file, which the write then creates, as
+// opening the link for writing would.
+func resolveLinks(path string) (string, error) {
+	for i := 0; i < maxLinks; i++ {
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			return path, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			return path, nil
+		}
+		// The system's own resolution, which also gets "../" right when a
+		// folder on the way is itself a link.
+		real, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			return real, nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		// A link to a file that does not exist: one step at a time, relative
+		// to the folder the link really is in.
+		dest, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(dest) {
+			dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+			if err != nil {
+				return "", err
+			}
+			dest = filepath.Join(dir, dest)
+		}
+		path = dest
+	}
+	return "", fmt.Errorf("%s: too many levels of symbolic links", path)
+}
+
+// checkWritable refuses what a write in place would refuse: a kubeconfig made
+// read-only (chmod a-w, or the read-only attribute on Windows) is not replaced.
+// On Unix it opens the file for writing without changing it, which also
+// answers for root and access lists. On Windows the read-only attribute is in
+// old's mode, and opening the file could fail for a moment only because
+// another program is reading it.
+func checkWritable(path string, old os.FileInfo) error {
+	if runtime.GOOS == "windows" {
+		if old.Mode().Perm()&0200 == 0 {
+			return &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
+		}
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // AddKubeDCContext adds or updates a Kube-DC context in the kubeconfig
 // It preserves all non-Kube-DC entries
 func (m *Manager) AddKubeDCContext(params AddContextParams) error {
-	if params.UseSystemCA && params.CACert != "" {
-		return fmt.Errorf("cannot set both a CA bundle and system CA trust")
+	return m.AddKubeDCContexts([]AddContextParams{params})
+}
+
+// AddKubeDCContexts adds or updates several Kube-DC contexts with one read and
+// one Save, so a login writes all of its contexts or none of them. Entries it
+// does not name are kept. A parameter that is not valid fails the whole call
+// before anything is written. With no parameters it writes nothing.
+func (m *Manager) AddKubeDCContexts(params []AddContextParams) error {
+	if len(params) == 0 {
+		return nil
+	}
+	for _, p := range params {
+		if p.UseSystemCA && p.CACert != "" {
+			return fmt.Errorf("cannot set both a CA bundle and system CA trust")
+		}
 	}
 	config, err := m.Load()
 	if err != nil {
 		return err
 	}
+	for _, p := range params {
+		applyContext(config, p)
+	}
+	return m.Save(config)
+}
 
+// applyContext adds or updates one Kube-DC cluster, user and context in config.
+func applyContext(config *Config, params AddContextParams) {
 	clusterName := params.ClusterName
 	userName := params.UserName
 	contextName := params.ContextName
@@ -286,7 +416,7 @@ func (m *Manager) AddKubeDCContext(params AddContextParams) error {
 			config.Users[i].User = User{
 				Exec: &ExecConfig{
 					APIVersion:      "client.authentication.k8s.io/v1",
-					Command:         "kube-dc",
+					Command:         execCommand(params),
 					Args:            execArgs(params),
 					InteractiveMode: "IfAvailable",
 				},
@@ -301,7 +431,7 @@ func (m *Manager) AddKubeDCContext(params AddContextParams) error {
 			User: User{
 				Exec: &ExecConfig{
 					APIVersion:      "client.authentication.k8s.io/v1",
-					Command:         "kube-dc",
+					Command:         execCommand(params),
 					Args:            execArgs(params),
 					InteractiveMode: "IfAvailable",
 				},
@@ -338,8 +468,6 @@ func (m *Manager) AddKubeDCContext(params AddContextParams) error {
 	if params.SetCurrent {
 		config.CurrentContext = contextName
 	}
-
-	return m.Save(config)
 }
 
 // AddContextParams contains parameters for adding a context
@@ -360,6 +488,35 @@ type AddContextParams struct {
 	// logins omitted this; a fresh login updates their shared user entry, while
 	// kubeconfigs backed by the legacy single-file cache keep working.
 	Realm string
+
+	// ExecCommand, when non-empty, is written as the exec plugin's command in
+	// place of DefaultExecCommand: an absolute path chosen by the caller
+	// (`kube-dc login --exec-command`), for a tool that keeps its own copy of
+	// this binary off PATH, such as Kube-DC Desktop. The caller validates it.
+	// Empty keeps the default.
+	ExecCommand string
+}
+
+// DefaultExecCommand is the exec plugin command written when the caller names
+// none: kubectl finds `kube-dc` through PATH.
+const DefaultExecCommand = "kube-dc"
+
+// IsKubeDCExecCommand reports whether an exec plugin command runs a kube-dc
+// binary: `kube-dc` found through PATH, or a path whose file name is kube-dc
+// (kube-dc.exe on Windows), as `kube-dc login --exec-command` writes it.
+func IsKubeDCExecCommand(command string) bool {
+	base := command
+	if i := strings.LastIndexAny(base, `/\`); i >= 0 {
+		base = base[i+1:]
+	}
+	return base == DefaultExecCommand || strings.EqualFold(base, DefaultExecCommand+".exe")
+}
+
+func execCommand(p AddContextParams) string {
+	if p.ExecCommand != "" {
+		return p.ExecCommand
+	}
+	return DefaultExecCommand
 }
 
 // execArgs builds the args slice for the kubeconfig user's exec plugin.

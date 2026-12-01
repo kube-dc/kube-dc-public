@@ -1,10 +1,16 @@
 package clusterinit
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/shalb/kube-dc/cli/internal/bootstrap/adopt"
 )
@@ -45,9 +51,88 @@ type AdoptGateOptions struct {
 	// (which would also have nowhere to write). Full foreign-cluster
 	// import (no overlay) isn't automated yet.
 	OverlayMissing bool
+	// FreshProfile is what the overlay selects of the new-install profile
+	// (ReadFreshProfile). infrastructure/core-managed-v3 installs Kyverno 1.20
+	// and Rook 1.20 with its ceph-csi-drivers chart, and the platform component
+	// kubevirt/components/cdi-v1.66 applies CDI 1.66: they replace what a
+	// running cluster has instead of adopting it, so the gate refuses a cluster
+	// that already runs one of them.
+	FreshProfile FreshProfile
 	// ClusterName is only used to render the exact remediation command.
 	ClusterName string
 	Out         io.Writer
+}
+
+// FreshProfile records which parts of the new-install profile an overlay
+// selects.
+type FreshProfile struct {
+	Core bool // a Flux Kustomization's spec.path is infrastructure/core-managed-v3
+	CDI  bool // platform.yaml's spec.components include kubevirt/components/cdi-v1.66
+}
+
+// freshUpgrades are the components the new-install profile installs at a newer
+// line than an existing installation runs, with the CRD that shows one is
+// already there. Pinning cannot hold them: Kyverno and CDI are vendored
+// manifests, and the Rook 1.20 tree adds the Ceph-CSI drivers chart that a
+// Rook 1.19 operator conflicts with.
+var freshUpgrades = []struct {
+	name, crd, why string
+	cdi            bool // selected by the CDI component rather than core-managed-v3
+}{
+	{"Kyverno", "clusterpolicies.kyverno.io", "Kyverno 1.20 no longer runs kyverno.io ClusterPolicies", false},
+	{"Rook-Ceph", "cephclusters.ceph.rook.io", "the Rook 1.20 tree adds the ceph-csi-drivers chart; Rook 1.19 -> 1.20 is its own upgrade", false},
+	{"CDI", "cdis.cdi.kubevirt.io", "kubevirt/components/cdi-v1.66 applies CDI 1.66 over the vendored release", true},
+}
+
+// ReadFreshProfile reads clusters/<name>/infrastructure.yaml and platform.yaml
+// in overlayDir. Paths are compared after YAML decoding, without a leading
+// "./" or a trailing "/". An infrastructure.yaml that cannot be read or parsed
+// is an error: the caller fails closed. A missing platform.yaml selects no
+// CDI component.
+func ReadFreshProfile(overlayDir string) (FreshProfile, error) {
+	var p FreshProfile
+	clean := func(s string) string { return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(s), "./"), "/") }
+	docs := func(name string) ([]map[string]any, error) {
+		b, err := os.ReadFile(filepath.Join(overlayDir, name))
+		if err != nil {
+			return nil, err
+		}
+		var out []map[string]any
+		dec := yaml.NewDecoder(bytes.NewReader(b))
+		for {
+			var d map[string]any
+			if err := dec.Decode(&d); err != nil {
+				if errors.Is(err, io.EOF) {
+					return out, nil
+				}
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			out = append(out, d)
+		}
+	}
+	spec := func(d map[string]any) map[string]any { s, _ := d["spec"].(map[string]any); return s }
+	infra, err := docs("infrastructure.yaml")
+	if err != nil {
+		return p, err
+	}
+	for _, d := range infra {
+		if path, ok := spec(d)["path"].(string); ok && clean(path) == "infrastructure/core-managed-v3" {
+			p.Core = true
+		}
+	}
+	platform, err := docs("platform.yaml")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return p, err
+	}
+	for _, d := range platform {
+		components, _ := spec(d)["components"].([]any)
+		for _, c := range components {
+			if s, ok := c.(string); ok && clean(s) == "kubevirt/components/cdi-v1.66" {
+				p.CDI = true
+			}
+		}
+	}
+	return p, nil
 }
 
 // CheckAdoptPinned verifies that every pre-existing component kube-dc
@@ -102,6 +187,38 @@ func CheckAdoptPinned(ctx context.Context, opts AdoptGateOptions) error {
 		}
 		return fmt.Errorf("init --mode=adopt: cluster %q has no fleet overlay to pin into (clusters/%s/cluster-config.env) — scaffold it into the fleet first; foreign-cluster import isn't automated yet (or pass --allow-unpinned-adopt to proceed anyway)",
 			target, target)
+	}
+
+	// The new-install profile upgrades what it finds: adopting a running
+	// cluster onto it is not an in-place adoption. Fail closed when the
+	// cluster already runs one of those components.
+	if opts.FreshProfile.Core || opts.FreshProfile.CDI {
+		crds, err := opts.Inspector.ListCRDs(ctx)
+		if err != nil {
+			return fmt.Errorf("adopt preflight: list CRDs: %w", err)
+		}
+		present := make(map[string]bool, len(crds))
+		for _, c := range crds {
+			present[c] = true
+		}
+		var found []string
+		for _, u := range freshUpgrades {
+			if selected := (u.cdi && opts.FreshProfile.CDI) || (!u.cdi && opts.FreshProfile.Core); selected && present[u.crd] {
+				found = append(found, u.name)
+				fmt.Fprintf(opts.Out, "[adopt] %s is already installed (CRD %s): %s.\n", u.name, u.crd, u.why)
+			}
+		}
+		if len(found) > 0 {
+			fmt.Fprintf(opts.Out, "  clusters/%s selects the profile for new installations (infrastructure/core-managed-v3, kubevirt/components/cdi-v1.66).\n", target)
+			fmt.Fprintln(opts.Out, "  To adopt a cluster on Kyverno 1.19 / Rook 1.19 / CDI 1.65 in place, select infrastructure/core-managed-v2,")
+			fmt.Fprintln(opts.Out, "  platform/cdi-block-device-access and kube-dc/components/private-ca-workloads, and leave out kubevirt/components/cdi-v1.66.")
+			fmt.Fprintln(opts.Out, "  A cluster that already runs Kyverno 1.20, Rook 1.20 with the ceph-csi-drivers release and CDI 1.66 can pass --allow-unpinned-adopt.")
+			if !opts.Allow {
+				return fmt.Errorf("init --mode=adopt: cluster %q already runs %s, which the new-install profile (infrastructure/core-managed-v3, kubevirt/components/cdi-v1.66) would replace — adopt it with core-managed-v2 (see above), or pass --allow-unpinned-adopt to proceed anyway",
+					target, strings.Join(found, ", "))
+			}
+			fmt.Fprintln(opts.Out, "[adopt] --allow-unpinned-adopt set — proceeding anyway (RISKY: the first reconcile replaces these components).")
+		}
 	}
 
 	// Overlay exists. Nothing would drift and nothing is undetected → adopt-safe.

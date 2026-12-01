@@ -122,6 +122,22 @@ settings. The client attribute is
 The implementation uses Keycloak's [device authorization endpoint](https://www.keycloak.org/securing-apps/oidc-layers#device-authorization-endpoint)
 and follows [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628.html).
 
+Each context runs `kube-dc credential` as kubectl's credential plugin, written
+as `command: kube-dc`, which kubectl finds through `PATH`. A program that keeps
+its own copy of the CLI somewhere else passes that copy's absolute path, and
+login writes the path instead:
+
+```bash
+kube-dc login --domain kube-dc.cloud --org myorg \
+  --exec-command "$HOME/.config/Kube-DC Desktop/bin/kube-dc"
+```
+
+Kube-DC Desktop does this, so kubectl in any terminal runs the app's copy
+without a change to `PATH`. The value must be an absolute path to an existing
+file (executable, outside Windows); anything else is refused before the browser
+opens. Without the flag nothing changes, and a later login without it writes
+`kube-dc` again for the contexts it writes.
+
 ### `kube-dc logout`
 
 Remove cached credentials.

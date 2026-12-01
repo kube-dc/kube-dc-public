@@ -73,7 +73,17 @@ import (
 //     ManagedSecret under that prefix cannot have this controller write the
 //     credential on their behalf (2026-09-13).
 //   - Generation 4: dedicated managed-service KV publisher and CAS retirement.
-const PolicyGeneration = 6
+//   - Generation 5: managed-service database engine paths (kube-dc-svc-*
+//     config, roles, static roles and credentials, rotation, lease
+//     revoke-prefix) (2026-09-18).
+//   - Generation 6: lease lookup and revoke for database lease expiry
+//     (2026-09-30).
+//   - Generation 7: the manager may configure the managed VM SSH engines of a
+//     pilot Organization: the key registry's KV /config, the SSH CA's
+//     /config/ca and its /roles/managed-user; the root auth, sys and
+//     identity configuration and roles are denied, which the `+/+/...`
+//     rules (generations 5 and 7) would otherwise match (2026-11-29).
+const PolicyGeneration = 7
 
 // AnnotationPolicyGeneration stores the last-stamped generation
 // number on svc/openbao. Distinct from AnnotationControllerAuthInstalled

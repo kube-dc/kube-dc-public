@@ -130,8 +130,10 @@ func LoadDNS01Route53(zoneID, region, accessKeyID, secretKeyFile, secretKeyEnv s
 	var raw []byte
 	switch {
 	case secretKeyFile != "":
-		b, err := os.ReadFile(secretKeyFile)
-		if err != nil {
+		b, err := readInputFile(secretKeyFile, "the Route53 secret key file (--dns01-route53-secret-key-file)", MaxSolverSecretBytes)
+		if isTooLarge(err) {
+			return nil, err
+		} else if err != nil {
 			// Never echo the path: an operator who pastes the KEY where the
 			// path belongs would otherwise see it in stderr / CI logs.
 			return nil, fmt.Errorf("read --dns01-route53-secret-key-file: %w (path withheld)", sanitizedReadErr(err))

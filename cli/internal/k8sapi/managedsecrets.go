@@ -34,6 +34,21 @@ type ObjectMeta struct {
 	CreationTimestamp string            `json:"creationTimestamp,omitempty"`
 	Annotations       map[string]string `json:"annotations,omitempty"`
 	Labels            map[string]string `json:"labels,omitempty"`
+	// Read-only on the way in; empty (and left out) on a write.
+	UID               string           `json:"uid,omitempty"`
+	Generation        int64            `json:"generation,omitempty"`
+	DeletionTimestamp string           `json:"deletionTimestamp,omitempty"`
+	OwnerReferences   []OwnerReference `json:"ownerReferences,omitempty"`
+	Finalizers        []string         `json:"finalizers,omitempty"`
+}
+
+// OwnerReference names an object's owner (the fields the CLI reads).
+type OwnerReference struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+	UID        string `json:"uid"`
+	Controller *bool  `json:"controller,omitempty"`
 }
 
 type ManagedSecretSpec struct {

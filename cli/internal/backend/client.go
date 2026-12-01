@@ -110,6 +110,10 @@ func truncate(s string, n int) string {
 // do sends an authenticated request and JSON-decodes the 2xx body
 // into `out`. Non-2xx responses are returned as *APIError.
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
+	return c.doWithLimit(ctx, method, path, body, out, 0)
+}
+
+func (c *Client) doWithLimit(ctx context.Context, method, path string, body any, out any, maxResponseBytes int64) error {
 	var bodyReader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -135,7 +139,17 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 		return fmt.Errorf("%s %s: %w", method, u, err)
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
+	var reader io.Reader = resp.Body
+	if maxResponseBytes > 0 {
+		reader = io.LimitReader(reader, maxResponseBytes+1)
+	}
+	raw, err := io.ReadAll(reader)
+	if err != nil {
+		return fmt.Errorf("read backend response: %w", err)
+	}
+	if maxResponseBytes > 0 && int64(len(raw)) > maxResponseBytes {
+		return fmt.Errorf("backend response exceeded %d bytes", maxResponseBytes)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		apiErr := &APIError{Status: resp.StatusCode, Raw: string(raw)}
 		var parsed map[string]any

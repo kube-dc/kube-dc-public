@@ -220,19 +220,18 @@ type InitOptions struct {
 	ServicesClassExpansionVerified bool
 
 	// --- VM root-disk storage (PRD docs/prd/vm-storage-mode.md) ---
-	// OPTIONAL, default `local` (unlike RookMode, omitting it never
-	// fails Validate). local-path stays the VM default in every mode.
-	// The shared-rbd modes require an object-storage mode that provides
-	// the rbd-pool CephBlockPool (the rook-ceph-* modes) — verified,
-	// never created. See VMStorageMode / vmstorage.go.
+	// Auto prepares Block goldens on targets with a compatible starter,
+	// Rook Ceph and KubeVirt. Local and shared-rbd are explicit fallbacks.
 	VMStorageMode VMStorageMode
-	// VMGoldens is the selected FS golden subset for shared-rbd
-	// (`--vm-golden debian-12,alpine-3.21`). Empty = one containerdisk
-	// default (defaultVMGolden). Never all-by-default; Windows opt-in.
+	// VMGoldens selects the Filesystem image subset for shared-rbd.
 	VMGoldens []string
-	// VMGoldensBlock is the selected Block (live-migration) golden set —
-	// carried for forward-compat; live-migration is installer-deferred.
-	VMGoldensBlock []string
+	// VMGoldensBlock selects prepared Block families. Empty selects all.
+	VMGoldensBlock           []string
+	ManagedSSHImages         string
+	ManagedSSHImagesRelease  string
+	ManagedSSHImagesDigest   string
+	managedSSHImagesManifest *managedSSHImageRelease
+	managedSSHStarterDigest  *string
 
 	// ImageAcceleration wires the on-cluster image path (tenant-addons,
 	// cdi-os-mirror, registry-depot — see imageaccel.go) into the scaffold.
@@ -627,16 +626,19 @@ func (o *InitOptions) Validate() error {
 	}
 
 	// VM storage mode gates (PRD vm-storage-mode). shared-rbd* is an
-	// OPTIONAL VM tier; when chosen it needs an object-storage mode that
-	// ships the rbd-pool CephBlockPool (the rook-ceph-* modes) — verified
-	// here, never created (§2.2). shared-rbd-live-migration is
-	// installer-deferred (runtime egress + Block catalog §3.2b) — fail
-	// closed with the manual path.
-	if scaffoldsVMStorage(o.VMStorageMode) && !scaffoldsObjectStorage(o.RookMode) {
+	// An explicit shared tier needs the rbd-pool CephBlockPool.
+	if _, err := preparedVMStorageFrom(o.Sets); err != nil {
+		return err
+	}
+	if o.VMStorageMode == VMStorageSharedRBD && !scaffoldsObjectStorage(o.RookMode) {
 		return fmt.Errorf("%w (--vm-storage-mode=%s needs a rook-ceph-* object-storage mode that provides rbd-pool; --object-storage-mode=%s does not)", ErrVMStorageNeedsRookRBDPool, o.VMStorageMode, o.RookMode)
 	}
-	if o.VMStorageMode == VMStorageSharedRBDLiveMigration {
-		return ErrVMStorageLiveMigrationDeferred
+	if (o.VMStorageMode == VMStorageSharedRBDLiveMigration || len(o.VMGoldensBlock) != 0) &&
+		!o.supportsPreparedVMStorage() {
+		return fmt.Errorf("Block VM goldens require Rook Ceph or a qualified prepared VM storage profile and KubeVirt-eligible nodes")
+	}
+	if err := o.prepareManagedSSHImages(); err != nil {
+		return err
 	}
 
 	// --github-owner + --github-repo are required for ANY fleet
@@ -985,9 +987,8 @@ func validateObjectStorage(o *InitOptions) []string {
 
 // validateVMStorage does the structural checks for --vm-storage-mode and
 // its golden flags (cobra-time; no fleet access — the golden-catalog
-// existence check is at write time, resolveVMGoldens). The rbd-pool
-// cross-flag requirement + the live-migration deferral are in Validate's
-// cross-flag pass. Empty mode is valid (optional; == local).
+// existence checks run during Scaffold). Validate checks the target's
+// object-storage and KubeVirt selections.
 func validateVMStorage(o *InitOptions) []string {
 	var errs []string
 	if o.VMStorageMode != "" {
@@ -1014,11 +1015,11 @@ func validateVMStorage(o *InitOptions) []string {
 		}
 	}
 	// The golden flags only make sense with a shared-rbd mode.
-	if len(o.VMGoldens) > 0 && !scaffoldsVMStorage(o.VMStorageMode) {
-		errs = append(errs, "--vm-golden requires --vm-storage-mode=shared-rbd (or shared-rbd-live-migration)")
+	if len(o.VMGoldens) > 0 && o.VMStorageMode != VMStorageSharedRBD {
+		errs = append(errs, "--vm-golden requires --vm-storage-mode=shared-rbd")
 	}
-	if len(o.VMGoldensBlock) > 0 && o.VMStorageMode != VMStorageSharedRBDLiveMigration {
-		errs = append(errs, "--vm-golden-block requires --vm-storage-mode=shared-rbd-live-migration")
+	if len(o.VMGoldensBlock) > 0 && o.VMStorageMode != VMStorageAuto && o.VMStorageMode != VMStorageSharedRBDLiveMigration {
+		errs = append(errs, "--vm-golden-block requires --vm-storage-mode=auto or shared-rbd-live-migration")
 	}
 	return errs
 }

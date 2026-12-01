@@ -1,5 +1,10 @@
-// Package setupdemo provides synthetic operations for the real bootstrap UI.
-// It has no production adapters and owns only temporary fixture files.
+// Package setupdemo provides synthetic operations for the real bootstrap UI
+// and for the demo engine (internal/engine/demo), so that the terminal demo
+// and a protocol client see the same scenarios. It has no production adapters
+// and owns only temporary fixture files.
+//
+// What it returns depends only on its inputs and its clock: the fixture
+// directory never reaches a hash or a message.
 package setupdemo
 
 import (
@@ -9,16 +14,53 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/shalb/kube-dc/cli/internal/bootstrap/clusterinit"
+	"github.com/shalb/kube-dc/cli/internal/bootstrap/formspec"
 	"github.com/shalb/kube-dc/cli/internal/bootstrap/ports"
 	"github.com/shalb/kube-dc/cli/internal/bootstrap/setup"
 )
 
 const demoDigest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const HostKey = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+// Scenarios are the outcomes the demo simulates, in the order the terminal
+// demo cycles them: a run that passes, checks that block, a run whose
+// verification fails, and a run that stops before verification.
+var Scenarios = []string{"success", "blocked", "failed", "stopped"}
+
+// ValidScenario reports whether name is one of Scenarios.
+func ValidScenario(name string) bool { return slices.Contains(Scenarios, name) }
+
+// InitialOptions are the settings `kube-dc bootstrap setup demo` opens its
+// form with. The demo engine starts its drafts from the same ones.
+func InitialOptions() *clusterinit.InitOptions {
+	return &clusterinit.InitOptions{Repo: "demo-fleet", Name: "demo", Domain: "demo.example.test", NodeExternalIP: "192.0.2.10", Email: "ops@example.test", SSHHost: "admin@server-1", Mode: clusterinit.ModeInstall, FleetMode: clusterinit.FleetNewRepo, Provider: clusterinit.ProviderGitHub, GitHubOwner: "kube-dc", GitHubRepo: "demo-fleet", Preset: clusterinit.PresetInternalOnly, RookMode: clusterinit.RookCephMultiNode, CephNodes: map[string]string{"server-1": "sdb"}, IngressAddressLayer: "none", Sets: map[string]string{"KUBE_OVN_MASTER_NODES": "192.0.2.10", "EXT_NET_INTERFACE": "eth0", "EXT_NET_VLAN_ID": "0"}}
+}
+
+// SeedHosts gives a form built from InitialOptions the demo's primary host:
+// its node name, the synthetic host key and its management address.
+func SeedHosts(st *formspec.State) {
+	st.HostID = "server-1"
+	st.HostKeySHA256 = HostKey
+	st.ManagementAddress = "192.0.2.10"
+	st.DisabledConsent = false
+}
+
+// fixtureRoot is the directory a relative fleet path of the demo is taken to
+// be in. It is never created or read; only its name reaches the plan. Without
+// it the path would be resolved against the coordinator's temporary
+// directory, and the same draft would get a new plan hash in every run.
+func fixtureRoot() string {
+	if runtime.GOOS == "windows" {
+		return `C:\kube-dc-demo`
+	}
+	return "/kube-dc-demo"
+}
 
 type Review struct {
 	Plan      setup.Preview
@@ -28,15 +70,25 @@ type Review struct {
 
 type Coordinator struct {
 	dir string
+	now func() time.Time
 	mu  sync.Mutex
 }
 
-func NewCoordinator() (*Coordinator, error) {
+// NewCoordinator returns a coordinator on the real clock.
+func NewCoordinator() (*Coordinator, error) { return NewCoordinatorWithClock(time.Now) }
+
+// NewCoordinatorWithClock returns a coordinator that stamps observations and
+// judges their age with now. The demo engine gives it the clock its events
+// are stamped with, so that a transcript is the same in every run.
+func NewCoordinatorWithClock(now func() time.Time) (*Coordinator, error) {
+	if now == nil {
+		return nil, fmt.Errorf("a demo coordinator needs a clock")
+	}
 	dir, err := os.MkdirTemp("", "kube-dc-setup-demo-*")
 	if err != nil {
 		return nil, err
 	}
-	return &Coordinator{dir: dir}, nil
+	return &Coordinator{dir: dir, now: now}, nil
 }
 
 func (c *Coordinator) Close() error { c.mu.Lock(); defer c.mu.Unlock(); return os.RemoveAll(c.dir) }
@@ -47,11 +99,15 @@ func (c *Coordinator) Check(ctx context.Context, o *clusterinit.InitOptions, sel
 	if err := ctx.Err(); err != nil {
 		return Review{}, err
 	}
-	if scenario != "success" && scenario != "blocked" && scenario != "failed" && scenario != "stopped" {
+	if !ValidScenario(scenario) {
 		return Review{}, fmt.Errorf("unknown demo scenario")
 	}
+	fixed := *o
+	if fixed.Repo != "" && !filepath.IsAbs(fixed.Repo) {
+		fixed.Repo = filepath.Join(fixtureRoot(), fixed.Repo)
+	}
 	configPath := filepath.Join(c.dir, "cluster.env")
-	if err := clusterinit.WriteSpec(o, configPath); err != nil {
+	if err := clusterinit.WriteSpec(&fixed, configPath); err != nil {
 		return Review{}, err
 	}
 	releasePath := filepath.Join(c.dir, "release.json")
@@ -83,7 +139,7 @@ func (c *Coordinator) Check(ctx context.Context, o *clusterinit.InitOptions, sel
 	if err != nil {
 		return Review{}, err
 	}
-	now := time.Now().UTC()
+	now := c.now().UTC()
 	keyStatus, keyDetail := "pass", "synthetic host key matches the demo draft"
 	keyNext := ""
 	switch {
@@ -105,12 +161,12 @@ func (c *Coordinator) Check(ctx context.Context, o *clusterinit.InitOptions, sel
 	if scenario == "blocked" {
 		host.State = "blocked"
 		host.Checks = append(host.Checks, setup.HostCheck{ID: "capacity", Scope: "host", Resource: selected.ID,
-			Status: "blocked", Detail: "simulated host has too little free space", NextAction: "Choose a different scenario in Hosts.", ObservedAt: now})
+			Status: "blocked", Detail: "simulated host has too little free space", NextAction: "Choose another demo scenario.", ObservedAt: now})
 	}
 	hosts := setup.HostInventory{SchemaVersion: setup.HostInventorySchemaVersion, State: host.State, InputHash: compiled.InputHash,
 		Hosts: []setup.HostObservation{host}, Unresolved: []string{"real-host-inventory-not-run"}}
 	tools := []setup.ToolFact{{Name: "kubectl", Status: "installed", Reason: "simulated workstation"}, {Name: "helm", Status: "installed", Reason: "simulated workstation"}}
-	readiness, err := setup.BuildReadiness(compiled, plan, release, tools, &hosts)
+	readiness, err := setup.BuildReadinessAt(compiled, plan, release, tools, &hosts, now)
 	if err != nil {
 		return Review{}, err
 	}
@@ -159,7 +215,7 @@ func (c *Coordinator) Discover(ctx context.Context, request setup.ResourceReques
 	}
 	h := request.Host
 	key := &ports.SSHHostKeyEvidence{Address: "192.0.2.10:22", Algorithm: "ssh-ed25519", FingerprintSHA256: HostKey}
-	obs := setup.HostObservation{ID: h.ID, Role: h.Role, SSHAlias: h.SSHAlias, State: "observed", ObservedAt: time.Now().UTC(), Facts: setup.HostFacts{HostKey: key}}
+	obs := setup.HostObservation{ID: h.ID, Role: h.Role, SSHAlias: h.SSHAlias, State: "observed", ObservedAt: c.now().UTC(), Facts: setup.HostFacts{HostKey: key}}
 	if h.HostKeySHA256 != HostKey {
 		status := "unknown"
 		if h.HostKeySHA256 != "" {

@@ -7,7 +7,10 @@ one signed POST, delivered at least once.
 
 Events exist where your provider has turned platform events on:
 `kubectl api-resources --api-group=platform.kube-dc.com` then lists
-`platformevents`. Only Organization administrators create webhooks and read
+`platformevents`. Where they are off, the console and `create_webhook` refuse
+to create a webhook ("Platform events are not enabled in this installation"),
+because it would never receive anything; existing webhooks can still be read
+and deleted. Only Organization administrators create webhooks and read
 their signing secret.
 
 In the console: **Organization → Administration → Event webhooks → Create
@@ -39,6 +42,9 @@ kubectl -n my-org get secret event-webhook-deploys -o jsonpath='{.data.signing-s
 
 READY means the subscription exists, not that your endpoint answered. The
 platform does not report failed deliveries, so check your receiver's log.
+Where platform events are not turned on, the webhook is kept but READY is
+false with reason `PlatformEventsDisabled`, and nothing is delivered until
+your provider turns them on.
 Use an `https://` URL without a user name or password, on a public host name
 or public IP address with a certificate that verifies. The API refuses a URL
 that is not `https://`; the other checks happen at delivery, so a URL that

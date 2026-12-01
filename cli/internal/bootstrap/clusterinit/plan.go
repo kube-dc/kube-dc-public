@@ -118,6 +118,9 @@ type Plan struct {
 	ServicesStorageBudget   string    `json:"servicesStorageBudget,omitempty"`
 	ServicesEgressProbeURLs []string  `json:"servicesEgressProbeUrls,omitempty"`
 	ManagerNodes            int       `json:"managerNodes,omitempty"`
+	// Nil means the starter release was not inspected (including older plans).
+	// An empty digest records a reviewed checkout without a release.
+	StarterManagedSSHImagesDigest *string `json:"starterManagedSSHImagesDigest,omitempty"`
 	// OpenBaoSharesOut is a local custody destination, not secret material.
 	// It is surfaced so a reviewer can verify where the automatic ceremony writes.
 	OpenBaoSharesOut string `json:"openbaoSharesOut,omitempty"`
@@ -526,6 +529,8 @@ type inputsForHash struct {
 	ImageAcceleration       bool                   `json:"imageAcceleration,omitempty"`
 	VMGoldens               []string               `json:"vmGoldens,omitempty"`
 	VMGoldensBlock          []string               `json:"vmGoldensBlock,omitempty"`
+	ManagedSSHImages        string                 `json:"managedSSHImages,omitempty"`
+	ManagedSSHImagesDigest  string                 `json:"managedSSHImagesDigest,omitempty"`
 	GPUPlatform             GPUPlatformMode        `json:"gpuPlatform,omitempty"`
 	GPUDriverSource         GPUDriverSource        `json:"gpuDriverSource,omitempty"`
 	GPUOperatorVersion      string                 `json:"gpuOperatorVersion,omitempty"`
@@ -635,6 +640,7 @@ var hashExcludedFields = map[string]string{
 	"DNS01Route53SecretKeyFile":   "machine-local path to secret material; fingerprint is hashed instead",
 	"DNS01CloudflareAPITokenFile": "machine-local path to secret material; fingerprint is hashed instead",
 	"TrustedCABundle":             "machine-local path to public CA material; canonical bundle fingerprint is hashed instead",
+	"ManagedSSHImagesRelease":     "local path; the release manifest digest binds its bytes to the plan",
 
 	// Transient OUTPUT — filled by the post-apply phase (end-of-install
 	// access block); never an input to the plan.
@@ -722,6 +728,8 @@ func (o *InitOptions) inputsForHash() inputsForHash {
 		SiteComponents:                  canonicalSiteComponents(o.SiteComponents),
 		VMGoldens:                       canonicalGoldens(o.VMGoldens),
 		VMGoldensBlock:                  canonicalGoldens(o.VMGoldensBlock),
+		ManagedSSHImages:                o.managedSSHImagesModeForHash(),
+		ManagedSSHImagesDigest:          o.ManagedSSHImagesDigest,
 		GPUPlatform:                     o.GPUPlatform,
 		GPUDriverSource:                 o.GPUDriverSource,
 		GPUOperatorVersion:              o.GPUOperatorVersion,
@@ -806,6 +814,10 @@ func (p *Plan) computeHash() (string, error) {
 // from `discover.ListClusters` + `clusterinit.InheritFromSiblings`
 // (M4-T13); tests build it directly with hand-crafted siblings.
 type FleetState struct {
+	// ReleasePins are the fleet's bootstrap/release-pins.env (the pins
+	// add-cluster.sh appends to a new cluster). nil when unknown: the repo
+	// is not at hand yet (a greenfield starter is fetched after the plan).
+	ReleasePins map[string]string
 	// PriorClusters lists existing `clusters/<name>/` overlays.
 	// Empty for new-repo greenfield installs.
 	PriorClusters []string
@@ -861,6 +873,9 @@ func BuildPlan(o *InitOptions, fleet FleetState) (*Plan, error) {
 		return nil, fmt.Errorf("BuildPlan: nil options")
 	}
 	if err := o.Validate(); err != nil {
+		return nil, fmt.Errorf("BuildPlan: %w", err)
+	}
+	if err := o.reviewStarterManagedSSHImages(); err != nil {
 		return nil, fmt.Errorf("BuildPlan: %w", err)
 	}
 	services, err := ResolveManagedServices(o)
@@ -952,6 +967,10 @@ func BuildPlan(o *InitOptions, fleet FleetState) (*Plan, error) {
 		p.InheritanceTemplate = fleet.InheritanceTemplate
 	}
 
+	if _, err := resolveCRDDigest(fleet.ReleasePins, fleet.InheritedDefaults, o.Sets); err != nil {
+		return nil, err
+	}
+	p.StarterManagedSSHImagesDigest = o.managedSSHStarterDigest
 	p.FilesToWrite = filesForOptions(o, fleet)
 	p.ScriptsToRun = scriptsForOptions(o, fleet)
 	p.ClusterMutations = mutationsForOptions(o)
@@ -1040,11 +1059,30 @@ func filesForOptions(o *InitOptions, fleet FleetState) []PlanFile {
 	}
 	// VM-storage (vmstorage.go, Scaffold step 9): shared-rbd adds
 	// rbd-vm.yaml + a golden subset overlay and patches kustomization.yaml
-	// (resources) in place. local + shared-rbd-live-migration (deferred)
-	// scaffold nothing.
-	scaffoldVM := scaffoldsVMStorage(o.VMStorageMode) && o.VMStorageMode != VMStorageSharedRBDLiveMigration
+	// (resources) in place. Prepared Block images use a separate overlay.
+	scaffoldVM := o.VMStorageMode == VMStorageSharedRBD
 	if scaffoldVM {
 		kustDesc += " incl. rbd-vm.yaml"
+	}
+	if o.vmCatalogBlockOptions() != nil {
+		kustDesc += " incl. " + catalogBlockGoldensOverlay + " when available in the Fleet starter"
+	}
+	var managedImageDescription string
+	if spec := o.VMStorage().managedSSHImages; spec != nil {
+		switch {
+		case spec.release != nil:
+			managedImageDescription = "Managed SSH image import and snapshot layers for " + spec.release.Release + " (" + spec.release.digest() + ")"
+		case spec.required:
+			managedImageDescription = "Managed SSH images from the starter release, or built on this installation (" + managedSSHSiteFile + ")"
+		case o.managedSSHStarterDigest == nil:
+			managedImageDescription = "Managed SSH images from a starter release, or built on this installation (" + managedSSHSiteFile + ") when the starter has the component and image acceleration has object storage"
+		}
+		if managedImageDescription != "" {
+			kustDesc += " incl. " + managedSSHImagesOverlay
+			if spec.release == nil {
+				kustDesc += " and " + managedSSHSiteFile + " (site build) when available"
+			}
+		}
 	}
 	scaffoldGPU := o.GPUPlatform == GPUPlatformEnabled
 	if scaffoldGPU {
@@ -1076,6 +1114,20 @@ func filesForOptions(o *InitOptions, fleet FleetState) []PlanFile {
 		{Path: "clusters/" + base + "cdi-block-device-access.yaml", Description: "CDI block-device access policy Flux layer", Action: "+"},
 		{Path: "clusters/" + base + "ext-net-bridge-tag.yaml", Description: "external bridge, anchor and optional node-egress worker Flux layer", Action: "+"},
 		{Path: "clusters/" + base + "vpc-dns-nad-provider.yaml", Description: "vpc-dns NAD provider Subnet Flux layer (per-Project DNS)", Action: "+"},
+	}
+	// The kube-dc-crds layer is written when the resolved KUBE_DC_CRDS_DIGEST
+	// is set: a chart that ships no CRD templates takes them from their
+	// artifact (kube-dc docs/prd/crd-delivery.md). Before the starter is
+	// fetched its pins are unknown, and so is the layer.
+	if digest, err := resolveCRDDigest(fleet.ReleasePins, fleet.InheritedDefaults, o.Sets); err == nil {
+		switch {
+		case digest != "":
+			files = append(files, PlanFile{Path: "clusters/" + base + "kube-dc-crds.yaml",
+				Description: "kube-dc CRDs from their artifact (platform dependsOn it, prune:false)", Action: "+"})
+		case fleet.ReleasePins == nil && !crdPinDecidedWithoutReleasePins(fleet.InheritedDefaults, o.Sets):
+			files = append(files, PlanFile{Path: "clusters/" + base + "kube-dc-crds.yaml",
+				Description: "kube-dc CRDs from their artifact, if the starter's release pins carry KUBE_DC_CRDS_DIGEST", Action: "+"})
+		}
 	}
 	if services, err := ResolveManagedServices(o); err == nil && services.Mode == "on" {
 		for _, name := range []string{"services-family-crds.yaml", "valkey-operator.yaml", "mysql-operator.yaml", "strimzi-operator.yaml", "clickhouse-operator.yaml", "opensearch-operator.yaml", "services.yaml", "services-catalog.yaml"} {
@@ -1212,6 +1264,16 @@ func filesForOptions(o *InitOptions, fleet FleetState) []PlanFile {
 			PlanFile{Path: "clusters/" + base + "rbd-vm.yaml",
 				Description: "rbd-vm Flux Kustomizations (rbd-vm-base + rbd-vm-goldens)", Action: "+"},
 		)
+	}
+	if o.vmCatalogBlockOptions() != nil {
+		families := strings.Join(canonicalGoldens(o.VMGoldensBlock), ", ")
+		if families == "" {
+			families = "all families with prepared sources in the Fleet starter"
+		}
+		files = append(files, PlanFile{Path: "clusters/" + base + catalogBlockGoldensOverlay + "/", Description: "RWX Block golden imports and retained snapshots for " + families, Action: "+"})
+	}
+	if managedImageDescription != "" {
+		files = append(files, PlanFile{Path: "clusters/" + base + managedSSHImagesOverlay + "/", Description: managedImageDescription, Action: "+"})
 	}
 	if scaffoldGPU {
 		for _, path := range gpuFiles(o.Name, o.GPU()) {
@@ -1369,9 +1431,10 @@ func scriptsForOptions(o *InitOptions, fleet FleetState) []ScriptInvocation {
 		Note:          "share-custody gate (5 shares + root token, fully automated)",
 	})
 	add(ScriptInvocation{
-		Kind:          "hack/openbao-setup-controller-auth.sh",
+		Kind:          "kube-dc bootstrap openbao setup-controller-auth",
+		Args:          []string{o.Name},
 		DeferredUntil: "OpenBao unsealed",
-		Note:          "installs the k8s-host auth method + controller policies",
+		Note:          "installs the k8s-host auth method + controller policies (init's phase C; rerun only to recover)",
 	})
 	add(ScriptInvocation{
 		Kind:          "bootstrap/setup-keycloak-oidc.sh",
@@ -1781,6 +1844,17 @@ func LoadPlan(path string) (*Plan, error) {
 // VerifyApplyPlanInput recomputes InputHash from `o` and compares to
 // `p.InputHash`. Returns ErrPlanInputDrift on mismatch.
 func VerifyApplyPlanInput(p *Plan, o *InitOptions) error {
+	if err := o.prepareManagedSSHImages(); err != nil {
+		return err
+	}
+	if reviewed := p.StarterManagedSSHImagesDigest; reviewed != nil {
+		if err := o.reviewStarterManagedSSHImages(); err != nil {
+			return fmt.Errorf("%w: %w", ErrPlanInputDrift, err)
+		}
+		if current := o.managedSSHStarterDigest; current == nil || *current != *reviewed {
+			return fmt.Errorf("%w: the reviewed managed SSH starter release changed", ErrPlanInputDrift)
+		}
+	}
 	want, err := ComputeInputHash(o)
 	if err != nil {
 		return err
