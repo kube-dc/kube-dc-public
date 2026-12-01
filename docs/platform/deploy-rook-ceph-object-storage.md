@@ -616,13 +616,15 @@ To offer SSE-S3 for individual buckets, configure Ceph RGW and OpenBao first.
    ```
 
    For direct Helm configuration, add `S3_BUCKET_ENCRYPTION_ENABLED=true` to
-   `manager.extraEnv` for claim reconciliation and to `backend.extraEnv` for
-   the console switch. The S3 endpoint must use HTTPS and be trusted by both
-   workloads.
-4. Confirm the switch appears for a bound tenant bucket. Apply an annotated
-   claim and verify the `BucketEncryptionApplied` event and an encrypted
-   upload. Buckets opt in individually through the switch or the claim.
+   `manager.extraEnv`. The S3 endpoint must use HTTPS and be trusted by the
+   manager.
+4. Apply an annotated claim and verify the `BucketEncryptionApplied` event
+   and an encrypted upload.
    [Kubernetes YAML example](/cloud/object-storage/#manage-the-encryption-default-from-git)
+
+If your console and backend builds support the bucket encryption switch,
+also add `S3_BUCKET_ENCRYPTION_ENABLED=true` to `backend.extraEnv`. Confirm
+that the switch appears for a bound tenant bucket.
 
 ## Kube-DC integration summary
 
