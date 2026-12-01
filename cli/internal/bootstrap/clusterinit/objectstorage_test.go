@@ -344,6 +344,47 @@ func TestWriteObjectStorage_EndToEnd(t *testing.T) {
 	}
 }
 
+func TestBucketEncryptionBootstrapWiring(t *testing.T) {
+	const cluster = "eu/dc1"
+	repo := seedScaffold(t, cluster)
+	for _, component := range bucketEncryptionComponents {
+		dir := filepath.Join(repo, component.Path)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "kustomization.yaml"), []byte("kind: Component\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := WriteObjectStorage(repo, cluster, "example.com", localSpec(), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if planned, err := BucketEncryptionBootstrap(repo, cluster); err != nil || !planned {
+		t.Fatalf("bucket encryption planning = %t, %v", planned, err)
+	}
+	dir := filepath.Join(repo, "clusters", cluster)
+	for _, file := range []string{"infra-object-storage.yaml", "platform.yaml"} {
+		contents, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil || strings.Contains(string(contents), "-bootstrap") {
+			t.Fatalf("SSE-S3 is already active before issuing credentials in %s, error = %v", file, err)
+		}
+	}
+	for range 2 {
+		if err := WriteBucketEncryption(repo, cluster, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for file, component := range map[string]string{
+		"infra-object-storage.yaml": "../../../../infrastructure/object-storage/components/rgw-sse-s3-bootstrap",
+		"platform.yaml":             "./kube-dc/components/bucket-encryption-bootstrap",
+	} {
+		contents, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil || strings.Count(string(contents), component) != 1 {
+			t.Fatalf("want one %s in %s, error = %v", component, file, err)
+		}
+	}
+}
+
 func TestWriteObjectStorage_DisabledDegradedWiring(t *testing.T) {
 	// OS-4 v2: disabled writes the DEGRADED wiring — the suspend env
 	// key + the grafana-pg backup-path patches — but never the

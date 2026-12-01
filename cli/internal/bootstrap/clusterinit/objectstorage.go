@@ -221,6 +221,9 @@ func WriteObjectStorage(fleetRepo, clusterName, domain string, spec ObjectStorag
 	// exactly why no fresh install ever had it (found on the first one, mod
 	// 2026-08-09). Same managed-patch mechanics as the Gateway VIP patch.
 	if !spec.NoS3Exposure {
+		if err := markBucketEncryptionBootstrap(fleetRepo, clusterDir); err != nil {
+			return err
+		}
 		envBody, err := os.ReadFile(filepath.Join(clusterDir, "cluster-config.env"))
 		if err != nil {
 			return fmt.Errorf("object-storage: read env for the s3 listener patch: %w", err)

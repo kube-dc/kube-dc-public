@@ -19,7 +19,8 @@ type ResumeOptions struct {
 	Unseal UnsealOptions
 	// ControllerAuthInstalled skips the controller-auth ceremony when its
 	// marker is already on svc/openbao.
-	ControllerAuthInstalled bool
+	ControllerAuthInstalled   bool
+	ConfigureBucketEncryption func(context.Context, []byte) error
 }
 
 // ResumeCommitted finishes an init whose shares are already encrypted and
@@ -94,6 +95,11 @@ func ResumeCommitted(ctx context.Context, opts ResumeOptions) error {
 				Token: token, RefreshMode: RefreshFull, OpenBao: u.OpenBao, K8s: u.K8s, Out: out,
 			}); err != nil {
 				return fmt.Errorf("openbao: controller auth: %w", err)
+			}
+		}
+		if opts.ConfigureBucketEncryption != nil {
+			if err := opts.ConfigureBucketEncryption(ctx, token); err != nil {
+				return fmt.Errorf("openbao: configure bucket encryption: %w", err)
 			}
 		}
 	}

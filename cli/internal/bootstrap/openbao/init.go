@@ -99,6 +99,10 @@ type InitOptions struct {
 	// investigation).
 	SkipControllerAuth bool
 
+	// ConfigureBucketEncryption runs during fresh installation while the
+	// bootstrap root token is still available. It must not retain the token.
+	ConfigureBucketEncryption func(context.Context, []byte) error
+
 	// GitHubToken authenticates the push. Empty for --no-push or
 	// genuinely-public repos.
 	GitHubToken string
@@ -525,7 +529,9 @@ func Init(ctx context.Context, opts InitOptions) error {
 		return fmt.Errorf("%w: retrieve root token: %v", ErrPostCommitIrreversible, err)
 	}
 	defer func() {
-		if rerr := opts.OpenBao.RevokeSelf(ctx, rootToken); rerr != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if rerr := opts.OpenBao.RevokeSelf(cleanupCtx, rootToken); rerr != nil {
 			fmt.Fprintf(out, "[openbao] WARNING root-token revoke failed (commit %s already %s): %v — manual remediation: `bao token revoke -self` with the captured token\n",
 				commitSHA, pushedStatusForRecovery(opts.NoPush), rerr)
 		}
@@ -539,6 +545,12 @@ func Init(ctx context.Context, opts InitOptions) error {
 		}
 	} else {
 		fmt.Fprintln(out, "[openbao] --skip-controller-auth — leaving auth/k8s-host + controller policies unset; run `bootstrap openbao setup-controller-auth` manually before the manager can login")
+	}
+
+	if opts.ConfigureBucketEncryption != nil {
+		if err := opts.ConfigureBucketEncryption(ctx, rootToken); err != nil {
+			return fmt.Errorf("%w: configure bucket encryption: %w", ErrPostCommitIrreversible, err)
+		}
 	}
 
 	if err := postInitAnnotateBoth(ctx, opts, out); err != nil {

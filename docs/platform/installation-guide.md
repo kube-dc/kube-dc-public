@@ -1120,6 +1120,12 @@ it was, so a retry needs no cleanup.
 You do **not** need to clone or download anything besides the CLI.
 point `--repo` at an empty directory.
 
+For a new installer-managed Rook Ceph deployment with an exposed HTTPS S3
+endpoint, a matching CLI and Fleet Starter provision bucket encryption during
+finalization. The installer uses a disposable bucket to verify an AES256
+upload and read. Users can select encryption when they create or update a
+bucket. [Per-bucket SSE-S3 setup](/platform/deploy-rook-ceph-object-storage/#77-offer-per-bucket-sse-s3)
+
 :::info Single-node / lab install
 For a one-box trial, use `--preset=internal-only --object-storage-mode=rook-ceph-local --rook-osd-node=<node> --rook-osd-size-gb=40`
 and skip the public-VLAN `--set` flags. A dedicated MetalLB VIP is **not** required for a one-box trial: pass `--ingress-address-layer=none` and the front door answers on the node's own address with no MetalLB installed. If you do have a spare address, `--ingress-address-layer=metallb-l2` plus `METALLB_FLOATING_IP` and a real `METALLB_INTERFACE` gives you the floating shape instead. Size the node at **≥12 vCPU /

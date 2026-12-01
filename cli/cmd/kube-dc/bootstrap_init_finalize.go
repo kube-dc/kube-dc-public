@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -227,27 +228,58 @@ func runPostApplyWithRuntime(ctx context.Context, out io.Writer, o *clusterinit.
 	// Resumable: skip entirely if OpenBao is already finalized (Init is
 	// non-idempotent), so a re-run of `init` doesn't error here.
 	obErr := step(rep, clusterinit.StepOpenBao, func() error {
-		return runOpenBaoResumeOrInit(ctx, out, o.Name, session.K8s,
+		initOptions := postApplyOpenBaoInitOptions(o, session, token, out)
+		bucketEncryption, err := clusterinit.BucketEncryptionBootstrap(o.Repo, o.Name)
+		if err != nil {
+			return err
+		}
+		if bucketEncryption {
+			initOptions.ConfigureBucketEncryption = func(ctx context.Context, root []byte) error {
+				return configureBootstrapBucketEncryption(ctx, o, session, token, out, root)
+			}
+		}
+		resume := func(authInstalled bool) error {
+			return openbao.ResumeCommitted(ctx, openbao.ResumeOptions{
+				Unseal: openbao.UnsealOptions{
+					ClusterName: o.Name, FleetRepo: o.Repo, SOPS: session.SOPS,
+					OpenBao: session.OpenBao, K8s: session.K8s, Out: out,
+				},
+				ControllerAuthInstalled:   authInstalled,
+				ConfigureBucketEncryption: initOptions.ConfigureBucketEncryption,
+			})
+		}
+		err = runOpenBaoResumeOrInit(ctx, out, o.Name, session.K8s,
 			func() error {
 				return waitPodRunning(ctx, out, session.K8s, openBaoNamespace, openBaoPod, finalizeReadyBudget)
 			},
-			func() error { return openbao.Init(ctx, postApplyOpenBaoInitOptions(o, session, token, out)) },
+			func() error { return openbao.Init(ctx, initOptions) },
 			func() (bool, error) {
 				st, err := session.OpenBao.Status(ctx, openBaoPod)
 				return st.Initialized, err
 			},
-			func(authInstalled bool) error {
-				return openbao.ResumeCommitted(ctx, openbao.ResumeOptions{
-					Unseal: openbao.UnsealOptions{
-						ClusterName: o.Name, FleetRepo: o.Repo, SOPS: session.SOPS,
-						OpenBao: session.OpenBao, K8s: session.K8s, Out: out,
-					},
-					ControllerAuthInstalled: authInstalled,
-				})
-			})
+			resume)
+		if err != nil || !bucketEncryption {
+			return err
+		}
+		hasToken, err := hasEncryptedRGWToken(filepath.Join(o.Repo, "clusters", o.Name, "secrets.enc.yaml"))
+		if err != nil {
+			return err
+		}
+		if !hasToken {
+			// A standalone OpenBao ceremony may have finalized the vault
+			// before the installer reached its RGW setup.
+			if err := resume(true); err != nil {
+				return err
+			}
+		}
+		if err := verifyBootstrapBucketEncryption(ctx, o, session, out); err != nil {
+			return fmt.Errorf("bucket SSE-S3 verification: %w", err)
+		}
+		return nil
 	})
 	if obErr != nil {
 		fmt.Fprintf(out, "[finalize] OpenBao init deferred (%v)\n", obErr)
+		fmt.Fprintln(out, "[finalize]   re-run the installer to resume finalization")
 		if errors.Is(obErr, errOpenBaoControllerAuthMissing) {
 			fmt.Fprintf(out, "[finalize]   finish controller auth: kube-dc bootstrap openbao setup-controller-auth %s --repo %s\n", o.Name, shellQuote(o.Repo))
 		} else {

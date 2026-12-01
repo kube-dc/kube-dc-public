@@ -590,7 +590,15 @@ Users need `objectbucketclaims` permissions in their Project's backing namespace
 
 ### 7.7 Offer per-bucket SSE-S3
 
-To offer SSE-S3 for individual buckets, configure Ceph RGW and OpenBao first.
+On a new installation with a matching CLI and Fleet Starter, `kube-dc
+bootstrap init` configures SSE-S3 for installer-managed Rook Ceph with an
+HTTPS S3 endpoint. It provisions the dedicated OpenBao Transit mount and
+renewable credential, applies the RGW configuration, and verifies an
+AES256 upload and read. Users choose the encryption default for each bucket.
+[Kubernetes YAML example](/cloud/object-storage/#manage-the-encryption-default-from-git)
+
+For an existing installation, configure Ceph RGW and OpenBao before enabling
+claim reconciliation.
 
 1. Use a reserved platform OpenBao namespace with a Transit mount and a
    renewable RGW token scoped to that mount. Keep the mount, token, and keys
