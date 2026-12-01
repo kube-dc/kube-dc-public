@@ -1,0 +1,82 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: my-bucket-encryption
+  namespace: acme-production
+spec:
+  schedule: "*/15 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 90
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          containers:
+            - name: reconcile
+              image: docker.io/amazon/aws-cli:2.18.5
+              envFrom:
+                - configMapRef:
+                    name: my-bucket
+                - secretRef:
+                    name: my-bucket
+              env:
+                - name: BUCKET_ENCRYPTION
+                  value: "AES256" # Set to "off" to clear the SSE-S3 default.
+                - name: AWS_PAGER
+                  value: ""
+                - name: AWS_EC2_METADATA_DISABLED
+                  value: "true"
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 64Mi
+                limits:
+                  cpu: 200m
+                  memory: 160Mi
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  case "$BUCKET_ENDPOINT" in
+                    https://*) ;;
+                    *) echo "The bucket requires an HTTPS endpoint" >&2; exit 1 ;;
+                  esac
+                  case "$BUCKET_ENCRYPTION" in
+                    AES256|off) ;;
+                    *) echo "Set BUCKET_ENCRYPTION to AES256 or off" >&2; exit 1 ;;
+                  esac
+                  s3() {
+                    aws --endpoint-url "$BUCKET_ENDPOINT" \
+                      --region "${BUCKET_REGION:-us-east-1}" s3api "$@"
+                  }
+                  is_sse_s3='length(ServerSideEncryptionConfiguration.Rules) == `1`
+                    && ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm == `"AES256"`
+                    && !(ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.KMSMasterKeyID)
+                    && !(ServerSideEncryptionConfiguration.Rules[0].BucketKeyEnabled)'
+                  if result=$(s3 get-bucket-encryption --bucket "$BUCKET_NAME" \
+                      --output text --query "$is_sse_s3" 2>&1); then
+                    if [ "$result" != True ]; then
+                      echo "The bucket has a custom encryption rule" >&2
+                      exit 1
+                    fi
+                    current=AES256
+                  else
+                    case "$result" in
+                      *"(ServerSideEncryptionConfigurationNotFoundError)"*) current=off ;;
+                      *) printf '%s\n' "$result" >&2; exit 1 ;;
+                    esac
+                  fi
+                  [ "$current" != "$BUCKET_ENCRYPTION" ] || exit 0
+                  if [ "$BUCKET_ENCRYPTION" = AES256 ]; then
+                    s3 put-bucket-encryption --bucket "$BUCKET_NAME" \
+                      --server-side-encryption-configuration \
+                      '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+                  else
+                    s3 delete-bucket-encryption --bucket "$BUCKET_NAME"
+                  fi

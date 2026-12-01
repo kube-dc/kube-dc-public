@@ -80,35 +80,23 @@ HTTPS S3 endpoint and existing credentials to read or write objects.
 
 ### Manage the encryption default from Git
 
-Keep the `ObjectBucketClaim` in Git to provision the bucket. Once Rook marks
-the claim `Bound`, manage the encryption default through the S3 API. Use the
-claim's per-bucket Secret for authentication and the `BUCKET_ENDPOINT`,
-`BUCKET_NAME`, and `BUCKET_REGION` from its ConfigMap. Keep the Secret values
-in your runner's environment.
+On an installation that offers SSE-S3, put the `ObjectBucketClaim` and an
+encryption `CronJob` in your Kubernetes GitOps repository. Flux applies both resources. The CronJob uses the bound
+claim's connection ConfigMap and per-bucket Secret to reconcile the S3
+encryption default. [Bucket encryption CronJob](https://github.com/kube-dc/kube-dc-public/blob/main/examples/organization/object-storage/bucket-encryption.yaml)
 
-If your GitOps setup runs Terraform, commit this resource to manage the
-`AES256` default. Set `var.bucket_name` to `BUCKET_NAME` from the ConfigMap.
+1. Copy the example to your GitOps repository. Set the CronJob's namespace
+   to the Project's backing namespace and replace both `my-bucket`
+   references under `envFrom` with the claim name.
+2. Set `BUCKET_ENCRYPTION` to `AES256` to enable default encryption or
+   `off` to clear it. Commit the CronJob and wait for the first successful
+   Job before starting workloads that require the default.
+3. Upload a test object without an encryption header. When the default is
+   on, `aws s3api head-object` reports `ServerSideEncryption` as `AES256`.
 
-```hcl
-resource "aws_s3_bucket_server_side_encryption_configuration" "default" {
-  bucket = var.bucket_name
-
-  rule {
-    apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
-    }
-  }
-}
-```
-
-Configure the AWS provider to use the bucket's HTTPS S3 endpoint and region.
-Enable `s3_use_path_style`, `skip_credentials_validation`,
-`skip_metadata_api_check`, and `skip_requesting_account_id`. Supply the
-standard `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` environment variables
-from the per-bucket Secret. Run Terraform on each reconciliation to recover
-drift. If Terraform owns this setting, make changes in Git so the next run
-applies your intent. Removing the encryption resource clears the default
-for future uploads. [Terraform S3 encryption resource](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket_server_side_encryption_configuration)
+Make subsequent changes in Git so the next run applies your desired
+setting. To clear the default and stop reconciling, set the value to `off`
+and wait for a successful Job before removing the CronJob.
 
 ### Bucket access: private and public
 

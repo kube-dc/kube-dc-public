@@ -97,9 +97,10 @@ user explicitly requests a change to it. Verify the default by uploading a
 disposable object without an encryption header and checking
 `ServerSideEncryption` with `head-object`.
 
-For GitOps, keep the claim in Git and reconcile the default as a separate S3
-setting after the claim binds. Use the existing Terraform runner if your
-project has one. [Object storage encryption guide](https://docs.kube-dc.com/cloud/object-storage/#manage-the-encryption-default-from-git)
+For Kubernetes GitOps, commit the bucket claim and a CronJob that reconciles
+the S3 setting. Use the claim's same-name Secret and ConfigMap. Set
+`BUCKET_ENCRYPTION` to `AES256` or `off` and wait for a successful Job.
+[Object storage encryption guide](https://docs.kube-dc.com/cloud/object-storage/#manage-the-encryption-default-from-git)
 
 ## Choose a Storage Class
 
