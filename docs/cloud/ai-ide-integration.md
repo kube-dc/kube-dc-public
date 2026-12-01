@@ -660,7 +660,7 @@ through enrollment and use `get-access` to report your username, host
 fingerprint and connection options. To connect with a personal key, provide
 its public half. Your private key stays on your workstation. If you choose
 a Project-key VM, ask for the separate `create_vm` flow.
-[Managed SSH action workflow](../platform/managed-vm-ssh.md#create-and-connect-through-hosted-mcp)
+[Managed SSH action workflow](/platform/managed-vm-ssh#create-and-connect-through-hosted-mcp)
 
 ### Scale a Managed Cluster
 

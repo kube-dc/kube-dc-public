@@ -169,7 +169,7 @@ Tools carry MCP annotations, so apps ask the person before a destructive one.
 | `backup_service` | write | Takes a backup of a managed service now, besides its scheduled backups. |
 | `restore_backup` | write | Restores a completed managed-service backup into a new service, for PostgreSQL optionally to a point in time. The original is not changed. |
 
-Use `vm_ssh` with an optional top-level `project` and a `request` object containing `action` and its fields. The result has `action` and `data`. The `detach-key` action can end authorization for fresh key sign-ins. [Managed SSH action workflow](../platform/managed-vm-ssh.md#create-and-connect-through-hosted-mcp)
+Use `vm_ssh` with an optional top-level `project` and a `request` object containing `action` and its fields. The result has `action` and `data`. The `detach-key` action can end authorization for fresh key sign-ins. [Managed SSH action workflow](/platform/managed-vm-ssh#create-and-connect-through-hosted-mcp)
 
 Read-only sessions offer only the read tools above, plus `query`, which runs
 a short read-only script over the read tools to combine several reads in one

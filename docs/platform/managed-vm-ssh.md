@@ -1,6 +1,6 @@
 # Set up managed SSH for persistent VMs
 
-As a platform operator, you can offer prepared Linux root disks and individual SSH accounts to selected Organizations. Bootstrap imports the disks. You choose which Organizations participate, and the manager builds each eligible Project's image catalog from the selected release. In the VM wizard, a supported operating system with an active managed image has **Enable managed SSH** selected by default. The user can clear the selection. When managed SSH is unavailable, the wizard can offer a qualified generic Block root or a direct catalog image. This choice happens before submission. [Tenant guide to managed SSH](../cloud/managed-vm-ssh.md)
+As a platform operator, you can offer prepared Linux root disks and individual SSH accounts to selected Organizations. Bootstrap imports the disks. You choose which Organizations participate, and the manager builds each eligible Project's image catalog from the selected release. In the VM wizard, a supported operating system with an active managed image has **Enable managed SSH** selected by default. The user can clear the selection. When managed SSH is unavailable, the wizard can offer a qualified generic Block root or a direct catalog image. This choice happens before submission. [Tenant guide to managed SSH](/cloud/managed-vm-ssh)
 
 Set up an installation in this order: check the prerequisites, prepare the guest images, configure identity, then enable managed SSH for your pilot Organizations.
 
@@ -101,7 +101,7 @@ With `projectCatalog.mode: "off"`, only the roots you list in `backend.vmSSH.per
 
 A tenant needs current Organization and Project membership, permission for the requested VM operation, and an effective VM grant for the chosen SSH method. Registering a public key makes it available to the Organization. Attaching it to the VM authorizes its use under the grant. The guest uses its instance-bound enrollment and checks the offered credential through the managed service. Verify the enrolled host fingerprint on a direct connection.
 
-A browser connection uses a short-lived ticket. An enabled CLI signer can issue a short-lived certificate for a direct or relayed connection. Check the actual Linux username with `id -un`. A block, key retirement, membership removal, and session termination have different scopes. Verify a new sign-in after a policy change and check existing session closure separately. [Connection and revocation procedures](../cloud/managed-vm-ssh.md)
+A browser connection uses a short-lived ticket. An enabled CLI signer can issue a short-lived certificate for a direct or relayed connection. Check the actual Linux username with `id -un`. A block, key retirement, membership removal, and session termination have different scopes. Verify a new sign-in after a policy change and check existing session closure separately. [Connection and revocation procedures](/cloud/managed-vm-ssh)
 
 ## Create and connect through hosted MCP
 
