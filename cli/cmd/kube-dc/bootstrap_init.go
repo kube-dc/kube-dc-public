@@ -669,7 +669,7 @@ SCREAMING_SNAKE_CASE per the cluster-config.env convention).`,
 	cmd.Flags().StringSliceVar(&o.VMGoldensBlock, "vm-golden-block", nil,
 		"Block golden family for auto or shared-rbd-live-migration, repeatable (defaults to every prepared family in the Fleet starter)")
 	cmd.Flags().StringVar(&o.ManagedSSHImages, "managed-ssh-images", defaults.ManagedSSHImages,
-		"Prepare managed SSH images with KubeVirt (auto, on, or off). For external CSI, set VM_PREPARED_STORAGE_CLASS, VM_PREPARED_SNAPSHOT_CLASS, VM_PREPARED_CSI_DRIVER, and VM_PREPARED_FLUX_DEPENDENCY. On requires a qualified release")
+		"Prepare managed SSH images with KubeVirt (auto, on, or off). For external CSI, set VM_PREPARED_STORAGE_CLASS, VM_PREPARED_SNAPSHOT_CLASS, VM_PREPARED_CSI_DRIVER, and VM_PREPARED_FLUX_DEPENDENCY. Without a release the installation builds its own images (needs image acceleration with object storage); on fails when it cannot")
 	cmd.Flags().StringVar(&o.ManagedSSHImagesRelease, "managed-ssh-images-release", "",
 		"Path to a qualified managed-ssh-images.json release manifest. Defaults to the manifest in the selected Fleet starter")
 

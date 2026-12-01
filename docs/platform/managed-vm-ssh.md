@@ -1,8 +1,8 @@
 # Set up managed SSH for persistent VMs
 
-As a platform operator, you can offer prepared Linux root disks and individual SSH accounts to selected Organizations. Bootstrap imports the disks. You choose which Organizations participate, and the manager builds each eligible Project's image catalog from the selected release. In the VM wizard, a supported operating system with an active managed image has **Enable managed SSH** selected by default. The user can clear the selection. When managed SSH is unavailable, the wizard can offer a qualified generic Block root or a direct catalog image. This choice happens before submission. [Tenant guide to managed SSH](/cloud/managed-vm-ssh)
+As a platform operator, you can offer prepared Linux root disks and individual SSH accounts to selected Organizations. The installation builds and imports the disks. You choose which Organizations participate, and the manager builds each eligible Project's image catalog from the selected release. In the VM wizard, a supported operating system with an active managed image has **Enable managed SSH** selected by default. The user can clear the selection. When managed SSH is unavailable, the wizard can offer a qualified generic Block root or a direct catalog image. This choice happens before submission. [Tenant guide to managed SSH](/cloud/managed-vm-ssh)
 
-Set up an installation in this order: check the prerequisites, prepare the guest images, configure identity, then enable managed SSH for your pilot Organizations.
+Set up an installation in this order: check the prerequisites, build the guest images, configure identity, then enable managed SSH for your pilot Organizations.
 
 ## Check the prerequisites
 
@@ -13,31 +13,37 @@ Set up an installation in this order: check the prerequisites, prepare the guest
 | HTTPS hostnames recorded as hostname claims | On an installation where nothing is exposed over HTTPS yet, the manager adopts claims by itself. Set `EXPOSURE_MIN_MANAGER=v0.9.26` in the cluster's Fleet configuration so the Fleet checks accept the manager version. An installation whose earlier manager already exposed HTTPS services completes the hostname claims migration of its release before it takes a managed SSH manager. |
 | OpenBao and the Console API enabled, with one backend API replica and autoscaling disabled | The chart refuses `backend.vmSSH.enabled` without them. |
 | Block and ReadWriteMany VM storage with a retained snapshot class | The built-in Ceph profile uses `rbd-vm` and `rbd-vm-golden`. For an external CSI backend, see step 2 of the next section. |
-| HTTPS access from the CDI importer to the release's disk URLs | From a Pod with the same egress policy as CDI importers, request the release's HTTPS host. The imports in the next section confirm it. |
+| KubeVirt KVM nodes and the OS image mirror (`cdi-os-mirror`, from image acceleration with object storage) | `kubectl get nodes -o custom-columns=N:.metadata.name,KVM:.status.allocatable.devices\.kubevirt\.io/kvm` shows KVM capacity, and the `cdi-os-images` bucket exists in `kube-dc`. The image build stores its disks in that bucket, about 3.5 GiB for each build of the six families, within `SYSTEM_QUOTA_CDI_OS_IMAGES`. |
+| HTTPS access from the CDI importer to the disk URLs | The build serves its disks at `https://<S3_HOSTNAME>/cdi-os-images/...`; for a Fleet-selected release, the release's host. The first build or import confirms it. |
 | x86-64-v3 CPUs on every KVM node, for AlmaLinux 10 | The node labels `cpu-feature.node.kubevirt.io/avx2`, `bmi2`, `fma` and `movbe` are `true`. Without them, leave AlmaLinux 10 out of the release you select. |
 | A verified HTTPS path from guests to the backend origin | The guest enrolls through `ephemeralCreateOrigin`. For a private endpoint, put the issuing CA (PEM) in `backend.vmSSH.ephemeralCreateCABundle`. |
 
 ## Prepare the guest images
 
-1. Choose a reviewed guest release (`managed-ssh-images.json`). A release names each OS family's sealed disk by HTTPS checksum and OCI digest. The guest release builder supports Debian 12, Debian 13, Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 10 and Fedora 45. Fedora and AlmaLinux guests run the managed SSH agent with SELinux enforcing; the guest package carries its own policy module. Each family needs a sealed guest with the managed SSH agent. A generic catalog image or a successful OS boot alone does not establish support.
-2. Choose the storage profile. The built-in Ceph profile uses `rbd-vm` and the `rbd-vm-golden` snapshot class. For an external CSI backend, configure all four `VM_PREPARED_*` settings, including the Flux Kustomization that supplies the classes. Verify Block/ReadWriteMany restore, `Immediate` binding, `Delete` volume reclaim, and `Retain` snapshot deletion on that driver. Qualify live migration separately if you intend to offer it. [External CSI profile and qualification](vm-storage-tiers.md#use-a-qualified-external-csi-class)
-3. On a fresh install, run your normal `kube-dc bootstrap init` with `--dry-run`. The default `--managed-ssh-images=auto` prepares the release that the Fleet starter carries on an eligible KubeVirt and storage installation. A starter without a release cannot prepare the images: supply one with `--managed-ssh-images=on --managed-ssh-images-release RELEASE_JSON`. A staged release appears under `vm-ssh-managed-goldens` with its manifest SHA-256. When the starter still needs to be pulled, the preview describes the import as conditional. To omit the managed image imports, use `--managed-ssh-images=off`. [Installation guide](installation-guide.md)
-4. For an existing installation, generate the imports in your local Fleet checkout. Substitute the checkout path, cluster target, and manifest path for `FLEET_DIRECTORY`, `TARGET`, and `RELEASE_JSON`. Omit `--release` to use the release in the Fleet starter.
+Each installation builds its own managed SSH images. The default way is a daily job on the installation. It downloads pinned vendor images of Debian 12, Debian 13, Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 10 and Fedora 45, installs the managed SSH agent of your Kube-DC release, and seals the disks. Each disk must boot two clones under KVM and pass enrollment and logins before the job publishes it. Fedora and AlmaLinux guests run the agent with SELinux enforcing. The job then imports each disk as a Block/ReadWriteMany golden image with a retained snapshot and selects the set for the Project image catalog. New VMs start from copy-on-write clones of those snapshots. A generic catalog image or a successful OS boot alone does not establish support.
+
+1. Choose the storage profile. The built-in Ceph profile uses `rbd-vm` and the `rbd-vm-golden` snapshot class. For an external CSI backend, configure all four `VM_PREPARED_*` settings, including the Flux Kustomization that supplies the classes. Verify Block/ReadWriteMany restore, `Immediate` binding, `Delete` volume reclaim, and `Retain` snapshot deletion on that driver. Qualify live migration separately if you intend to offer it. [External CSI profile and qualification](vm-storage-tiers.md#use-a-qualified-external-csi-class)
+2. On a fresh install, run your normal `kube-dc bootstrap init` with `--dry-run`. With the default `--managed-ssh-images=auto`, the plan adds `vm-ssh-site-images.yaml` and `vm-ssh-managed-goldens` when the installation has KubeVirt, the storage profile and image acceleration with object storage. `--managed-ssh-images=on` fails instead of skipping them, and `--managed-ssh-images=off` leaves them out. When the registry depot is installed, the job also pushes each image there as a ContainerDisk. [Installation guide](installation-guide.md)
+3. On an existing installation, add the `platform/vm-ssh-site-images` component to the cluster's Fleet configuration. Its README lists the variables: the registry depot, an internal vendor mirror for air-gapped sites, and a private CA. If the installation already selects a release through `kube-dc bootstrap managed-ssh-images`, follow the switch in that README. It takes two Fleet commits, so that Flux does not delete the selection.
+4. Start the first build instead of waiting for the daily run, and follow it. A build of all six families takes about 40 minutes.
 
    ```sh
-   kube-dc bootstrap managed-ssh-images --validate --public-starter --release RELEASE_JSON
-   kube-dc bootstrap --repo FLEET_DIRECTORY managed-ssh-images TARGET --release RELEASE_JSON
+   kubectl -n kube-dc create job --from=cronjob/vm-ssh-site-images vm-ssh-site-images-first
+   kubectl -n kube-dc logs -f job/vm-ssh-site-images-first
    ```
 
-   The command also selects this release for the Project image catalog: the overlay's ConfigMap `vm-ssh-image-candidates/vm-ssh-managed-images` holds the exact release file. Running it again with an older release moves the selection back and keeps the newer imports. Removing the overlay removes the ConfigMap, and the catalog then holds its current entries without offering new ones. A release must stay under 1 MiB so that its ConfigMap fits.
+   A family that fails keeps its previous image, and the job never selects a set that drops a family the current selection offers. A later run rebuilds a family only when its inputs change, such as after a Kube-DC upgrade.
 
-5. Review and reconcile the Fleet change. Check the DataVolume, PVC, and VolumeSnapshot in the candidate namespace. Verify that the import succeeded, the bound claim uses the intended class and access mode, and the snapshot reports `readyToUse: true`.
+5. Check the candidates and the selection. Each DataVolume has succeeded, each claim uses the intended class and access mode, and each snapshot reports `readyToUse: true`. The ConfigMap's `security.kube-dc.com/vm-ssh-release` annotation names the selected build.
 
    ```sh
    kubectl -n vm-ssh-image-candidates get datavolumes,pvc,volumesnapshots
+   kubectl -n vm-ssh-image-candidates get configmap vm-ssh-managed-images -o jsonpath='{.metadata.annotations}'
    ```
 
-A public starter uses anonymously readable HTTPS disk and digest-pinned OCI artifacts with matching disk bytes. For a site-specific HTTP source, provision the referenced CA ConfigMap or authentication Secret in `vm-ssh-image-candidates` before reconciling.
+Changing the `cdi-os-images` ObjectBucketClaim, for example its size limit, makes Rook drop the bucket's public read policy. Until the hourly `cdi-os-mirror-bucket-policy` job runs, imports fail. Run it immediately with `kubectl -n kube-dc create job --from=cronjob/cdi-os-mirror-bucket-policy <name>`.
+
+Instead of building images, an installation can select a reviewed `managed-ssh-images.json` release in Fleet. Use `kube-dc bootstrap init --managed-ssh-images-release RELEASE_JSON` on a fresh install, or `kube-dc bootstrap --repo FLEET_DIRECTORY managed-ssh-images TARGET --release RELEASE_JSON` on an existing one. That command refuses a cluster that builds its own images. For a site-specific HTTP source, provision the referenced CA ConfigMap or authentication Secret in `vm-ssh-image-candidates` before reconciling.
 
 ## Configure identity
 
@@ -95,7 +101,7 @@ With `projectCatalog.mode: "off"`, only the roots you list in `backend.vmSSH.per
 1. To stop new managed VMs without cutting off existing ones, set `projectCatalog.mode: "paused"`. Every image is withdrawn and accepted creations finish. Keep the launcher audience, origin, directory Secret and journal: a managed VM may have no other way in, and enrolling VMs need them.
 2. List pending creations and managed VMs, and agree a recovery path for each before you remove anything.
 3. To leave `dynamic` mode for `off`, set `shadow` first. The manager then removes the `security.kube-dc.com/vm-ssh-root-catalog` label from each Project namespace. Set `off` only when no namespace carries the label and no creation from the catalog is still in progress. `paused` keeps the label, so do not go from `paused` straight to `off`. Do not remove the `backend.vmSSH` values in one step.
-4. To select an earlier guest release, run `kube-dc bootstrap managed-ssh-images` with that release. The catalogs retain the newer entries that accepted creations still use.
+4. To return to the images selected before the last build, run `kubectl -n kube-dc create job --from=cronjob/vm-ssh-site-images-rollback <name>`. The daily build then stays on hold until the next Kube-DC image arrives, or until you remove the `security.kube-dc.com/vm-ssh-site-hold` annotation from the ConfigMap. With a Fleet-selected release, run `kube-dc bootstrap managed-ssh-images` with the earlier release instead. The catalogs retain the newer entries that accepted creations still use.
 
 ## Authorize and verify a connection
 
