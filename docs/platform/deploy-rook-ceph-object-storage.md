@@ -590,8 +590,7 @@ Users need `objectbucketclaims` permissions in their Project's backing namespace
 
 ### 7.7 Offer per-bucket SSE-S3
 
-To expose **Encrypt new uploads by default** on an installation you operate,
-configure Ceph RGW and OpenBao first.
+To offer SSE-S3 for individual buckets, configure Ceph RGW and OpenBao first.
 
 1. Use a reserved platform OpenBao namespace with a Transit mount and a
    renewable RGW token scoped to that mount. Keep the mount, token, and keys
@@ -603,14 +602,26 @@ configure Ceph RGW and OpenBao first.
    OpenBao namespace. Keep TLS certificate verification enabled. Verify an
    encrypted upload and read over the public HTTPS S3 endpoint.
    [Rook object store security settings](https://github.com/rook/rook/blob/v1.19.12/Documentation/CRDs/Object-Storage/ceph-object-store-crd.md#security-settings)
-3. Add `S3_BUCKET_ENCRYPTION_ENABLED=true` to `backend.extraEnv` in your
-   Kube-DC Helm values. Confirm the switch appears for a bound tenant bucket.
-   [Tenant object storage guide](/cloud/object-storage/#encrypt-new-uploads-by-default)
 
-4. To apply encryption from claim annotations, set
-   `S3_BUCKET_ENCRYPTION_ENABLED=true` in `manager.extraEnv` on an
-   installation with the Rook ObjectBucketClaim API. Verify the
-   `BucketEncryptionApplied` event after applying an annotated claim.
+   Fleet Starter includes an RGW component and a token renewal job for this
+   setup. Follow `platform/rgw-sse-s3/README.md` in your installation files to
+   configure both.
+3. Use a manager build with bucket encryption reconciliation. For a Fleet
+   Starter installation that includes the `bucket-encryption` component, add
+   this entry under `spec.components` in the generated `platform.yaml`
+   Kustomization. The path is relative to its `spec.path` of `./platform`.
+
+   ```yaml
+   - ./kube-dc/components/bucket-encryption
+   ```
+
+   For direct Helm configuration, add `S3_BUCKET_ENCRYPTION_ENABLED=true` to
+   `manager.extraEnv` for claim reconciliation and to `backend.extraEnv` for
+   the console switch. The S3 endpoint must use HTTPS and be trusted by both
+   workloads.
+4. Confirm the switch appears for a bound tenant bucket. Apply an annotated
+   claim and verify the `BucketEncryptionApplied` event and an encrypted
+   upload. Buckets opt in individually through the switch or the claim.
    [Kubernetes YAML example](/cloud/object-storage/#manage-the-encryption-default-from-git)
 
 ## Kube-DC integration summary
