@@ -97,10 +97,12 @@ user explicitly requests a change to it. Verify the default by uploading a
 disposable object without an encryption header and checking
 `ServerSideEncryption` with `head-object`.
 
-For Kubernetes GitOps, commit the bucket claim and a CronJob that reconciles
-the S3 setting. Use the claim's same-name Secret and ConfigMap. Set
-`BUCKET_ENCRYPTION` to `AES256` or `off` and wait for a successful Job.
-[Object storage encryption guide](https://docs.kube-dc.com/cloud/object-storage/#manage-the-encryption-default-from-git)
+For declarative configuration on providers that enable it, add the
+`storage.kube-dc.com/bucket-encryption` annotation to the bucket claim in
+Kubernetes YAML. Use `"AES256"` to enable the default or `"off"` to clear it.
+Wait for the `BucketEncryptionApplied` event before uploading. The controller
+applies the setting when the claim binds or when the annotation changes.
+[Declarative bucket encryption example](https://docs.kube-dc.com/cloud/object-storage/#manage-the-encryption-default-from-git)
 
 ## Choose a Storage Class
 

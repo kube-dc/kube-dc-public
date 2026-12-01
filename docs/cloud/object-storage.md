@@ -78,25 +78,36 @@ Turning the setting off clears the default for future uploads. Each stored
 object version retains its original encryption. Continue using the bucket's
 HTTPS S3 endpoint and existing credentials to read or write objects.
 
-### Manage the encryption default from Git
+### Declare default encryption with Kubernetes YAML {#manage-the-encryption-default-from-git}
 
-On an installation that offers SSE-S3, put the `ObjectBucketClaim` and an
-encryption `CronJob` in your Kubernetes GitOps repository. Flux applies both resources. The CronJob uses the bound
-claim's connection ConfigMap and per-bucket Secret to reconcile the S3
-encryption default. [Bucket encryption CronJob](https://github.com/kube-dc/kube-dc-public/blob/main/examples/organization/object-storage/bucket-encryption.yaml)
+If your provider has enabled claim-based SSE-S3, put
+`storage.kube-dc.com/bucket-encryption` on the `ObjectBucketClaim`. The
+following manifest declares `AES256` for `acme-production-my-bucket`.
 
-1. Copy the example to your GitOps repository. Set the CronJob's namespace
-   to the Project's backing namespace and replace both `my-bucket`
-   references under `envFrom` with the claim name.
-2. Set `BUCKET_ENCRYPTION` to `AES256` to enable default encryption or
-   `off` to clear it. Commit the CronJob and wait for the first successful
-   Job before starting workloads that require the default.
-3. Upload a test object without an encryption header. When the default is
-   on, `aws s3api head-object` reports `ServerSideEncryption` as `AES256`.
+```yaml
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: my-bucket
+  namespace: acme-production
+  labels:
+    kube-dc.com/organization: acme
+  annotations:
+    storage.kube-dc.com/bucket-encryption: "AES256"
+spec:
+  bucketName: acme-production-my-bucket
+  storageClassName: ceph-bucket
+```
 
-Make subsequent changes in Git so the next run applies your desired
-setting. To clear the default and stop reconciling, set the value to `off`
-and wait for a successful Job before removing the CronJob.
+Apply the manifest with an identity that can create and patch claims in the
+Project. For an existing bucket, add the annotation to the existing claim's
+YAML. The controller applies the setting when the claim binds or when the
+annotation changes. Check the claim's events for `BucketEncryptionApplied`
+before starting uploads that require the default.
+
+Set the annotation to `"off"` and apply the manifest to clear the default
+for future uploads. Removing the annotation ends management of the setting.
+Use the claim YAML to change the default for buckets you manage this way.
 
 ### Bucket access: private and public
 

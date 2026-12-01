@@ -607,6 +607,12 @@ configure Ceph RGW and OpenBao first.
    Kube-DC Helm values. Confirm the switch appears for a bound tenant bucket.
    [Tenant object storage guide](/cloud/object-storage/#encrypt-new-uploads-by-default)
 
+4. To apply encryption from claim annotations, set
+   `S3_BUCKET_ENCRYPTION_ENABLED=true` in `manager.extraEnv` on an
+   installation with the Rook ObjectBucketClaim API. Verify the
+   `BucketEncryptionApplied` event after applying an annotated claim.
+   [Kubernetes YAML example](/cloud/object-storage/#manage-the-encryption-default-from-git)
+
 ## Kube-DC integration summary
 
 After deployment, the following features are automatically available:
