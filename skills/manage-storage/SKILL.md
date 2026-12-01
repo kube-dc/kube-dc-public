@@ -82,6 +82,25 @@ aws --endpoint-url "$BUCKET_ENDPOINT" s3 ls "s3://$BUCKET_NAME/"
 
 Do not print the Secret values.
 
+### Manage default encryption
+
+On an installation that offers SSE-S3, use **Bucket → Access → Encrypt new
+uploads by default** for a bound tenant bucket. The default applies to future
+uploads. Reads of existing encrypted objects continue after you clear it.
+
+For automation, use the bucket's HTTPS endpoint and per-bucket credentials
+to read its current rule with `aws s3api get-bucket-encryption`. With the
+user's requested change, use `put-bucket-encryption` with
+`SSEAlgorithm: AES256`, or use `delete-bucket-encryption` to clear the
+default. Preserve an existing custom rule or SSE-KMS configuration unless the
+user explicitly requests a change to it. Verify the default by uploading a
+disposable object without an encryption header and checking
+`ServerSideEncryption` with `head-object`.
+
+For GitOps, keep the claim in Git and reconcile the default as a separate S3
+setting after the claim binds. Use the existing Terraform runner if your
+project has one. [Object storage encryption guide](https://docs.kube-dc.com/cloud/object-storage/#manage-the-encryption-default-from-git)
+
 ## Choose a Storage Class
 
 Ask the platform which classes suit the volume instead of guessing from names:

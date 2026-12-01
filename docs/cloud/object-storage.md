@@ -14,7 +14,7 @@ To open a bucket, click its name. The bucket page has **Refresh** and **Delete b
 
 - **Objects**: the object browser. See [Object browser](#object-browser).
 - **Details**: the bucket configuration (claim name, S3 bucket name, storage class, creation date, S3 endpoint, region, and connection Secret) and connection examples.
-- **Access**: the **Bucket access policy**, the **Bucket credentials**, and the **Archive key rotations**.
+- **Access**: the bucket access policy, encryption default when available, credentials, and archive key rotations.
 
 ### Create a bucket
 
@@ -66,6 +66,49 @@ The ConfigMap contains these keys:
 - `BUCKET_NAME`: Full bucket name in S3
 - `BUCKET_PORT`: Service port
 - `BUCKET_REGION`: Region identifier
+
+### Encrypt new uploads by default
+
+If your provider offers bucket encryption, open the bucket's **Access** tab
+and turn on **Encrypt new uploads by default** before your first upload.
+The bucket uses server-side encryption with S3-managed keys (SSE-S3) for
+new uploads unless the client requests a different encryption mode.
+
+Turning the setting off clears the default for future uploads. Each stored
+object version retains its original encryption. Continue using the bucket's
+HTTPS S3 endpoint and existing credentials to read or write objects.
+
+### Manage the encryption default from Git
+
+Keep the `ObjectBucketClaim` in Git to provision the bucket. Once Rook marks
+the claim `Bound`, manage the encryption default through the S3 API. Use the
+claim's per-bucket Secret for authentication and the `BUCKET_ENDPOINT`,
+`BUCKET_NAME`, and `BUCKET_REGION` from its ConfigMap. Keep the Secret values
+in your runner's environment.
+
+If your GitOps setup runs Terraform, commit this resource to manage the
+`AES256` default. Set `var.bucket_name` to `BUCKET_NAME` from the ConfigMap.
+
+```hcl
+resource "aws_s3_bucket_server_side_encryption_configuration" "default" {
+  bucket = var.bucket_name
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+```
+
+Configure the AWS provider to use the bucket's HTTPS S3 endpoint and region.
+Enable `s3_use_path_style`, `skip_credentials_validation`,
+`skip_metadata_api_check`, and `skip_requesting_account_id`. Supply the
+standard `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` environment variables
+from the per-bucket Secret. Run Terraform on each reconciliation to recover
+drift. If Terraform owns this setting, make changes in Git so the next run
+applies your intent. Removing the encryption resource clears the default
+for future uploads. [Terraform S3 encryption resource](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket_server_side_encryption_configuration)
 
 ### Bucket access: private and public
 

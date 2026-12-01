@@ -588,6 +588,25 @@ Users need `objectbucketclaims` permissions in their Project's backing namespace
 
 ---
 
+### 7.7 Offer per-bucket SSE-S3
+
+To expose **Encrypt new uploads by default** on an installation you operate,
+configure Ceph RGW and OpenBao first.
+
+1. Use a reserved platform OpenBao namespace with a Transit mount and a
+   renewable RGW token scoped to that mount. Keep the mount, token, and keys
+   available while any encrypted objects or recoverable backups use them.
+   [Ceph Vault integration](https://docs.ceph.com/en/squid/radosgw/vault/)
+2. Configure `CephObjectStore.spec.security.s3` for Vault Transit and reference
+   the Kubernetes Secret containing the token. Set
+   `rgw_crypt_sse_s3_vault_namespace` in `spec.gateway.rgwConfig` to the chosen
+   OpenBao namespace. Keep TLS certificate verification enabled. Verify an
+   encrypted upload and read over the public HTTPS S3 endpoint.
+   [Rook object store security settings](https://github.com/rook/rook/blob/v1.19.12/Documentation/CRDs/Object-Storage/ceph-object-store-crd.md#security-settings)
+3. Add `S3_BUCKET_ENCRYPTION_ENABLED=true` to `backend.extraEnv` in your
+   Kube-DC Helm values. Confirm the switch appears for a bound tenant bucket.
+   [Tenant object storage guide](../cloud/object-storage.md#encrypt-new-uploads-by-default)
+
 ## Kube-DC integration summary
 
 After deployment, the following features are automatically available:
