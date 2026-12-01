@@ -605,7 +605,7 @@ configure Ceph RGW and OpenBao first.
    [Rook object store security settings](https://github.com/rook/rook/blob/v1.19.12/Documentation/CRDs/Object-Storage/ceph-object-store-crd.md#security-settings)
 3. Add `S3_BUCKET_ENCRYPTION_ENABLED=true` to `backend.extraEnv` in your
    Kube-DC Helm values. Confirm the switch appears for a bound tenant bucket.
-   [Tenant object storage guide](../cloud/object-storage.md#encrypt-new-uploads-by-default)
+   [Tenant object storage guide](/cloud/object-storage/#encrypt-new-uploads-by-default)
 
 ## Kube-DC integration summary
 
