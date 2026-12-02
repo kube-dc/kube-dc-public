@@ -534,6 +534,8 @@ setting is put in force (`Waiting`, `Policy`).
 | State | Reason | What it means | What to do |
 |-------|--------|---------------|------------|
 | `Waiting` | `Certificate` | The certificate for the hostname is being issued. A new certificate can also wait its turn: the platform can pace the orders it sends to the public certificate authority, and renewals of certificates close to expiry are never held. | Usually nothing. For a custom hostname, check that its DNS record points at the platform. |
+| `Waiting` | `CertificateIssuer` | The certificate issuer is missing or reports that it is unavailable. | Ask your platform operator to check the issuer. The hostname publishes automatically after the certificate is ready. |
+| `Waiting` | `CertificateIssuer` | The platform cannot issue a certificate for the hostname yet: the certificate issuer it uses is missing or not working. Waiting alone does not clear it; the platform operator is alerted, and the hostname is published by itself once they fix the issuer. | Ask your operator if it stays. If you named your own issuer with `service.nlb.kube-dc.com/tls-issuer`, check that it exists in your project. |
 | `Waiting` | `Policy` | The client address allow-list (`network.kube-dc.com/allowed-cidrs`) is being put in force. The route forwards no traffic until it is. | Wait. Ask your operator if it stays for more than a few minutes. |
 | `Waiting` | `ListenerSlot` | The hostname has no listener on the shared Gateway yet. Publication is retried every minute. | Wait. Ask your operator if it stays for more than a few minutes. |
 | `Waiting` | `WildcardListener` | The platform's shared listener for this domain is not ready yet. Reserved for platform domains with a shared listener; you may never see it. | Wait. |

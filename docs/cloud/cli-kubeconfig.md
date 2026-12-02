@@ -37,7 +37,7 @@ The console gives you the setup commands for each Project. To get them:
 7. Optional: run the command of step 3, **Verify with kubectl**. It lists the
    pods in the Project.
 
-![Set up CLI access dialog with the Operating system selector, the Install kube-dc and Sign in and select this project steps, and the Download setup and Copy all commands buttons](images/get-kubeconfig.png)
+![Set up CLI access dialog with No browser on that computer selected and the sign-in command using --device-code](images/get-kubeconfig.png)
 
 Each step has its own copy button. To copy every step at once, click **Copy all
 commands**. To save the steps as a script, click **Download setup**. If you do

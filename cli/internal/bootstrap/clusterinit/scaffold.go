@@ -609,6 +609,12 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 		return fmt.Errorf("scaffold: %w", err)
 	}
 
+	// (11d) Tenant expose-route certificates from the platform ACME
+	// ClusterIssuer. After (11)-(11c): it reads the TLS_MODE they record.
+	if err := WriteTenantCertIssuerDefault(opts.FleetRepo, opts.Plan.ClusterName, opts.Sets, out); err != nil {
+		return fmt.Errorf("scaffold: %w", err)
+	}
+
 	// (12) private-CA trust — one public ConfigMap consumed by manager +
 	// backend; manager propagates the same bundle to OIDC and OpenBao.
 	if err := WriteTrustedCA(opts.FleetRepo, opts.Plan.ClusterName, opts.TrustedCA, out); err != nil {
