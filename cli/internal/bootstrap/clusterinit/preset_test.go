@@ -1319,6 +1319,69 @@ func anchorAllowlistJSON(anchors string) string {
 // Every anchor must be in BOTH global allowlists: the host-network Envoy
 // dials tenant cloud addresses from it, and the tenant router drops replies to
 // an unlisted cloud address (a customer installation, 2026-11-15).
+// The front-door address on the external network: listed for egress only, a
+// Project's request arrives and the reply is dropped by its router.
+func TestValidatePresetValues_FrontDoorAllowlists(t *testing.T) {
+	anchors := `"100.65.0.11","100.65.0.12"`
+	env := func(ingress, egress string, extra map[string]string) map[string]string {
+		m := map[string]string{
+			"EXT_NET_VLAN_ID":          "1103",
+			"EXT_NET_INTERFACE":        "bond0",
+			"EXT_PUBLIC_VLAN_ID":       "1100",
+			"EXT_PUBLIC_CIDR":          "203.0.113.48/29",
+			"EXT_PUBLIC_GATEWAY":       "203.0.113.49",
+			"KUBE_OVN_GW_NODES":        "host5-a,host6-a",
+			"EXT_NET_ANCHOR_IPS":       "host5-a=100.65.0.11/16,host6-a=100.65.0.12/16",
+			"EXT_NET_ANCHOR_REQUIRED":  "true",
+			"METALLB_FLOATING_IP":      "100.65.0.10",
+			"INGRESS_GLOBAL_ALLOWLIST": ingress,
+			"EGRESS_GLOBAL_ALLOWLIST":  egress,
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	const want = "INGRESS_GLOBAL_ALLOWLIST is missing the front-door address 100.65.0.10 (METALLB_FLOATING_IP)"
+	for _, tc := range []struct {
+		name, ingress, egress string
+		extra                 map[string]string
+		wantSub               string
+	}{
+		{"in both lists", `["100.65.0.10",` + anchors + `]`, `["100.65.0.10",` + anchors + `]`, nil, ""},
+		{"egress only: half-open", `[` + anchors + `]`, `["100.65.0.10",` + anchors + `]`, nil, want},
+		{"egress by CIDR, ingress by address list without it", `[` + anchors + `]`, `["100.65.0.8/29"]`, nil, want},
+		{"covered at ingress by a CIDR", `["100.65.0.8/29"]`, `["100.65.0.10",` + anchors + `]`, nil, ""},
+		{"in neither list: a topology decision, not refused", `[` + anchors + `]`, `[` + anchors + `]`, nil, ""},
+		{"dialled over the infra NIC: the lists do not apply", `[` + anchors + `]`, `["100.65.0.10",` + anchors + `]`,
+			map[string]string{"INFRA_ATTACHMENT_ROUTES": "100.65.0.10/32"}, ""},
+		{"an address outside the external network is not this check's", `[` + anchors + `]`, `["198.51.100.7",` + anchors + `]`,
+			map[string]string{"METALLB_FLOATING_IP": "198.51.100.7"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var errs []string
+			_, extCIDR, _ := net.ParseCIDR("100.65.0.0/16")
+			validateFrontDoorAllowlists(env(tc.ingress, tc.egress, tc.extra), extCIDR, true, &errs)
+			got := strings.Join(errs, "; ")
+			if tc.wantSub == "" {
+				if got != "" {
+					t.Fatalf("expected no error, got %s", got)
+				}
+				return
+			}
+			if !strings.Contains(got, tc.wantSub) || len(errs) != 1 {
+				t.Fatalf("want one error containing %q, got %q", tc.wantSub, got)
+			}
+		})
+	}
+	// Without a known external network nothing is checked.
+	var errs []string
+	validateFrontDoorAllowlists(env(`[]`, `["100.65.0.10"]`, nil), nil, false, &errs)
+	if len(errs) != 0 {
+		t.Fatalf("no external CIDR: expected no error, got %v", errs)
+	}
+}
+
 func TestValidatePresetValues_AnchorAllowlists(t *testing.T) {
 	env := func(ingress, egress string) map[string]string {
 		m := map[string]string{

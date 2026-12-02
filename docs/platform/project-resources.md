@@ -28,7 +28,7 @@ The Project spec has these fields:
 
 | Field | Meaning |
 |---|---|
-| `spec.cidrBlock` | Optional workload subnet for the Project VPC. When omitted, the controller allocates one from the Project CIDR pool. An explicit value must not overlap networks the workloads need to reach. |
+| `spec.cidrBlock` | Optional workload subnet for the Project VPC. When omitted, the controller allocates one from the Project CIDR pool. An explicit value must not overlap networks the workloads need to reach: admission refuses a block that overlaps an external network of the cluster or a reserved range of the pool. |
 | `spec.egressNetworkType` | Required, immutable external network selection: `cloud` or `public`. |
 | `spec.gwLanIp` | Optional Project gateway address inside `cidrBlock`; normally omitted. |
 | `spec.quota.hard` | Optional cap for this Project inside the Organization's shared quota. It uses ResourceQuota names, such as `requests.cpu`, `requests.memory`, `requests.storage`, and `pods`, or an accelerator dimension of the Organization quota. Admission refuses a dimension the Organization quota does not have, or a value above it. The controller writes the Project's ResourceQuota from it only when `projectQuota.source` is `spec`; otherwise the field is ignored. |
@@ -58,7 +58,12 @@ the console backend read the same values:
 | `backend.projectCidr.prefix` | `PROJECT_CIDR_PREFIX` | `22` | Prefix length of each Project block. `22` gives 1024 addresses. |
 | `backend.projectCidr.reserved` | `PROJECT_CIDR_RESERVED` | `10.100.0.0/16`, `10.101.0.0/16` | Ranges the allocator never uses. The defaults are the system pod network (`ovn-default`) and the Service CIDR. |
 
-Add your underlay networks and any other routed networks to `reserved`.
+Add your underlay networks and any other routed networks to `reserved`: the
+node network, a management network the workloads must reach, and networks
+behind your routers. The list also applies to a block someone enters by hand.
+A Project whose block contains such a network still turns Ready, and its Pods
+and VMs then look for those addresses inside their own subnet: the platform
+hostnames time out and the cloud shell does not start.
 
 If the controller cannot allocate a block, it sets the Project condition
 `CIDRAllocated` to `False` with one of these reasons:

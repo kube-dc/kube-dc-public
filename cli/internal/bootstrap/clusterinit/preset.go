@@ -1033,6 +1033,7 @@ func ValidatePresetValues(p Preset, envMap map[string]string) error {
 	// is the silent-failover bug captured by the 2026-05-30 incident
 	// review).
 	validateAnchorIPs(envMap, extCIDR, extCIDRok, &errs)
+	validateFrontDoorAllowlists(envMap, extCIDR, extCIDRok, &errs)
 	validateAnchorSSHHosts(envMap, &errs)
 	validateNodeEgress(envMap, &errs)
 
@@ -1810,6 +1811,73 @@ func validateAnchorIPs(envMap map[string]string, extCIDR *net.IPNet, extCIDROK b
 					key, strings.Join(missing, ", ")))
 			}
 		}
+	}
+}
+
+// allowlistCovers reports whether a JSON allowlist (addresses or CIDRs) covers
+// ip. ok is false when the list does not parse; its own check reports that.
+func allowlistCovers(raw string, ip net.IP) (covered, ok bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		raw = "[]"
+	}
+	var listed []string
+	if err := json.Unmarshal([]byte(raw), &listed); err != nil {
+		return false, false
+	}
+	for _, v := range listed {
+		v = strings.TrimSpace(v)
+		if _, n, err := net.ParseCIDR(v); err == nil {
+			if n.Contains(ip) {
+				return true, true
+			}
+		} else if entry := net.ParseIP(v); entry != nil && entry.Equal(ip) {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+// validateFrontDoorAllowlists refuses a front-door address on the external
+// network that Project workloads may dial but may not hear back from.
+//
+// A Project router drops a packet to a cloud address outside
+// EGRESS_GLOBAL_ALLOWLIST, and a packet FROM a cloud address outside
+// INGRESS_GLOBAL_ALLOWLIST. The reply of the front door carries the front-door
+// address as its source. Listed for egress only, the request arrives, the
+// front door answers, and the Project router drops the answer: console, login,
+// kube-api and S3 time out from every Project Pod and VM, and the cloud shell
+// never becomes ready (a twelve-host installation, 2026-11-23: the address was
+// in the egress list of the operator's input and missing from the ingress one).
+//
+// Only that half-open shape is refused. An address in neither list is a
+// topology decision (an upstream NAT, internal platform endpoints), and an
+// address the infra routes cover is dialled over the infra NIC, where these
+// lists do not apply.
+func validateFrontDoorAllowlists(envMap map[string]string, extCIDR *net.IPNet, extCIDROK bool, errs *[]string) {
+	if !extCIDROK || extCIDR == nil {
+		return
+	}
+	routes := envMap["INFRA_ATTACHMENT_ROUTES"]
+	reported := map[string]bool{}
+	for _, key := range []string{"METALLB_FLOATING_IP", "NODE_EXTERNAL_IP", "KUBE_API_ARRIVAL_IP", "ENVOY_GATEWAY_INTERNAL_VIP", "KUBE_API_INTERNAL_VIP"} {
+		value := strings.TrimSpace(envMap[key])
+		ip := net.ParseIP(value)
+		if ip == nil || !extCIDR.Contains(ip) || reported[ip.String()] || routeCoversIP(routes, value) {
+			continue
+		}
+		egress, ok := allowlistCovers(envMap["EGRESS_GLOBAL_ALLOWLIST"], ip)
+		if !ok || !egress {
+			continue
+		}
+		ingress, ok := allowlistCovers(envMap["INGRESS_GLOBAL_ALLOWLIST"], ip)
+		if !ok || ingress {
+			continue
+		}
+		reported[ip.String()] = true
+		*errs = append(*errs, fmt.Sprintf(
+			"INGRESS_GLOBAL_ALLOWLIST is missing the front-door address %s (%s), which EGRESS_GLOBAL_ALLOWLIST lists — Project workloads could send to it and the Project router would drop its replies, so console, login and kube-api would time out from every Project; list it in both",
+			ip, key))
 	}
 }
 
