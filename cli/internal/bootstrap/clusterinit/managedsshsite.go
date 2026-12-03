@@ -15,6 +15,7 @@ import (
 const (
 	managedSSHSiteComponent = "platform/vm-ssh-site-images"
 	managedSSHSiteFile      = "vm-ssh-site-images.yaml"
+	managedSSHSiteCAName    = "vm-ssh-site-ca"
 )
 
 // starterHasManagedSSHSite reports whether the Fleet checkout carries the
@@ -45,7 +46,7 @@ func managedSSHSiteSelected(fleetRepo, target string) (bool, error) {
 // writeManagedSSHSiteImages wires the site build for a new target. It needs
 // the cdi-os-mirror bucket the image-acceleration stack scaffolds; the
 // registry depot, when wired, also receives each ContainerDisk.
-func writeManagedSSHSiteImages(fleetRepo, target, domain string, required bool, out io.Writer) (bool, error) {
+func writeManagedSSHSiteImages(fleetRepo, target, domain string, required, privateCA bool, out io.Writer) (bool, error) {
 	skip := func(reason string) (bool, error) {
 		if required {
 			return false, fmt.Errorf("managed SSH images: %s", reason)
@@ -91,7 +92,7 @@ func writeManagedSSHSiteImages(fleetRepo, target, domain string, required bool, 
 		return false, err
 	}
 	registry := exists("registry-depot.yaml")
-	if err := atomicWrite(filepath.Join(clusterDir, managedSSHSiteFile), []byte(managedSSHSiteYAML(domain, registry)), 0o644); err != nil {
+	if err := atomicWrite(filepath.Join(clusterDir, managedSSHSiteFile), []byte(managedSSHSiteYAML(domain, registry, privateCA)), 0o644); err != nil {
 		return false, err
 	}
 	if err := patchVMOverlayResources(clusterIndex, []string{managedSSHImagesOverlay, managedSSHSiteFile}); err != nil {
@@ -105,7 +106,7 @@ func writeManagedSSHSiteImages(fleetRepo, target, domain string, required bool, 
 	return true, nil
 }
 
-func managedSSHSiteYAML(domain string, registry bool) string {
+func managedSSHSiteYAML(domain string, registry, privateCA bool) string {
 	var b strings.Builder
 	b.WriteString(`# Managed SSH golden images built on this installation: a daily job bakes,
 # qualifies and imports the managed SSH families and selects them for the
@@ -134,11 +135,16 @@ spec:
     name: flux-system
   postBuild:
 `)
+	if registry || privateCA {
+		b.WriteString("    substitute:\n")
+	}
 	if registry {
-		b.WriteString(`    substitute:
-      VM_SSH_SITE_REGISTRY_ENDPOINT: registry-depot.kube-dc.svc:5000
+		b.WriteString(`      VM_SSH_SITE_REGISTRY_ENDPOINT: registry-depot.kube-dc.svc:5000
       VM_SSH_SITE_REGISTRY_HOST: registry.` + domain + `
 `)
+	}
+	if privateCA {
+		b.WriteString("      VM_SSH_SITE_CERT_CONFIGMAP: " + managedSSHSiteCAName + "\n")
 	}
 	b.WriteString(`    substituteFrom:
       - kind: ConfigMap

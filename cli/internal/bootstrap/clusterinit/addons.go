@@ -1,6 +1,7 @@
 package clusterinit
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -312,14 +313,24 @@ func metalLBWiredArtifacts(clusterDir, clusterName string) []string {
 			}
 		}
 	}
-	// The Gateway VIP patch is the third artifact and lives in platform.yaml,
-	// which is NOT MetalLB-specific — so match the marker, never the file.
-	if body, err := os.ReadFile(filepath.Join(clusterDir, "platform.yaml")); err == nil {
+	// Match the managed marker in the Kustomization that owns the Gateway.
+	gatewayPath := gatewayKustomizationPath(clusterDir)
+	if body, err := os.ReadFile(gatewayPath); err == nil {
 		if strings.Contains(string(body), gatewayVIPMarker) || strings.Contains(string(body), gatewayServiceVIPMarker) {
-			wired = append(wired, "clusters/"+clusterName+"/platform.yaml (Gateway VIP patch)")
+			wired = append(wired, "clusters/"+clusterName+"/"+filepath.Base(gatewayPath)+" (Gateway VIP patch)")
 		}
 	}
 	return wired
+}
+
+// Older overlays apply edge objects from platform.yaml. A fresh overlay
+// applies them from the separate, non-forcing platform-edge Kustomization.
+func gatewayKustomizationPath(clusterDir string) string {
+	edge := filepath.Join(clusterDir, "platform-edge.yaml")
+	if _, err := os.Stat(edge); !errors.Is(err, os.ErrNotExist) {
+		return edge
+	}
+	return filepath.Join(clusterDir, "platform.yaml")
 }
 
 // gatewayVIPMarker identifies the patch entry so re-runs are no-ops and a
@@ -390,7 +401,7 @@ func writeGatewayVIPPatch(clusterDir, envBody string, out io.Writer) error {
 		"          path: /spec/addresses/0/value\n" +
 		"          value: \"" + vip + "\"\n"
 
-	path := filepath.Join(clusterDir, "platform.yaml")
+	path := gatewayKustomizationPath(clusterDir)
 	err := patchFileLines(path, func(lines []string) ([]string, bool, error) {
 		hasPatches := false
 		servicePresent := false

@@ -26,6 +26,36 @@ var _ ports.K8sClient = (*Client)(nil)
 var _ ports.GPUClusterReader = (*Client)(nil)
 var _ ports.GPUTransitionClient = (*Client)(nil)
 
+func TestNodeAllocatableIncludesPreCNIUncordonedNodes(t *testing.T) {
+	node := func(name string, ready corev1.ConditionStatus, cordoned bool, allocatable corev1.ResourceList) *corev1.Node {
+		return &corev1.Node{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec:       corev1.NodeSpec{Unschedulable: cordoned},
+			Status: corev1.NodeStatus{
+				Conditions:  []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}},
+				Allocatable: allocatable,
+			},
+		}
+	}
+	resources := corev1.ResourceList{
+		corev1.ResourceCPU:    resource.MustParse("7500m"),
+		corev1.ResourceMemory: resource.MustParse("24Gi"),
+	}
+	c := &Client{core: fake.NewSimpleClientset(
+		node("usable-a", corev1.ConditionTrue, false, resources),
+		node("usable-b", corev1.ConditionTrue, false, resources),
+		node("cordoned", corev1.ConditionTrue, true, resources),
+		node("unhealthy", corev1.ConditionFalse, false, resources),
+		node("unknown", corev1.ConditionUnknown, false, resources),
+		node("incomplete", corev1.ConditionTrue, false, nil),
+	)}
+	capacity, err := c.NodeAllocatable(t.Context())
+	want := ports.NodeAllocatable{NodeCount: 4, NotReadyNodeCount: 2, NodesWithoutAllocatable: 1, MilliCPU: 30000, MemoryBytes: 96 << 30}
+	if err != nil || capacity != want {
+		t.Fatalf("capacity = %+v, error %v, want %+v", capacity, err, want)
+	}
+}
+
 func TestListPodNamesUsesNamespaceSelectorAndSorts(t *testing.T) {
 	const selector = "app.kubernetes.io/name=openbao,component=server"
 	clientset := fake.NewSimpleClientset(

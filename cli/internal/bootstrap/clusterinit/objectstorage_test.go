@@ -516,7 +516,7 @@ func TestWriteS3ListenerPatch(t *testing.T) {
 	}
 	env := "S3_HOSTNAME=s3.pilot.example.com\n"
 
-	if err := writeS3ListenerPatch(dir, env, io.Discard); err != nil {
+	if err := writeS3ListenerPatch(dir, env, false, io.Discard); err != nil {
 		t.Fatalf("writeS3ListenerPatch: %v", err)
 	}
 	body, _ := os.ReadFile(filepath.Join(dir, "platform.yaml"))
@@ -529,7 +529,7 @@ func TestWriteS3ListenerPatch(t *testing.T) {
 	}
 
 	// Idempotent: a second run must not duplicate the entry.
-	if err := writeS3ListenerPatch(dir, env, io.Discard); err != nil {
+	if err := writeS3ListenerPatch(dir, env, false, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	body2, _ := os.ReadFile(filepath.Join(dir, "platform.yaml"))
@@ -538,7 +538,7 @@ func TestWriteS3ListenerPatch(t *testing.T) {
 	}
 
 	// Resume with a MOVED hostname must update the literal in place.
-	if err := writeS3ListenerPatch(dir, "S3_HOSTNAME=objects.pilot.example.com\n", io.Discard); err != nil {
+	if err := writeS3ListenerPatch(dir, "S3_HOSTNAME=objects.pilot.example.com\n", false, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	body3, _ := os.ReadFile(filepath.Join(dir, "platform.yaml"))
@@ -548,7 +548,7 @@ func TestWriteS3ListenerPatch(t *testing.T) {
 	}
 
 	// A CHANGEME hostname with exposure enabled is a refusal, not a silent skip.
-	if err := writeS3ListenerPatch(dir, "S3_HOSTNAME=CHANGEME\n", io.Discard); err == nil {
+	if err := writeS3ListenerPatch(dir, "S3_HOSTNAME=CHANGEME\n", false, io.Discard); err == nil {
 		t.Error("CHANGEME S3_HOSTNAME must be refused when exposure is enabled")
 	}
 }
@@ -572,7 +572,7 @@ spec:
 	if err := os.WriteFile(filepath.Join(dir, "platform.yaml"), []byte(seed), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeS3ListenerPatch(dir, "S3_HOSTNAME=s3.pilot.example.com\n", io.Discard); err != nil {
+	if err := writeS3ListenerPatch(dir, "S3_HOSTNAME=s3.pilot.example.com\n", false, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(filepath.Join(dir, "platform.yaml"))
@@ -592,7 +592,7 @@ spec:
 	if len(manifest.Spec.Patches) != 2 || !strings.Contains(manifest.Spec.Patches[1].Patch, "name: https-s3") {
 		t.Fatalf("S3 listener not appended as a second patch: %+v", manifest.Spec.Patches)
 	}
-	if err := writeS3ListenerPatch(dir, "S3_HOSTNAME=objects.pilot.example.com\n", io.Discard); err != nil {
+	if err := writeS3ListenerPatch(dir, "S3_HOSTNAME=objects.pilot.example.com\n", false, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	body, _ = os.ReadFile(filepath.Join(dir, "platform.yaml"))

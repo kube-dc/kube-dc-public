@@ -29,11 +29,10 @@ import (
 )
 
 const (
-	vmSSHHostKeyAlias = "kube-dc-vm"
-	vmSSHMaxCertAge   = 5 * time.Minute
-	vmSSHClockSkew    = 5 * time.Second
-	vmSSHIdentityFile = "identity"
-	// OpenSSH pairs the certificate with the private key by its suffix.
+	vmSSHHostKeyAlias  = "kube-dc-vm"
+	vmSSHMaxCertAge    = 5 * time.Minute
+	vmSSHClockSkew     = 5 * time.Second
+	vmSSHIdentityFile  = "identity"
 	vmSSHCertFile      = vmSSHIdentityFile + "-cert.pub"
 	vmSSHKnownHostFile = "known_hosts"
 )
@@ -313,7 +312,10 @@ func vmSSHArguments(issued *backend.VMSSHCertificate) []string {
 		"-o", "IdentitiesOnly=yes",
 		"-o", "IdentityAgent=none",
 		"-o", "PreferredAuthentications=publickey",
-		"-o", "PubkeyAcceptedAlgorithms=" + ssh.CertAlgoED25519v01,
+		// OpenSSH needs the Ed25519 private key to sign the certificate login.
+		// The CLI generates one fresh, unregistered key per connection.
+		"-o", "PubkeyAcceptedAlgorithms=" + ssh.CertAlgoED25519v01 + "," + ssh.KeyAlgoED25519,
+		"-o", "CertificateFile=" + vmSSHCertFile,
 		"-i", vmSSHIdentityFile,
 		"-l", issued.Username,
 		"-p", strconv.Itoa(issued.Port),

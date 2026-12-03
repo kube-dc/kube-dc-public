@@ -83,6 +83,8 @@ type ObjectStorageSpec struct {
 	// blockClass adds the starter's ceph-block StorageClass to a multi-node
 	// overlay. Set by WriteObjectStorage when the starter provides it.
 	blockClass bool
+	// Set only for a reviewed fresh scaffold with the platform ListenerSet.
+	platformListenerSet bool
 }
 
 // ObjectStorage projects the spec out of InitOptions.
@@ -212,14 +214,7 @@ func WriteObjectStorage(fleetRepo, clusterName, domain string, spec ObjectStorag
 		return fmt.Errorf("object-storage: env keys: %w", err)
 	}
 
-	// (6) the Gateway listener the exposure overlay's route points at. The
-	// overlay ships the HTTPRoute (sectionName: https-s3) and the Certificate,
-	// but a listener with that sectionName must EXIST on the Gateway or the
-	// route sits Accepted=False and https://<S3_HOSTNAME> is a connection
-	// error while everything else reports healthy. Every pre-existing cluster
-	// carries this listener as a HAND-WRITTEN platform.yaml patch, which is
-	// exactly why no fresh install ever had it (found on the first one, mod
-	// 2026-08-09). Same managed-patch mechanics as the Gateway VIP patch.
+	// (6) Add the https-s3 listener to the edge selected by the exposure overlay.
 	if !spec.NoS3Exposure {
 		if err := markBucketEncryptionBootstrap(fleetRepo, clusterDir); err != nil {
 			return err
@@ -228,7 +223,7 @@ func WriteObjectStorage(fleetRepo, clusterName, domain string, spec ObjectStorag
 		if err != nil {
 			return fmt.Errorf("object-storage: read env for the s3 listener patch: %w", err)
 		}
-		if err := writeS3ListenerPatch(clusterDir, string(envBody), out); err != nil {
+		if err := writeS3ListenerPatch(clusterDir, string(envBody), spec.platformListenerSet, out); err != nil {
 			return fmt.Errorf("object-storage: s3 listener patch: %w", err)
 		}
 	}
@@ -242,24 +237,20 @@ func WriteObjectStorage(fleetRepo, clusterName, domain string, spec ObjectStorag
 // duplicating it. Same convention as gatewayVIPMarker.
 const s3ListenerMarker = "# managed-by: kube-dc bootstrap init (s3-listener) — do not edit this entry by hand"
 
-// writeS3ListenerPatch appends (or updates) the https-s3 Gateway listener
-// patch in clusters/<name>/platform.yaml. The exposure overlay's HTTPRoute
-// names sectionName https-s3; without a matching listener the route is
-// Accepted=False and the S3 endpoint is dark by construction. The hostname is
-// a RESOLVED literal for the same reason the VIP patch writes one:
-// platform.yaml is substituted by the parent Kustomization, and depending on
-// a second pass is how values silently fail to land.
-func writeS3ListenerPatch(clusterDir, envBody string, out io.Writer) error {
+// writeS3ListenerPatch appends or updates https-s3 on the selected platform
+// edge. Write the resolved hostname so it needs no further Flux substitution.
+func writeS3ListenerPatch(clusterDir, envBody string, listenerSet bool, out io.Writer) error {
 	host := envValue(envBody, "S3_HOSTNAME")
 	if host == "" || strings.HasPrefix(host, "CHANGEME") {
 		return fmt.Errorf("S3 exposure is enabled but S3_HOSTNAME is %q in cluster-config.env", host)
 	}
 
+	kind, name := platformListenerTarget(listenerSet)
 	entry := "    - target:\n" +
 		"        group: gateway.networking.k8s.io\n" +
 		"        version: v1\n" +
-		"        kind: Gateway\n" +
-		"        name: eg\n" +
+		"        kind: " + kind + "\n" +
+		"        name: " + name + "\n" +
 		"        namespace: envoy-gateway-system\n" +
 		"      patch: |\n" +
 		"        " + s3ListenerMarker + "\n" +
@@ -280,7 +271,7 @@ func writeS3ListenerPatch(clusterDir, envBody string, out io.Writer) error {
 		"              namespaces:\n" +
 		"                from: All\n"
 
-	path := filepath.Join(clusterDir, "platform.yaml")
+	path := gatewayKustomizationPath(clusterDir)
 	return patchFileLines(path, func(lines []string) ([]string, bool, error) {
 		present := false
 		changed := false
@@ -342,9 +333,9 @@ func writeS3ListenerPatch(clusterDir, envBody string, out io.Writer) error {
 		outLines := append([]string{}, lines[:end]...)
 		outLines = append(outLines, strings.Split(strings.TrimRight(block, "\n"), "\n")...)
 		if err := yaml.Unmarshal([]byte(strings.Join(outLines, "\n")), new(any)); err != nil {
-			return nil, false, fmt.Errorf("S3 listener patch would make platform.yaml invalid: %w", err)
+			return nil, false, fmt.Errorf("S3 listener patch would make %s invalid: %w", filepath.Base(path), err)
 		}
-		fmt.Fprintf(out, "[scaffold] https-s3 Gateway listener patch → platform.yaml (hostname %s)\n", host)
+		fmt.Fprintf(out, "[scaffold] https-s3 Gateway listener patch → %s (hostname %s)\n", filepath.Base(path), host)
 		return outLines, true, nil
 	})
 }
@@ -376,6 +367,9 @@ func objectStorageOverlayYAML(clusterName string, spec ObjectStorageSpec) string
 	}
 	if spec.blockClass {
 		b.WriteString("  - " + ups + "infrastructure/object-storage/block-class\n")
+	}
+	if spec.platformListenerSet && !spec.NoS3Exposure {
+		b.WriteString("components:\n  - " + ups + storageListenerSetRoutes + "\n")
 	}
 	// Only newly generated overlays select AES256K. Existing Fleet overlays
 	// retain their key policy until their clients and kernels are qualified.

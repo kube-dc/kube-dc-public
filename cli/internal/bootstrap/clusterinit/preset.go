@@ -1022,6 +1022,12 @@ func ValidatePresetValues(p Preset, envMap map[string]string) error {
 		errs = append(errs, "EXT_NET_MGMT_SNAT_IP: "+msg)
 	}
 	validateKubeOVNMasterNodes(envMap, &errs)
+	for _, node := range canonicalIngressNodes(strings.Split(envMap["KUBE_OVN_GW_NODES"], ",")) {
+		if net.ParseIP(node) != nil {
+			errs = append(errs, fmt.Sprintf(
+				"KUBE_OVN_GW_NODES: %q is an IP address (use the node name shown by kubectl get nodes)", node))
+		}
+	}
 
 	// Per-node anchor IPs (productized per-node MetalLB L3 anchor
 	// design). Validation only fires when EXT_NET_ANCHOR_IPS is set;

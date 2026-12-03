@@ -73,7 +73,7 @@ func TestWriteImageAccel_RegistryWiresGatewayListener(t *testing.T) {
 
 func TestPatchPlatformRegistryListener_ComposesBeforeNextSpecKey(t *testing.T) {
 	input := strings.Split(genPlatformYAML+"  patches:\n    - patch: |\n        existing\n  postBuild:\n    substitute: {}\n", "\n")
-	got, changed, err := patchPlatformRegistryListener(input)
+	got, changed, err := patchPlatformRegistryListener(input, false)
 	if err != nil || !changed {
 		t.Fatalf("patch: changed=%v err=%v", changed, err)
 	}
@@ -89,7 +89,7 @@ func TestPatchPlatformRegistryListener_ComposesBeforeNextSpecKey(t *testing.T) {
 
 func TestPatchPlatformRegistryListener_ComposesWithIndentlessSequence(t *testing.T) {
 	input := strings.Split(genPlatformYAML+"  patches:\n  - target:\n      kind: Gateway\n    patch: |\n      - op: add\n        path: /spec/listeners/-\n  postBuild:\n    substitute: {}\n", "\n")
-	got, changed, err := patchPlatformRegistryListener(input)
+	got, changed, err := patchPlatformRegistryListener(input, false)
 	if err != nil || !changed {
 		t.Fatalf("patch: changed=%v err=%v", changed, err)
 	}

@@ -310,9 +310,6 @@ func (c *Client) NodeLabels(ctx context.Context) (map[string]map[string]string, 
 	return out, nil
 }
 
-// NodeInternalIPs returns each Node's InternalIP, keyed by node name. Nodes without one
-// are omitted rather than reported as empty, so a caller cannot mistake "no address" for
-// "address is the empty string".
 // NodeKernelVersions returns each Node's reported kernel release, keyed by
 // node name. It backs init's Ceph kernel gate.
 func (c *Client) NodeKernelVersions(ctx context.Context) (map[string]string, error) {
@@ -327,6 +324,47 @@ func (c *Client) NodeKernelVersions(ctx context.Context) (map[string]string, err
 	return out, nil
 }
 
+// NodeAllocatable sums advertised CPU and memory on uncordoned nodes. Include
+// NotReady nodes because a fresh RKE2 site has no CNI until Kube-DC installs it.
+func (c *Client) NodeAllocatable(ctx context.Context) (ports.NodeAllocatable, error) {
+	var capacity ports.NodeAllocatable
+	list, err := c.core.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return capacity, fmt.Errorf("k8s: list nodes: %w", err)
+	}
+	for i := range list.Items {
+		node := &list.Items[i]
+		if node.Spec.Unschedulable {
+			continue
+		}
+		cpu := node.Status.Allocatable.Cpu().MilliValue()
+		memory := node.Status.Allocatable.Memory().Value()
+		if cpu <= 0 || memory <= 0 {
+			capacity.NodesWithoutAllocatable++
+			continue
+		}
+		capacity.MilliCPU += cpu
+		capacity.MemoryBytes += memory
+		capacity.NodeCount++
+		if !nodeReady(node) {
+			capacity.NotReadyNodeCount++
+		}
+	}
+	return capacity, nil
+}
+
+func nodeReady(node *corev1.Node) bool {
+	for _, condition := range node.Status.Conditions {
+		if condition.Type == corev1.NodeReady {
+			return condition.Status == corev1.ConditionTrue
+		}
+	}
+	return false
+}
+
+// NodeInternalIPs returns each Node's InternalIP, keyed by node name. Nodes without one
+// are omitted rather than reported as empty, so a caller cannot mistake "no address" for
+// "address is the empty string".
 func (c *Client) NodeInternalIPs(ctx context.Context) (map[string]string, error) {
 	list, err := c.core.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {

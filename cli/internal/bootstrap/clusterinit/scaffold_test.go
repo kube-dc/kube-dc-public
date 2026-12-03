@@ -541,6 +541,10 @@ EXT_NET_INTERFACE=CHANGEME
 				[]byte("apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\nmetadata:\n  name: infra-cni\n  namespace: flux-system\n"), 0o644); err != nil {
 				return err
 			}
+			if err := os.WriteFile(filepath.Join(clusterDir, "platform.yaml"),
+				[]byte("apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\nmetadata:\n  name: platform\nspec:\n  path: ./platform\n"), 0o644); err != nil {
+				return err
+			}
 			if err := os.WriteFile(filepath.Join(clusterDir, "kustomization.yaml"), []byte(rootKustomization), 0o644); err != nil {
 				return err
 			}
@@ -561,9 +565,11 @@ EXT_NET_INTERFACE=CHANGEME
 			ClusterName: "east1",
 			Domain:      "kdc.east1.example.com",
 			Preset:      PresetCloudPublicVLAN,
+			Mode:        ModeInstall,
 		},
-		FleetRepo:      repo,
-		NodeExternalIP: "203.0.113.52",
+		FleetRepo:        repo,
+		NodeExternalIP:   "203.0.113.52",
+		PublicEndpointIP: "198.51.100.45",
 		Sets: map[string]string{
 			"EXT_NET_VLAN_ID":    "1103",
 			"EXT_NET_INTERFACE":  "bond0",
@@ -610,6 +616,15 @@ EXT_NET_INTERFACE=CHANGEME
 	}
 	if !strings.Contains(string(body), "EXT_NET_VLAN_ID=1103") {
 		t.Errorf("preset --set didn't apply:\n%s", body)
+	}
+	platform, err := os.ReadFile(filepath.Join(repo, "clusters", "east1", "platform.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"reservedPlatformEndpoints:", "203.0.113.52/32", "198.51.100.45/32"} {
+		if !strings.Contains(string(platform), value) {
+			t.Errorf("platform does not reserve %q:\n%s", value, platform)
+		}
 	}
 }
 

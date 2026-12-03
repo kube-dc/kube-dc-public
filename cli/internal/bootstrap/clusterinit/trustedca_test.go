@@ -105,7 +105,7 @@ func TestWriteTrustedCAWiresAllChartTrustConsumers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteTrustedCA(repo, "east1", material, nil); err != nil {
+	if err := WriteTrustedCA(repo, "east1", material, false, nil); err != nil {
 		t.Fatalf("WriteTrustedCA: %v", err)
 	}
 	clusterDir := filepath.Join(repo, "clusters", "east1")
@@ -130,7 +130,7 @@ func TestWriteTrustedCAWiresAllChartTrustConsumers(t *testing.T) {
 		values["BACKEND_TRUSTED_CA_FILENAME"] != trustedCAKey {
 		t.Fatalf("trust env not wired: %+v", values)
 	}
-	if err := WriteTrustedCA(repo, "east1", material, nil); err != nil {
+	if err := WriteTrustedCA(repo, "east1", material, false, nil); err != nil {
 		t.Fatalf("idempotent WriteTrustedCA: %v", err)
 	}
 }

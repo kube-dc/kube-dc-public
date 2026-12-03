@@ -18,7 +18,7 @@ const DefaultIngressNodeLabel = "kube-dc.com/ingress"
 // nodeLabeler is the narrow slice of ports.K8sClient this step needs. Declared so the
 // logic can be tested without standing up the whole scenario-driven mock.
 type nodeLabeler interface {
-	NodeLabels(ctx context.Context) (map[string]map[string]string, error)
+	nodeLabelReader
 	SetNodeLabel(ctx context.Context, node, key, value string) error
 }
 
@@ -73,58 +73,9 @@ func ensureIngressNodeLabelsFor(
 	if label == "" {
 		label = DefaultIngressNodeLabel
 	}
-	if len(nodes) == 0 {
-		return fmt.Errorf(
-			"ingress node set is empty: the host-bind front door selects nodes by %s, "+
-				"so with none labelled every Envoy replica is unschedulable and the "+
-				"cluster comes up with no front door", label)
-	}
-
-	live, err := k8s.NodeLabels(ctx)
+	live, err := checkedIngressNodeLabels(ctx, k8s, nodes, label)
 	if err != nil {
-		return fmt.Errorf("read node labels: %w", err)
-	}
-
-	want := make(map[string]bool, len(nodes))
-	for _, n := range nodes {
-		want[n] = true
-	}
-
-	// Validate the whole plan BEFORE writing anything.
-	var missing []string
-	for _, n := range nodes {
-		if _, ok := live[n]; !ok {
-			missing = append(missing, n)
-		}
-	}
-	if len(missing) > 0 {
-		sort.Strings(missing)
-		known := make([]string, 0, len(live))
-		for n := range live {
-			known = append(known, n)
-		}
-		sort.Strings(known)
-		return fmt.Errorf(
-			"ingress nodes not found in the cluster: %s (nodes present: %s)",
-			strings.Join(missing, ", "), strings.Join(known, ", "))
-	}
-
-	// A node outside the plan already carrying the label is not ours to remove.
-	var foreign []string
-	for node, labels := range live {
-		if labels[label] == "true" && !want[node] {
-			foreign = append(foreign, node)
-		}
-	}
-	if len(foreign) > 0 {
-		sort.Strings(foreign)
-		return fmt.Errorf(
-			"node(s) outside the planned ingress set already carry %s=true: %s. "+
-				"Refusing to continue: that label may be serving traffic on this "+
-				"cluster, removing it would drop those nodes out of the front door, and "+
-				"adding ours alongside changes the replica arithmetic silently. Resolve "+
-				"by hand, then re-run",
-			label, strings.Join(foreign, ", "))
+		return err
 	}
 
 	var applied, already []string
@@ -170,4 +121,76 @@ func ensureIngressNodeLabelsFor(
 		fmt.Fprintf(out, "  ingress set is %d node(s); ENVOY_REPLICAS must equal that\n", len(nodes))
 	}
 	return nil
+}
+
+// CheckIngressNodeSelection validates the planned placement without writing
+// labels. A nil reader limits the check to the plan's node selection.
+func CheckIngressNodeSelection(ctx context.Context, k8s nodeLabelReader, nodes []string, label string) error {
+	if label == "" {
+		label = DefaultIngressNodeLabel
+	}
+	_, err := checkedIngressNodeLabels(ctx, k8s, nodes, label)
+	return err
+}
+
+func checkedIngressNodeLabels(ctx context.Context, k8s nodeLabelReader, nodes []string, label string) (map[string]map[string]string, error) {
+	if len(nodes) == 0 {
+		return nil, fmt.Errorf(
+			"ingress node set is empty: the host-bind front door selects nodes by %s, "+
+				"so with none labelled every Envoy replica is unschedulable and the "+
+				"cluster comes up with no front door. Set --ingress-node or KUBE_OVN_GW_NODES", label)
+	}
+
+	if k8s == nil {
+		return nil, nil
+	}
+
+	live, err := k8s.NodeLabels(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read node labels: %w", err)
+	}
+
+	want := make(map[string]bool, len(nodes))
+	for _, n := range nodes {
+		want[n] = true
+	}
+
+	// Validate the whole plan BEFORE writing anything.
+	var missing []string
+	for _, n := range nodes {
+		if _, ok := live[n]; !ok {
+			missing = append(missing, n)
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		known := make([]string, 0, len(live))
+		for n := range live {
+			known = append(known, n)
+		}
+		sort.Strings(known)
+		return nil, fmt.Errorf(
+			"ingress nodes not found in the cluster: %s (nodes present: %s)",
+			strings.Join(missing, ", "), strings.Join(known, ", "))
+	}
+
+	// A node outside the plan already carrying the label is not ours to remove.
+	var foreign []string
+	for node, labels := range live {
+		if labels[label] == "true" && !want[node] {
+			foreign = append(foreign, node)
+		}
+	}
+	if len(foreign) > 0 {
+		sort.Strings(foreign)
+		return nil, fmt.Errorf(
+			"node(s) outside the planned ingress set already carry %s=true: %s. "+
+				"Refusing to continue: that label may be serving traffic on this "+
+				"cluster, removing it would drop those nodes out of the front door, and "+
+				"adding ours alongside changes the replica arithmetic silently. Resolve "+
+				"by hand, then re-run",
+			label, strings.Join(foreign, ", "))
+	}
+
+	return live, nil
 }

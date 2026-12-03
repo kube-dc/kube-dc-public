@@ -118,6 +118,7 @@ type Plan struct {
 	ServicesStorageBudget   string    `json:"servicesStorageBudget,omitempty"`
 	ServicesEgressProbeURLs []string  `json:"servicesEgressProbeUrls,omitempty"`
 	ManagerNodes            int       `json:"managerNodes,omitempty"`
+	ExposureMinManager      string    `json:"exposureMinManager,omitempty"`
 	// Nil means the starter release was not inspected (including older plans).
 	// An empty digest records a reviewed checkout without a release.
 	StarterManagedSSHImagesDigest *string `json:"starterManagedSSHImagesDigest,omitempty"`
@@ -941,6 +942,9 @@ func BuildPlan(o *InitOptions, fleet FleetState) (*Plan, error) {
 		DNS01CloudflareTokenFingerprint: o.DNS01CloudflareTokenFingerprint,
 		TrustedCAFingerprint:            o.TrustedCAFingerprint,
 	}
+	if o.Mode == ModeInstall && services.InstallationKind != "" {
+		p.ExposureMinManager = exposureListenerSetsMinimum
+	}
 
 	if o.FleetMode == FleetExistingFleet {
 		sorted := append([]string(nil), fleet.PriorClusters...)
@@ -1068,6 +1072,7 @@ func filesForOptions(o *InitOptions, fleet FleetState) []PlanFile {
 		kustDesc += " incl. " + catalogBlockGoldensOverlay + " when available in the Fleet starter"
 	}
 	var managedImageDescription string
+	var managedSiteBuildPossible bool
 	if spec := o.VMStorage().managedSSHImages; spec != nil {
 		switch {
 		case spec.release != nil:
@@ -1076,11 +1081,14 @@ func filesForOptions(o *InitOptions, fleet FleetState) []PlanFile {
 			managedImageDescription = "Managed SSH images from the starter release, or built on this installation (" + managedSSHSiteFile + ")"
 		case o.managedSSHStarterDigest == nil:
 			managedImageDescription = "Managed SSH images from a starter release, or built on this installation (" + managedSSHSiteFile + ") when the starter has the component and image acceleration has object storage"
+		case o.Repo != "" && o.ImageAcceleration && scaffoldsObjectStorage(o.RookMode) && starterHasManagedSSHSite(o.Repo):
+			managedImageDescription = "Managed SSH images built on this installation (" + managedSSHSiteFile + ") when the site mirror is available"
 		}
 		if managedImageDescription != "" {
 			kustDesc += " incl. " + managedSSHImagesOverlay
 			if spec.release == nil {
 				kustDesc += " and " + managedSSHSiteFile + " (site build) when available"
+				managedSiteBuildPossible = o.ImageAcceleration && scaffoldsObjectStorage(o.RookMode)
 			}
 		}
 	}
@@ -1114,6 +1122,13 @@ func filesForOptions(o *InitOptions, fleet FleetState) []PlanFile {
 		{Path: "clusters/" + base + "cdi-block-device-access.yaml", Description: "CDI block-device access policy Flux layer", Action: "+"},
 		{Path: "clusters/" + base + "ext-net-bridge-tag.yaml", Description: "external bridge, anchor and optional node-egress worker Flux layer", Action: "+"},
 		{Path: "clusters/" + base + "vpc-dns-nad-provider.yaml", Description: "vpc-dns NAD provider Subnet Flux layer (per-Project DNS)", Action: "+"},
+	}
+	if o.Mode == ModeInstall && o.InstallationKind != "" {
+		files = append(files, PlanFile{
+			Path:        "clusters/" + base + "platform-edge.yaml",
+			Description: "platform-edge Kustomization with the platform ListenerSet",
+			Action:      "+",
+		})
 	}
 	// The kube-dc-crds layer is written when the resolved KUBE_DC_CRDS_DIGEST
 	// is set: a chart that ships no CRD templates takes them from their
@@ -1219,9 +1234,13 @@ func filesForOptions(o *InitOptions, fleet FleetState) []PlanFile {
 		files = append(files, PlanFile{Path: "clusters/" + base + paygManagedFeesLayerFileName, Description: "managed-service fee evidence Flux Kustomization (./" + paygManagedFeesBundlePath + ", SUSPENDED until the scope is committed)", Action: "+"})
 	}
 	if o.TrustedCAFingerprint != "" {
+		description := "private-CA trust ConfigMap (manager + backend + OIDC + OpenBao; sha256=" + o.TrustedCAFingerprint + ")"
+		if managedSiteBuildPossible {
+			description += "; the image builder and CDI importer share this bundle when site builds are selected"
+		}
 		files = append(files, PlanFile{
 			Path:        "clusters/" + base + trustedCAFileName,
-			Description: "private-CA trust ConfigMap (manager + backend + OIDC + OpenBao; sha256=" + o.TrustedCAFingerprint + ")",
+			Description: description,
 			Action:      "+",
 		})
 	}
@@ -1677,6 +1696,9 @@ func (p *Plan) Render(w io.Writer) {
 	if p.FrontDoor != "" {
 		fmt.Fprintf(w, " Front door: %s\n", p.FrontDoor)
 	}
+	if p.ExposureMinManager != "" {
+		fmt.Fprintf(w, " Exposure state: listenerPlacement=listenerset, claims=authoritative, minManagerVersion=%s\n", p.ExposureMinManager)
+	}
 	if p.TrustedCAFingerprint != "" {
 		fmt.Fprintf(w, " Private-CA sha256: %s\n", p.TrustedCAFingerprint)
 	}
@@ -1837,6 +1859,9 @@ func LoadPlan(path string) (*Plan, error) {
 	}
 	if want != p.PlanHash {
 		return nil, fmt.Errorf("%w (computed %s, file %s)", ErrPlanHashMismatch, want, p.PlanHash)
+	}
+	if p.Mode == ModeInstall && p.InstallationKind != "" && p.ExposureMinManager != exposureListenerSetsMinimum {
+		return nil, fmt.Errorf("%w: the saved installation plan does not review the current ListenerSet layout; run bootstrap init --dry-run again", ErrPlanSchemaVersion)
 	}
 	return &p, nil
 }

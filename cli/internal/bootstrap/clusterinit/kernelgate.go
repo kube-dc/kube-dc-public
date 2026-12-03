@@ -19,7 +19,8 @@ type NodeKernelLister interface {
 type CephKernelGateOptions struct {
 	// RequireEvidence makes unknown or partial node inventories blocking.
 	RequireEvidence bool
-	ExpectedNodes   []string
+	// ExpectedNodes, when set, binds evidence to the reviewed host inventory.
+	ExpectedNodes []string
 	// Nodes is usually the session's K8s client; a client without
 	// NodeKernelLister makes the gate stand down.
 	Nodes any
@@ -58,10 +59,10 @@ func CheckCephKernels(ctx context.Context, opts CephKernelGateOptions) error {
 		if opts.RequireEvidence {
 			return fmt.Errorf("Ceph kernel compatibility evidence is unavailable")
 		}
-		fmt.Fprintf(out, "[apply] Ceph kernel gate: skipped (node kernels unavailable)\n")
+		fmt.Fprintf(out, "[preflight] Ceph kernel gate: skipped (node kernels unavailable)\n")
 		return nil
 	}
-	if opts.RequireEvidence {
+	if opts.RequireEvidence && opts.ExpectedNodes != nil {
 		if len(kernels) != len(opts.ExpectedNodes) {
 			return fmt.Errorf("Ceph kernel inventory differs from reviewed hosts")
 		}
@@ -78,7 +79,7 @@ func CheckCephKernels(ctx context.Context, opts CephKernelGateOptions) error {
 		}
 	}
 	if len(old) == 0 {
-		fmt.Fprintf(out, "[apply] Ceph kernel gate: PASS — %d node(s) run Linux 7.0 or later\n", len(kernels))
+		fmt.Fprintf(out, "[preflight] Ceph kernel gate: PASS — %d node(s) run Linux 7.0 or later\n", len(kernels))
 		return nil
 	}
 	sort.Strings(old)

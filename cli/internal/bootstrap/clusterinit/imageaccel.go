@@ -63,6 +63,8 @@ type ImageAccelSpec struct {
 	// S3-backed pieces (cdi-os-mirror, registry-depot) depend on
 	// infra-object-storage and are skipped without it.
 	S3 bool
+	// Set only for a reviewed fresh scaffold with the platform ListenerSet.
+	platformListenerSet bool
 }
 
 // imageAccelPieces are the per-piece shared-tree directories (relative to
@@ -184,20 +186,25 @@ func writeImageAccel(fleetRepo, clusterName string, spec ImageAccelSpec, out io.
 		if !fi.IsDir() {
 			return credentialWired, fmt.Errorf("image-accel: %s exists but is not a directory", p.platform)
 		}
+		body := p.yamlFn(clusterName)
 		if p.needSecret {
 			if err := ensureRegistryDepotSecret(fleetRepo, out); err != nil {
 				return credentialWired, err
 			}
-			// The registry HTTPRoute targets a dedicated Gateway listener.
-			// It is cluster-specific because the shared platform must stay
-			// healthy when registry-depot is disabled.
-			if err := ensureRegistryDepotListener(clusterDir, out); err != nil {
+			if spec.platformListenerSet {
+				var err error
+				body, _, err = addLayerComponent(body, p.name, storageListenerSetRoutes)
+				if err != nil {
+					return credentialWired, fmt.Errorf("image-accel: attach the registry route to the platform ListenerSet: %w", err)
+				}
+			}
+			if err := ensureRegistryDepotListener(clusterDir, spec.platformListenerSet, out); err != nil {
 				return credentialWired, err
 			}
 		}
 		file := filepath.Join(clusterDir, p.name+".yaml")
 		credentialWired = credentialWired || p.needSecret
-		if err := os.WriteFile(file, []byte(p.yamlFn(clusterName)), 0o644); err != nil {
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
 			return credentialWired, fmt.Errorf("image-accel: write %s: %w", file, err)
 		}
 		if err := patchFileLines(filepath.Join(clusterDir, "kustomization.yaml"),

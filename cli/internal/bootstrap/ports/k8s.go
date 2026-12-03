@@ -2,6 +2,17 @@ package ports
 
 import "context"
 
+// NodeAllocatable sums the advertised resources of uncordoned nodes.
+// NotReadyNodeCount counts included nodes that have yet to report Ready.
+// NodesWithoutAllocatable counts uncordoned nodes omitted from the sum.
+type NodeAllocatable struct {
+	MilliCPU                int64
+	MemoryBytes             int64
+	NodeCount               int
+	NotReadyNodeCount       int
+	NodesWithoutAllocatable int
+}
+
 // K8sClient is the contract for plain-Kubernetes-API reads the bootstrap
 // engine performs — node labels, deployment images, namespace existence,
 // pod exec, and the Flux Kustomization dependsOn graph.

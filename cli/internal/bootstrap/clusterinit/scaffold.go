@@ -76,6 +76,8 @@ type ScaffoldOptions struct {
 	// positional arg. Not stored on Plan directly so we pass it
 	// separately; the cobra layer reads it from o.NodeExternalIP.
 	NodeExternalIP string
+	// PublicEndpointIP is the reviewed external address before NAT discovery.
+	PublicEndpointIP string
 
 	// NodeCIDR is the node's LAN prefix (e.g. 192.168.110.0/24), resolved over
 	// SSH by DetectNodeCIDR before the fleet is scaffolded.
@@ -193,8 +195,8 @@ type ScaffoldOptions struct {
 
 // --- Errors ---
 
-// ErrScaffoldTargetExists is returned by Scaffold when
-// `clusters/<name>/cluster-config.env` already exists. Marker file —
+// ErrScaffoldTargetExists is returned by Scaffold when an overlay can be
+// reused and `clusters/<name>/cluster-config.env` already exists. Marker file —
 // not the dir — is the canonical "already scaffolded" signal so
 // operators can pre-place a `docs/` README inside the overlay before
 // running bootstrap.
@@ -236,6 +238,7 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	if opts.NodeExternalIP == "" {
 		return fmt.Errorf("scaffold: empty NodeExternalIP")
 	}
+	freshListenerSets := opts.Plan.Mode == ModeInstall && opts.Plan.ExposureMinManager != ""
 	out := opts.Out
 	if out == nil {
 		out = io.Discard
@@ -304,9 +307,20 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	clusterDir := filepath.Join(opts.FleetRepo, "clusters", opts.Plan.ClusterName)
 	marker := filepath.Join(clusterDir, "cluster-config.env")
 	if _, err := os.Stat(marker); err == nil {
+		// A retry can reuse a committed overlay, but a fresh install still
+		// has to match the reviewed placement and release pins.
+		if freshListenerSets {
+			if err := checkExposureScaffold(opts.FleetRepo, clusterDir, marker, opts.Plan.ExposureMinManager, ReadReleasePins(opts.FleetRepo)); err != nil {
+				return err
+			}
+		}
 		return fmt.Errorf("%w: %s", ErrScaffoldTargetExists, marker)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("scaffold: stat %s: %w", marker, err)
+	}
+
+	if opts.Plan.Mode == ModeResume {
+		return fmt.Errorf("scaffold: resume requires the existing cluster overlay at %s", marker)
 	}
 
 	// (2) Run the script via ScriptRunner. Args mirror the script's
@@ -390,11 +404,20 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	// The CRD artifact digest moves with KUBE_DC_VERSION as one unit, decided
 	// from every layer before the script decides whether to write the
 	// kube-dc-crds layer (kube-dc docs/prd/crd-delivery.md).
-	crdDigest, err := resolveCRDDigest(ReadReleasePins(opts.FleetRepo), opts.Plan.InheritedDefaults, opts.Sets)
+	releasePins := ReadReleasePins(opts.FleetRepo)
+	crdDigest, err := resolveCRDDigest(releasePins, opts.Plan.InheritedDefaults, opts.Sets)
 	if err != nil {
 		return fmt.Errorf("scaffold: %w", err)
 	}
 	scaffoldEnv[ScaffoldCRDDigestEnv] = crdDigest
+	scaffoldEnv["SCAFFOLD_EXPOSURE_LISTENER_PLACEMENT"] = "gateway"
+	if freshListenerSets {
+		script, err := os.ReadFile(filepath.Join(opts.FleetRepo, "bootstrap", "add-cluster.sh"))
+		if err != nil || !strings.Contains(string(script), "# scaffold-capability: gateway-listener-sets-v1") {
+			return fmt.Errorf("scaffold: this plan requires a fleet or starter revision with gateway-listener-sets-v1 support")
+		}
+		scaffoldEnv["SCAFFOLD_EXPOSURE_LISTENER_PLACEMENT"] = "listenerset"
+	}
 	scriptArgs := []string{opts.Plan.ClusterName, opts.Plan.Domain, opts.NodeExternalIP}
 	if opts.KubeconfigPath != "" {
 		scriptArgs = append(scriptArgs, opts.KubeconfigPath)
@@ -435,6 +458,11 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	if err := checkCRDWiring(clusterDir, envPath); err != nil {
 		return err
 	}
+	if freshListenerSets {
+		if err := checkExposureScaffold(opts.FleetRepo, clusterDir, envPath, opts.Plan.ExposureMinManager, releasePins); err != nil {
+			return err
+		}
+	}
 	// The none layer's front door is the node's own address, but only a
 	// NAT-free one is what DNS names — and SingleIPNAT plus this cluster's
 	// resolved node address are known here alone, so the seed cannot live in
@@ -458,6 +486,7 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	// (7) OS-2 object-storage wiring — overlay + Flux layer +
 	// platform dependsOn + kustomization resources + env keys.
 	// No-op for disabled mode.
+	opts.ObjectStorage.platformListenerSet = freshListenerSets
 	if err := WriteObjectStorage(opts.FleetRepo, opts.Plan.ClusterName, opts.Plan.Domain, opts.ObjectStorage, out); err != nil {
 		return fmt.Errorf("scaffold: %w", err)
 	}
@@ -524,6 +553,9 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	} else if front := projectFrontDoorBlockedIn(envPath); front != "" {
 		fmt.Fprintf(out, "[scaffold] WARNING: front door %s is inside the infra routes; Project Pods cannot reach platform hostnames. Enable managed services, or configure an internal front door (docs/platform/internal-platform-endpoints.md, Class D)\n", front)
 	}
+	if err := writeProjectCIDREndpointReservations(clusterDir, opts.Plan.Mode, opts.PublicEndpointIP, opts.NodeExternalIP); err != nil {
+		return fmt.Errorf("scaffold: reserve platform endpoints for Project CIDRs: %w", err)
+	}
 
 	// (9) Each VM storage tier wires its own prepared-image overlays.
 	if err := WriteVMStorage(opts.FleetRepo, opts.Plan.ClusterName, opts.VMStorage, out); err != nil {
@@ -551,6 +583,7 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	// Default-on; pieces absent from an older starter are skipped with a
 	// warning. tenant-addons deliberately no longer rides here — see (9b)
 	// and the WriteTenantBaseline doc comment.
+	opts.ImageAccel.platformListenerSet = freshListenerSets
 	credentialWired, err := writeImageAccel(opts.FleetRepo, opts.Plan.ClusterName, opts.ImageAccel, out)
 	if opts.RegistryCredentialWired != nil {
 		*opts.RegistryCredentialWired = credentialWired
@@ -560,8 +593,10 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	}
 	// (9c') Managed SSH images without a release: the installation builds
 	// its own, which needs the cdi-os-mirror bucket wired just above.
+	var managedSSHSite bool
 	if spec := opts.VMStorage.managedSSHImages; spec != nil && spec.release == nil {
-		if _, err := writeManagedSSHSiteImages(opts.FleetRepo, opts.Plan.ClusterName, opts.Plan.Domain, spec.required, out); err != nil {
+		managedSSHSite, err = writeManagedSSHSiteImages(opts.FleetRepo, opts.Plan.ClusterName, opts.Plan.Domain, spec.required, opts.TrustedCA != nil, out)
+		if err != nil {
 			return fmt.Errorf("scaffold: %w", err)
 		}
 	}
@@ -617,7 +652,7 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 
 	// (12) private-CA trust — one public ConfigMap consumed by manager +
 	// backend; manager propagates the same bundle to OIDC and OpenBao.
-	if err := WriteTrustedCA(opts.FleetRepo, opts.Plan.ClusterName, opts.TrustedCA, out); err != nil {
+	if err := WriteTrustedCA(opts.FleetRepo, opts.Plan.ClusterName, opts.TrustedCA, managedSSHSite, out); err != nil {
 		return fmt.Errorf("scaffold: %w", err)
 	}
 

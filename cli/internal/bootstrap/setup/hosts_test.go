@@ -154,6 +154,9 @@ func (s *hostSSHStub) RunCapped(ctx context.Context, host ports.SSHHost, cmd str
 	s.mu.Lock()
 	answer, ok := s.answers[name][cmd]
 	s.mu.Unlock()
+	if !ok && strings.HasPrefix(cmd, "if [ -r /etc/resolv.conf ]; then") {
+		answer, ok = "nameserver 192.0.2.53\n", true
+	}
 	if !ok {
 		return nil, fmt.Errorf("unexpected read %q on %s", cmd, name)
 	}

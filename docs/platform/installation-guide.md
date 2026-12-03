@@ -38,14 +38,31 @@ baseline. The storage prerequisite gate holds Ceph installation if a node fails
 these checks. See [Rook's CephX client requirements](https://rook.github.io/docs/rook/v1.19/Storage-Configuration/Advanced/cephx-key-rotation/).
 Other RKE2-supported systems can be used with object storage disabled.
 
-Use CLI 0.9.18 for platform bundle 0.9.16. CLI 0.9.17 installs the same
-bundle. The CLI and bundle versions are independent;
-`--starter-ref` pins the platform bundle, and its metadata declares the minimum
-supported CLI version.
+Use CLI `v0.9.28` for platform bundle `v0.9.28`. The CLI selects the matching
+starter automatically. For a reproducible installation, you can pass the
+bundle's immutable OCI digest with `--starter-ref`.
 
 On Ubuntu 24.04, install the HWE kernel (`linux-generic-hwe-24.04`, Linux 7.0)
 and reboot each node before installing RKE2. `bootstrap init` refuses a Ceph
 installation while any node reports an older kernel.
+
+### Capacity for new installations
+
+Budget at least **15 vCPU and 48 GiB of allocatable memory** for a fresh Kube-DC
+installation with managed services, Ceph, and monitoring. For a single-node Ceph
+lab with managed services off, use **12 vCPU and 27 GiB of allocatable memory**
+as a planning floor. These conservative budgets leave the reference VM
+resources available after Kubernetes reservations. The rehearsals supplied
+15 vCPU and 48 GiB with managed services, and 12 vCPU and 27 GB in the
+Ceph lab. The lab budget rounds 27 GB up to 27 GiB. Storage-disabled
+installations suspend Mimir and Loki and have no measured sizing floor.
+
+With a verified target API, both dry-run and apply report the allocatable
+capacity of uncordoned nodes and warn if the selected profile falls below its
+planning budget. The report includes nodes that already advertise allocatable
+resources while waiting for the cluster network. Size each node for its assigned
+workloads. Node readiness, taints, storage placement, and existing requests
+can limit the capacity available to the installation.
 
 ### 1.1 Provision servers
 
@@ -970,6 +987,16 @@ kube-dc bootstrap init \
   --dry-run                                # review, then swap for --yes
 ```
 
+Before applying, make sure the target Kubernetes API is reachable and the
+ingress nodes are set. Set `KUBE_OVN_GW_NODES` to use the gateway nodes,
+or pass `--ingress-node` for each ingress node. The dry run checks that
+those nodes exist and that no other node has the ingress label. For a
+fresh Ceph overlay, it also checks the [kernel prerequisites](#phase-1-server-preparation).
+Use a kubeconfig for the target cluster or pass `--ssh-host` to fetch its
+RKE2 kubeconfig for the checks. If the dry run reports that the live
+node checks are unverified, repeat it with access to the target before
+applying.
+
 **Key flags:**
 
 | Flag | Meaning |
@@ -1128,8 +1155,8 @@ bucket. [Per-bucket SSE-S3 setup](/platform/deploy-rook-ceph-object-storage/#77-
 
 :::info Single-node / lab install
 For a one-box trial, use `--preset=internal-only --object-storage-mode=rook-ceph-local --rook-osd-node=<node> --rook-osd-size-gb=40`
-and skip the public-VLAN `--set` flags. A dedicated MetalLB VIP is **not** required for a one-box trial: pass `--ingress-address-layer=none` and the front door answers on the node's own address with no MetalLB installed. If you do have a spare address, `--ingress-address-layer=metallb-l2` plus `METALLB_FLOATING_IP` and a real `METALLB_INTERFACE` gives you the floating shape instead. Size the node at **≥12 vCPU /
-27 GiB / 100 GB**. The full platform plus reconcile churn needs it.
+and skip the public-VLAN `--set` flags. A dedicated MetalLB VIP is **not** required for a one-box trial: pass `--ingress-address-layer=none` and the front door answers on the node's own address with no MetalLB installed. If you do have a spare address, `--ingress-address-layer=metallb-l2` plus `METALLB_FLOATING_IP` and a real `METALLB_INTERFACE` gives you the floating shape instead. Reserve **100 GB** for the root disk and use the [capacity budgets](#capacity-for-new-installations)
+to size the node.
 
 On one node, object storage runs a single Ceph OSD, so the RBD pool is
 provisioned at replica **`size 1`** automatically (no redundancy, which is correct for a
@@ -2135,23 +2162,22 @@ curl -v http://203.0.113.20
 
 ### Check how tenant hostnames are placed
 
-Tenant HTTPS hostnames each take a listener on the shared Gateway. On its
-first start the manager writes ConfigMap `kube-dc-exposure-state` in the
-`kube-dc` namespace with `listenerPlacement: gateway` and `claims:
-annotations`: tenant listeners go on Gateway `eg`, which allows 64 listeners
-for the platform and all tenants together, and no custom hostnames are
-counted yet.
+On a fresh v0.9.28 installation, the starter sets `listenerPlacement: listenerset`
+and `claims: authoritative`. Gateway `eg` keeps the login listener first on
+port 443. The manager places each tenant HTTPS hostname in a ListenerSet
+attached to `eg`. When you retry or adopt an installation, the installer
+preserves the existing listener placement.
+
+Run the following command to check the installation's placement and claims settings.
 
 ```bash
 kubectl -n kube-dc get configmap kube-dc-exposure-state -o yaml
 ```
 
-To serve more hostnames than one Gateway holds, tenant listeners go into
-ListenerSets instead. That needs Envoy Gateway v1.10.0 or later and
-`spec.allowedListeners.namespaces.from: Same` on Gateway `eg`. Once hostname
-claims are authoritative, each organization is limited by its custom hostname
-limit (64 by default, chart value `manager.exposureCustomHostnamesDefault`,
-or `spec.exposure.customHostnameLimit` on one Organization). See
+With authoritative claims, each organization has a custom hostname limit
+(64 by default). Set the default with the chart value
+`manager.exposureCustomHostnamesDefault` or override it for one organization
+with `spec.exposure.customHostnameLimit`. See
 [Where tenant hostnames get their listener](architecture-networking.md#where-tenant-hostnames-get-their-listener)
 and
 [Custom hostname limit per organization](architecture-networking.md#custom-hostname-limit-per-organization).

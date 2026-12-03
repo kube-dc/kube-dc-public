@@ -80,6 +80,8 @@ type ApplyOptions struct {
 	// already carries the ARRIVING (internal) IP resolved by
 	// DetectArrivingIP, not the operator-declared public IP.
 	NodeExternalIP string
+	// PublicEndpointIP is the reviewed external address before NAT discovery.
+	PublicEndpointIP string
 
 	// NodeCIDR is the node's LAN prefix, resolved over SSH before Apply and
 	// forwarded to Scaffold so INFRA_ATTACHMENT_ROUTES can be written. Empty
@@ -569,6 +571,7 @@ func Apply(ctx context.Context, opts ApplyOptions) error {
 		Plan:                    opts.Plan,
 		FleetRepo:               opts.FleetRepo,
 		NodeExternalIP:          opts.NodeExternalIP,
+		PublicEndpointIP:        opts.PublicEndpointIP,
 		NodeCIDR:                opts.NodeCIDR,
 		Sets:                    opts.Sets,
 		NodeNICs:                opts.NodeNICs,

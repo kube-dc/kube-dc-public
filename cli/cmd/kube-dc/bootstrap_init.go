@@ -17,6 +17,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/shalb/kube-dc/cli/internal/bootstrap"
 	k8sadapter "github.com/shalb/kube-dc/cli/internal/bootstrap/adapters/k8s"
@@ -487,7 +488,7 @@ SCREAMING_SNAKE_CASE per the cluster-config.env convention).`,
 			// invocation so the interactive run is scriptable.
 			if wizardFlags != "" {
 				out := cmd.OutOrStdout()
-				if err := runInitDryRun(out, o); err != nil {
+				if err := runInitDryRun(cmd.Context(), out, o); err != nil {
 					return err
 				}
 				// Adopt-mode wizard step: show the live drift preview and,
@@ -890,7 +891,7 @@ func runInit(ctx context.Context, out io.Writer, o *clusterinit.InitOptions, mod
 	}
 	switch {
 	case o.DryRun:
-		return runInitDryRun(out, o)
+		return runInitDryRun(ctx, out, o)
 
 	case o.ApplyPlan != "":
 		// The reviewed plan's mode is authoritative for what gets written,
@@ -962,7 +963,7 @@ func step(rep clusterinit.StepReporter, id clusterinit.StepID, fn func() error) 
 // fleet-mode=existing-fleet plans surface placeholder prior-cluster
 // info derived from the cobra layer's resolveFleetRepo + a directory
 // scan if --repo is set; otherwise empty.
-func runInitDryRun(out io.Writer, o *clusterinit.InitOptions) error {
+func runInitDryRun(ctx context.Context, out io.Writer, o *clusterinit.InitOptions) error {
 	fleet := discoverFleetState(o)
 	// Freeze the starter ref into the plan (review P1 2026-07-20): an
 	// empty override must hash as the CONCRETE version this binary
@@ -978,6 +979,10 @@ func runInitDryRun(out io.Writer, o *clusterinit.InitOptions) error {
 	plan, err := clusterinit.BuildPlan(o, fleet)
 	if err != nil {
 		return fmt.Errorf("build plan: %w", err)
+	}
+
+	if err := checkInitNodePreflight(ctx, out, o, plan, true); err != nil {
+		return err
 	}
 
 	fmt.Fprintln(out, "=== kube-dc bootstrap init — DRY RUN ===")
@@ -1222,15 +1227,6 @@ func runApplyEngine(ctx context.Context, out io.Writer, o *clusterinit.InitOptio
 		return err
 	}
 	rep.Plan(clusterinit.InstallSteps(clusterinit.PlannedInstallStepInputs(o, plan.FleetMode, plan.ManagedServicesMode == "on")))
-	if os.Getenv("KUBE_DC_MOCK") == "" {
-		checks, err := initWorkstationChecks(ctx, o)
-		if err != nil {
-			return fmt.Errorf("apply: check local tools: %w", err)
-		}
-		if blocked := manualToolBlockers(checks, !o.NoInstallPrereqs); len(blocked) != 0 {
-			return fmt.Errorf("apply: install or upgrade these local tools before continuing: %s", manualToolBlockerSummary(checks, blocked))
-		}
-	}
 
 	// GitLab fail-closed guard retired — the coordinated
 	// `kube-dc-fleet` PR made `flux-install.sh` provider-aware.
@@ -1293,6 +1289,20 @@ func runApplyEngine(ctx context.Context, out io.Writer, o *clusterinit.InitOptio
 	if reprobe {
 		if err := reprobeModeAfterFetch(ctx, out, plan.Mode, decided); err != nil {
 			return err
+		}
+	}
+
+	if err := checkInitNodePreflight(ctx, out, o, plan, false); err != nil {
+		return err
+	}
+
+	if os.Getenv("KUBE_DC_MOCK") == "" {
+		checks, err := initWorkstationChecks(ctx, o)
+		if err != nil {
+			return fmt.Errorf("apply: check local tools: %w", err)
+		}
+		if blocked := manualToolBlockers(checks, !o.NoInstallPrereqs); len(blocked) != 0 {
+			return fmt.Errorf("apply: install or upgrade these local tools before continuing: %s", manualToolBlockerSummary(checks, blocked))
 		}
 	}
 
@@ -1476,19 +1486,6 @@ func runApplyEngine(ctx context.Context, out io.Writer, o *clusterinit.InitOptio
 		})
 	}); err != nil {
 		return err
-	}
-
-	// New Ceph overlays use AES256K CephX keys, which need Linux 7.0+ on
-	// every node. Refuse here rather than leave the storage layer blocked.
-	if o.Mode == clusterinit.ModeInstall && session != nil && session.K8s != nil {
-		if err := clusterinit.CheckCephKernels(ctx, clusterinit.CephKernelGateOptions{
-			Nodes:       session.K8s,
-			Mode:        o.RookMode,
-			OverlayPath: filepath.Join(o.Repo, "clusters", o.Name, "object-storage", "kustomization.yaml"),
-			Out:         out,
-		}); err != nil {
-			return fmt.Errorf("apply: %w", err)
-		}
 	}
 
 	// Item 5: --mode=adopt safety gate. Consumes the resolved adopt plan
@@ -1874,11 +1871,12 @@ func runApplyEngine(ctx context.Context, out io.Writer, o *clusterinit.InitOptio
 	}
 
 	if err := clusterinit.Apply(ctx, clusterinit.ApplyOptions{
-		Plan:           plan,
-		FleetRepo:      o.Repo,
-		NodeExternalIP: applyNodeIP,
-		NodeCIDR:       nodeCIDR,
-		SingleIPNAT:    singleIPNAT,
+		Plan:             plan,
+		FleetRepo:        o.Repo,
+		NodeExternalIP:   applyNodeIP,
+		PublicEndpointIP: o.NodeExternalIP,
+		NodeCIDR:         nodeCIDR,
+		SingleIPNAT:      singleIPNAT,
 		// The EXPLICIT flag — see ApplyOptions.RequestedIngressLayer.
 		RequestedIngressLayer: o.IngressAddressLayer,
 		// Real control-plane names, or nil when the cluster is unreachable —
@@ -2030,11 +2028,15 @@ func applyKubeconfigPathIfTargets(o *clusterinit.InitOptions) string {
 	return clusterinit.DefaultKubeconfigPath()
 }
 
-func autoFetchKubeconfig(ctx context.Context, out io.Writer, o *clusterinit.InitOptions) error {
+func fetchInitKubeconfig(ctx context.Context, out io.Writer, o *clusterinit.InitOptions) (*clientcmdapi.Config, error) {
 	sshClient, err := bootstrap.NewSSHOnly()
 	if err != nil {
-		return fmt.Errorf("build ssh adapter: %w", err)
+		return nil, fmt.Errorf("build ssh adapter: %w", err)
 	}
+	return fetchInitKubeconfigFromSSH(ctx, out, o, sshClient)
+}
+
+func fetchInitKubeconfigFromSSH(ctx context.Context, out io.Writer, o *clusterinit.InitOptions, sshClient ports.SSHClient) (*clientcmdapi.Config, error) {
 	cfg, err := clusterinit.FetchKubeconfig(ctx, clusterinit.FetchKubeconfigOptions{
 		SSH:         sshClient,
 		Host:        initSSHHost(o),
@@ -2045,6 +2047,17 @@ func autoFetchKubeconfig(ctx context.Context, out io.Writer, o *clusterinit.Init
 		Server: clusterinit.ControlPlaneKubeconfigServer(o.Name, controlPlaneAddrs(o)),
 		Out:    out,
 	})
+	if err != nil {
+		return nil, err
+	}
+	if err := validateFetchedInitKubeconfig(cfg); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func autoFetchKubeconfig(ctx context.Context, out io.Writer, o *clusterinit.InitOptions) error {
+	cfg, err := fetchInitKubeconfig(ctx, out, o)
 	if err != nil {
 		return err
 	}

@@ -57,6 +57,7 @@ func validEast1Args() []string {
 		"--set=EXT_PUBLIC_EXCLUDE_IPS_1=203.0.113.49",
 		"--set=EXT_PUBLIC_EXCLUDE_IPS_2=203.0.113.50",
 		"--set=KUBE_OVN_MASTER_NODES=192.0.2.11",
+		"--set=KUBE_OVN_GW_NODES=host6-a",
 		"--set=METALLB_FLOATING_IP=100.65.0.20",
 		"--set=METALLB_INTERFACE=br-ext-cloud",
 		// A declared floating IP with NO address layer is now AMBIGUOUS and
@@ -170,6 +171,10 @@ func TestBootstrapInit_DryRun_HappyPath(t *testing.T) {
 		"east1",
 		"Files to write",
 		"clusters/east1/cluster-config.env",
+		"clusters/east1/platform-edge.yaml",
+		"listenerPlacement=listenerset",
+		"claims=authoritative",
+		"minManagerVersion=v0.9.26",
 		"Scripts to run",
 		"bootstrap/flux-install.sh",
 		"Cluster mutations",
@@ -556,6 +561,7 @@ func TestBootstrapInit_DryRun_GitLab_Allowed(t *testing.T) {
 		"--set=EXT_PUBLIC_EXCLUDE_IPS_1=203.0.113.49",
 		"--set=EXT_PUBLIC_EXCLUDE_IPS_2=203.0.113.50",
 		"--set=KUBE_OVN_MASTER_NODES=192.0.2.11",
+		"--set=KUBE_OVN_GW_NODES=host6-a",
 		"--set=METALLB_FLOATING_IP=100.65.0.20",
 		"--set=METALLB_INTERFACE=br-ext-cloud",
 		// A declared floating IP with NO address layer is now AMBIGUOUS and
