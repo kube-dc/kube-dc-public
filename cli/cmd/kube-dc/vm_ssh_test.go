@@ -104,6 +104,7 @@ func TestVMSSHCredentialPinAndCleanup(t *testing.T) {
 		for _, expected := range []string{
 			"StrictHostKeyChecking=yes", "UserKnownHostsFile=known_hosts", "GlobalKnownHostsFile=none", "IdentitiesOnly=yes",
 			"IdentityAgent=none", "PreferredAuthentications=publickey", "2001:db8::42",
+			"PubkeyAcceptedAlgorithms=ssh-ed25519-cert-v01@openssh.com,ssh-ed25519", "CertificateFile=identity-cert.pub",
 		} {
 			if !slices.Contains(args, expected) {
 				t.Errorf("missing SSH argument %q", expected)
@@ -137,6 +138,7 @@ func TestVMSSHCredentialPinAndCleanup(t *testing.T) {
 				t.Fatalf("OpenSSH rejected generated options: %v", err)
 			}
 			if !bytes.Contains(config, []byte("\nidentityfile identity\n")) ||
+				!bytes.Contains(config, []byte("\ncertificatefile identity-cert.pub\n")) ||
 				!bytes.Contains(config, []byte("\nuserknownhostsfile known_hosts\n")) ||
 				!bytes.Contains(config, []byte("\nhostkeyalias kube-dc-vm\n")) {
 				t.Fatal("OpenSSH did not select the isolated files and host alias")
@@ -193,11 +195,13 @@ func TestVMSSHOpenSSHHandshake(t *testing.T) {
 		t.Skip("OpenSSH client unavailable")
 	}
 	for _, test := range []struct {
-		name     string
-		relay    bool
-		mismatch bool
+		name               string
+		relay              bool
+		mismatch           bool
+		withoutCertificate bool
 	}{
 		{name: "direct"},
+		{name: "direct requires the issued certificate", withoutCertificate: true},
 		{name: "direct rejects a different host", mismatch: true},
 		{name: "relay", relay: true},
 		{name: "relay rejects a different host", relay: true, mismatch: true},
@@ -215,7 +219,7 @@ func TestVMSSHOpenSSHHandshake(t *testing.T) {
 			}
 			defer listener.Close()
 
-			var authCalls atomic.Int32
+			var authCalls, rawOffers atomic.Int32
 			checker := &ssh.CertChecker{IsUserAuthority: func(candidate ssh.PublicKey) bool {
 				return bytes.Equal(candidate.Marshal(), ca.PublicKey().Marshal())
 			}}
@@ -225,8 +229,12 @@ func TestVMSSHOpenSSHHandshake(t *testing.T) {
 					return nil, fmt.Errorf("expected the managed login account")
 				}
 				userCert, ok := key.(*ssh.Certificate)
+				if !ok {
+					rawOffers.Add(1)
+					return nil, fmt.Errorf("expected a user certificate")
+				}
 				principal := "kdc-vm-" + strings.Repeat("a", 64)
-				if !ok || !checker.IsUserAuthority(userCert.SignatureKey) {
+				if !checker.IsUserAuthority(userCert.SignatureKey) {
 					return nil, fmt.Errorf("expected a user certificate from the fixture CA")
 				}
 				if err := checker.CheckCert(principal, userCert); err != nil {
@@ -268,6 +276,11 @@ func TestVMSSHOpenSSHHandshake(t *testing.T) {
 				}
 				return &issued, nil
 			}, func(dir string, issued *backend.VMSSHCertificate) error {
+				if test.withoutCertificate {
+					if err := os.Remove(filepath.Join(dir, vmSSHCertFile)); err != nil {
+						return err
+					}
+				}
 				connect := func(args []string) error {
 					child := exec.CommandContext(ctx, executable, append([]string{"-v"}, args...)...)
 					child.Dir = dir
@@ -283,16 +296,23 @@ func TestVMSSHOpenSSHHandshake(t *testing.T) {
 				}
 				return connect(vmSSHArguments(issued))
 			})
-			if test.mismatch {
+			switch {
+			case test.mismatch:
 				if err == nil || authCalls.Load() != 0 || !bytes.Contains(stderr, []byte("Host key verification failed")) {
 					t.Fatalf("host mismatch reached public-key authentication: %v, %s", err, stderr)
 				}
-			} else if err != nil || !bytes.Contains(output, []byte(prompt)) || authCalls.Load() == 0 {
-				t.Fatalf("OpenSSH did not open a managed certificate shell: %v, stdout %q, stderr %q", err, output, stderr)
+			case test.withoutCertificate:
+				if err == nil || rawOffers.Load() == 0 || !bytes.Contains(stderr, []byte("Permission denied (publickey)")) {
+					t.Fatalf("raw identity was not rejected: %v, %s", err, stderr)
+				}
+			default:
+				if err != nil || !bytes.Contains(output, []byte(prompt)) || authCalls.Load() == 0 || rawOffers.Load() != 0 {
+					t.Fatalf("OpenSSH did not authenticate only with the managed certificate: %v, stdout %q, stderr %q", err, output, stderr)
+				}
 			}
 			select {
 			case err := <-serverDone:
-				if err != nil && !test.mismatch {
+				if err != nil && !test.mismatch && !test.withoutCertificate {
 					t.Fatal(err)
 				}
 			case <-ctx.Done():

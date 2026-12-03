@@ -56,7 +56,7 @@ func TestSiteBakeCandidatesMatchTheCLI(t *testing.T) {
 		Images []map[string]any `json:"images"`
 	}
 	raw, _ := os.ReadFile(recordPath)
-	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Images) != 6 {
-		t.Fatalf("expected six families in the site record: %v", err)
+	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Images) != 7 {
+		t.Fatalf("expected seven families in the site record: %v", err)
 	}
 }

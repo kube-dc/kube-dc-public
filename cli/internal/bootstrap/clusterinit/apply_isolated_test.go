@@ -1004,6 +1004,67 @@ func TestApply_Isolated_ResumeRefusesIncompleteOverlay(t *testing.T) {
 	}
 }
 
+func TestApply_Isolated_FreshInstallRechecksCommittedExposureOverlay(t *testing.T) {
+	repo := committedFleet(t)
+	bare := bareOrigin(t, repo)
+	overlay := filepath.Join(repo, "clusters", "east1")
+	if err := os.MkdirAll(overlay, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	completeResumeOverlay(t, overlay)
+	const base = "CLUSTER_NAME=east1\nEXPOSURE_MIN_MANAGER=v0.9.26\nKUBE_DC_MANAGER_TAG=v0.9.27\nENVOY_GATEWAY_VERSION=v1.10.0\n"
+	marker := filepath.Join(overlay, "cluster-config.env")
+	if err := os.WriteFile(marker, []byte(base+"EXPOSURE_LISTENER_PLACEMENT=gateway\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-q", "-m", "legacy scaffold")
+	legacy := revParse(t, repo, "HEAD")
+	runner := applyRunner(t, repo)
+	opts := east1ApplyOpts(t, repo, runner, plainGit{realGit()})
+	opts.Plan.Mode = ModeInstall
+	opts.Plan.ExposureMinManager = exposureListenerSetsMinimum
+	if err := Apply(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "differs from the reviewed ListenerSet plan") {
+		t.Fatalf("want a refusal for the legacy exposure overlay, got %v", err)
+	}
+	if revParse(t, bare, "main") != "" || ranFluxInstall(runner) || revParse(t, repo, "HEAD") != legacy || status(t, repo) != "" {
+		t.Fatal("the rejected overlay reached Git or Flux, or modified the local checkout")
+	}
+
+	if err := os.WriteFile(marker, []byte(base+"EXPOSURE_LISTENER_PLACEMENT=listenerset\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeExposureScaffoldFixture(t, repo, overlay)
+	state := filepath.Join(repo, "platform", "gateway-config", "components", "platform-listenerset", "starter-platform", "exposure-state.yaml")
+	if err := os.Remove(state); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-q", "-m", "ListenerSet scaffold without exposure state")
+	if err := Apply(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "exposure-state.yaml") {
+		t.Fatalf("want a refusal for missing exposure state, got %v", err)
+	}
+	if revParse(t, bare, "main") != "" || ranFluxInstall(runner) || status(t, repo) != "" {
+		t.Fatal("the overlay without exposure state reached Git or Flux, or modified the local checkout")
+	}
+
+	writeExposureScaffoldFixture(t, repo, overlay)
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-q", "-m", "qualified ListenerSet scaffold")
+	qualified := revParse(t, repo, "HEAD")
+	if err := Apply(context.Background(), opts); err != nil {
+		t.Fatalf("retry with the qualified overlay: %v", err)
+	}
+	if revParse(t, bare, "main") != qualified || !ranFluxInstall(runner) || status(t, repo) != "" {
+		t.Fatal("the qualified retry did not publish the existing commit and run Flux")
+	}
+	for _, call := range runner.calls {
+		if call.Kind == ports.ScriptAddCluster {
+			t.Fatal("the retry re-scaffolded the existing overlay")
+		}
+	}
+}
+
 // The private checkout could not be removed (it may hold generated secrets):
 // the run stops before flux-install and says so.
 func TestApply_DiscardFailureStopsBeforeFlux(t *testing.T) {

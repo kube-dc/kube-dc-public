@@ -296,6 +296,42 @@ func TestValidatePresetValues_EmptyRequiredValue_Rejected(t *testing.T) {
 	}
 }
 
+func TestValidatePresetRequiredKeys_GatewayNodeNames(t *testing.T) {
+	cases := []struct {
+		name  string
+		nodes string
+		badIP string
+	}{
+		{name: "empty optional value"},
+		{name: "node names", nodes: "rp08-installhost,worker.example.test"},
+		{name: "node IPv4 address", nodes: "10.0.2.2", badIP: "10.0.2.2"},
+		{name: "mixed names and addresses", nodes: "rp08-installhost, 2001:db8::2", badIP: "2001:db8::2"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidatePresetRequiredKeys(&InitOptions{
+				Preset: PresetInternalOnly,
+				Sets: map[string]string{
+					"EXT_NET_INTERFACE":     "eth0",
+					"EXT_NET_VLAN_ID":       "0",
+					"KUBE_OVN_MASTER_NODES": "10.0.2.2",
+					"KUBE_OVN_GW_NODES":     tc.nodes,
+				},
+			})
+			if tc.badIP == "" {
+				if err != nil {
+					t.Fatalf("expected gateway node setting to be accepted, got %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrPresetInvalidValue) || !strings.Contains(err.Error(), "KUBE_OVN_GW_NODES") ||
+				!strings.Contains(err.Error(), tc.badIP) {
+				t.Fatalf("expected an invalid gateway node error naming %q, got %v", tc.badIP, err)
+			}
+		})
+	}
+}
+
 func TestValidatePresetValues_VLANID(t *testing.T) {
 	base := func(extVLAN string) map[string]string {
 		return map[string]string{

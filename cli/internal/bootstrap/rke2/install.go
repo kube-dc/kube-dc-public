@@ -275,9 +275,17 @@ func Install(ctx context.Context, o InstallOptions) (resultErr error) {
 		fmt.Fprintf(out, "[install] detected node IP %s (apiserver advertise-address)\n", ip)
 	}
 
-	env := buildInstallEnv(o)
+	wasActive, err := rke2Active(ctx, o.SSH, o.Host)
+	if err != nil {
+		return fmt.Errorf("rke2 install: probe rke2-server state: %w", err)
+	}
+	if !wasActive && !o.isJoin() {
+		if err := checkHostResolverCIDRs(ctx, o); err != nil {
+			return err
+		}
+	}
 
-	// Plan (always printed).
+	env := buildInstallEnv(o)
 	renderPlan(out, o, env)
 
 	if o.DryRun {
@@ -286,10 +294,6 @@ func Install(ctx context.Context, o InstallOptions) (resultErr error) {
 	}
 
 	// Idempotency: skip when rke2-server is already active unless --force.
-	wasActive, err := rke2Active(ctx, o.SSH, o.Host)
-	if err != nil {
-		return fmt.Errorf("rke2 install: probe rke2-server state: %w", err)
-	}
 	if wasActive && !o.Force {
 		fmt.Fprintf(out, "[install] rke2-server already active on %s — nothing to do (use --force to re-run).\n", o.NodeName)
 		return nil
@@ -398,6 +402,50 @@ func Install(ctx context.Context, o InstallOptions) (resultErr error) {
 		o.NodeName, sshHostArg(o.Host), o.Domain)
 	fmt.Fprintf(out, "[install]       then: kube-dc bootstrap init --name <cluster> --domain %s --ssh-host %s ... --yes\n",
 		o.Domain, sshHostArg(o.Host))
+	return nil
+}
+
+// Include the upstream nameservers when systemd-resolved supplies a localhost stub.
+const readHostResolvers = `if [ -r /etc/resolv.conf ]; then
+    cat /etc/resolv.conf
+    if grep -Eq '^[[:blank:]]*nameserver[[:blank:]]+127\.0\.0\.(53|54)([[:space:]#;]|$)' /etc/resolv.conf && [ -r /run/systemd/resolve/resolv.conf ]; then
+        cat /run/systemd/resolve/resolv.conf
+    fi
+fi`
+
+func checkHostResolverCIDRs(ctx context.Context, o InstallOptions) error {
+	const maxResolverBytes = 8 * 1024
+	ctx, cancel := context.WithTimeout(ctx, maxNodeReadDuration)
+	defer cancel()
+	var output []byte
+	var err error
+	if ssh, ok := o.SSH.(ports.CappedSSHClient); ok {
+		output, err = ssh.RunCapped(ctx, o.Host, readHostResolvers, maxResolverBytes)
+	} else {
+		output, err = o.SSH.Run(ctx, o.Host, readHostResolvers)
+	}
+	if err != nil {
+		return fmt.Errorf("rke2 install: read the host DNS resolvers: %w", err)
+	}
+	if len(output) > maxResolverBytes {
+		return fmt.Errorf("rke2 install: host DNS resolver output exceeds %d bytes", maxResolverBytes)
+	}
+	_, podNetwork, _ := net.ParseCIDR(o.PodCIDR) // Already validated by Install.
+	_, serviceNetwork, _ := net.ParseCIDR(o.ServiceCIDR)
+	for _, line := range strings.Split(string(output), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != "nameserver" {
+			continue
+		}
+		address, _, _ := strings.Cut(fields[1], "%")
+		ip := net.ParseIP(address)
+		if podNetwork.Contains(ip) {
+			return fmt.Errorf("%w: host DNS resolver %s falls inside the pod CIDR %s; set POD_CIDR to a different network", ErrInvalidOption, ip, podNetwork)
+		}
+		if serviceNetwork.Contains(ip) {
+			return fmt.Errorf("%w: host DNS resolver %s falls inside the service CIDR %s; set SVC_CIDR to a different network and choose a CLUSTER_DNS address inside it", ErrInvalidOption, ip, serviceNetwork)
+		}
+	}
 	return nil
 }
 

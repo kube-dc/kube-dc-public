@@ -88,14 +88,18 @@ func LoadTrustedCABundle(path string) (*TrustedCAMaterial, error) {
 	}, nil
 }
 
-func renderTrustedCA(m *TrustedCAMaterial) string {
+func renderTrustedCA(m *TrustedCAMaterial, siteImages bool) string {
 	var indented strings.Builder
 	for _, line := range strings.Split(strings.TrimSuffix(string(m.PEM), "\n"), "\n") {
 		indented.WriteString("    ")
 		indented.WriteString(line)
 		indented.WriteByte('\n')
 	}
-	return `apiVersion: v1
+	var anchor string
+	if siteImages {
+		anchor = "&installation-ca "
+	}
+	platformCA := `apiVersion: v1
 kind: ConfigMap
 metadata:
   name: ` + trustedCAConfigMap + `
@@ -104,14 +108,39 @@ metadata:
     kube-dc.com/system: "true"
     kube-dc.com/system-component: private-ca-trust
 data:
-  ` + trustedCAKey + `: |
+  ` + trustedCAKey + `: ` + anchor + `|
 ` + indented.String()
+	if !siteImages {
+		return platformCA
+	}
+
+	// Keep all three consumers on one PEM scalar. Kustomize expands the List
+	// into individual ConfigMaps when it renders the cluster root.
+	var list strings.Builder
+	list.WriteString(`# Update the anchored CA bundle below to rotate trust for all consumers.
+apiVersion: v1
+kind: List
+items:
+  - `)
+	list.WriteString(strings.ReplaceAll(strings.TrimSuffix(platformCA, "\n"), "\n", "\n    "))
+	list.WriteByte('\n')
+	for _, namespace := range []string{"kube-dc", managedSSHNamespace} {
+		list.WriteString(`  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: ` + managedSSHSiteCAName + `
+      namespace: ` + namespace + `
+    data:
+      ca.crt: *installation-ca
+`)
+	}
+	return list.String()
 }
 
-// WriteTrustedCA persists the one private-CA trust source used by the manager
-// and backend. The manager in turn copies the validated bundle into per-org
-// OpenIDConnect CRs and OpenBao OIDC configuration.
-func WriteTrustedCA(fleetRepo, clusterName string, m *TrustedCAMaterial, out io.Writer) error {
+// WriteTrustedCA persists the installation's private-CA trust source. The
+// manager propagates it to per-Org OIDC and OpenBao. Site image builds also
+// mount the bundle in the builder and in the candidate import namespace.
+func WriteTrustedCA(fleetRepo, clusterName string, m *TrustedCAMaterial, siteImages bool, out io.Writer) error {
 	if m == nil {
 		return nil
 	}
@@ -120,7 +149,7 @@ func WriteTrustedCA(fleetRepo, clusterName string, m *TrustedCAMaterial, out io.
 	}
 	clusterDir := filepath.Join(fleetRepo, "clusters", clusterName)
 	path := filepath.Join(clusterDir, trustedCAFileName)
-	body := renderTrustedCA(m)
+	body := renderTrustedCA(m, siteImages)
 	if existing, err := os.ReadFile(path); err == nil {
 		if string(existing) != body {
 			return fmt.Errorf("trusted-ca: %s already exists with different content; refuse to overwrite trust roots", path)

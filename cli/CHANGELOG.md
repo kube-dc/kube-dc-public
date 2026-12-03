@@ -11,6 +11,13 @@
   - `app delete <app> --yes` deletes an Application with the Deployment, address, scheduled jobs and previews it still owns; the Deployment, Service and autoscaler of a detached app keep running. Its data volume `<app>-data` is kept unless you pass `--delete-volume`, whatever `deletionPolicy.volume` the Application was created with: the command sets the policy to match before it deletes, and its output says whether the volume goes. A volume that is not the app's own (it existed before the app), or that belongs to a detached app, is kept in either case. Registry images are kept. A preview cannot be deleted this way: it goes when its pull request closes or it expires.
 - `bootstrap init` refuses a configuration that lists a front-door address of the external network (`METALLB_FLOATING_IP`, `NODE_EXTERNAL_IP`, `KUBE_API_ARRIVAL_IP`, an internal VIP) in `EGRESS_GLOBAL_ALLOWLIST` and not in `INGRESS_GLOBAL_ALLOWLIST`. With that shape a Project's request reaches the front door and the Project router drops the reply: console, login, kube-api and S3 time out from every Project Pod and VM, and the cloud shell never becomes ready. List the address in both. An address in neither list, or one that `INFRA_ATTACHMENT_ROUTES` covers, is not affected.
 
+## v0.9.28
+
+`kube-dc bootstrap init` selects the v0.9.28 starter by default. Fresh
+installations publish tenant HTTPS hostnames through ListenerSets and enforce
+hostname claims. The shared Gateway keeps login first on port 443. Retrying
+or adopting an installation preserves its existing listener placement.
+
 ## v0.9.26 — 2026-11-19
 
 Installs platform bundle 0.9.25: the default starter is now `oci://ghcr.io/kube-dc/fleet-starter:v0.9.25` (`sha256:9775313bba4bc67949a870a5df72a28c2a66d7c3f0629fe74fdec546cbbfb095`); v0.9.19 and the v0.9.25 prerelease installed bundle 0.9.16 by default. That starter digest was accepted on a clean twelve-host bare-metal installation into a fleet repository on a self-managed GitLab, with a build of this source that differs only in the default bundle version: `bootstrap init` finished with exit 0 and `bootstrap accept` reported `usable`. Everything below is new since v0.9.19; the v0.9.25 prerelease already had all but the first five items.

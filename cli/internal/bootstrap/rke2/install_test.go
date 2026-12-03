@@ -3,6 +3,7 @@ package rke2
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -218,6 +219,104 @@ func TestInstall_DryRun_ProbesButDoesNotMutate(t *testing.T) {
 	}
 	if !ssh.ranAny("ip -4 route get") {
 		t.Error("dry-run should still probe node IP")
+	}
+}
+
+func TestInstall_FreshNetworkProtectsHostDNS(t *testing.T) {
+	tests := []struct {
+		name        string
+		resolvers   string
+		active      string
+		dryRun      bool
+		force       bool
+		wantErr     string
+		wantInstall bool
+	}{
+		{
+			name:      "dry run rejects the resolver at the cluster DNS address",
+			resolvers: "nameserver 10.101.0.11\n",
+			dryRun:    true,
+			wantErr:   "SVC_CIDR",
+		},
+		{
+			name:      "apply rejects an upstream resolver inside pod CIDR",
+			resolvers: "nameserver 127.0.0.53\noptions edns0\nnameserver 10.100.0.4\n",
+			wantErr:   "POD_CIDR",
+		},
+		{
+			name:        "addresses outside cluster networks pass",
+			resolvers:   "nameserver 192.0.2.53\n",
+			wantInstall: true,
+		},
+		{
+			name:      "running installs keep their idempotent skip",
+			resolvers: "nameserver 10.101.0.11\n",
+			active:    "active",
+		},
+		{
+			name:      "dry run on a running install skips the fresh resolver check",
+			resolvers: "nameserver 10.101.0.11\n",
+			active:    "active",
+			dryRun:    true,
+		},
+		{
+			name:      "forced dry run on a running install skips the fresh resolver check",
+			resolvers: "nameserver 10.101.0.11\n",
+			active:    "active",
+			dryRun:    true,
+			force:     true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ssh := &fakeSSH{runs: map[string]string{
+				"cat /etc/resolv.conf":            tt.resolvers,
+				"systemctl is-active rke2-server": tt.active,
+			}}
+			o := baseOpts(ssh)
+			o.NodeIP = "192.0.2.10"
+			o.DryRun = tt.dryRun
+			o.Force = tt.force
+			err := Install(context.Background(), o)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("want a CIDR error mentioning %s, got %v", tt.wantErr, err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if (ssh.putCalls > 0) != tt.wantInstall {
+				t.Fatalf("installer writes = %d, want install = %t", ssh.putCalls, tt.wantInstall)
+			}
+		})
+	}
+}
+
+type resolverProbeSSH struct {
+	*fakeSSH
+	probe func(context.Context) ([]byte, error)
+}
+
+func (s resolverProbeSSH) RunCapped(ctx context.Context, _ ports.SSHHost, _ string, _ int) ([]byte, error) {
+	return s.probe(ctx)
+}
+
+func TestHostResolverProbeHasDeadlineAndRespectsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ssh := resolverProbeSSH{
+		fakeSSH: &fakeSSH{},
+		probe: func(readCtx context.Context) ([]byte, error) {
+			deadline, ok := readCtx.Deadline()
+			if !ok || time.Until(deadline) > maxNodeReadDuration {
+				t.Fatal("resolver probe has no read deadline")
+			}
+			cancel()
+			return nil, readCtx.Err()
+		},
+	}
+	if err := checkHostResolverCIDRs(ctx, baseOpts(ssh)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("resolver probe ignored cancellation: %v", err)
 	}
 }
 

@@ -405,6 +405,7 @@ var ownedPlatformPatchMarkers = []string{
 	paygDBRoleMarker,              // CNPG managed role for the PAYG collector (--payg)
 	s3ListenerMarker,              // https-s3 Gateway listener
 	registryListenerMarker,        // registry-depot Gateway listener
+	projectCIDREndpointMarker,     // Project allocation versus platform endpoints
 }
 
 // patchesListIsLastSpecKey reports whether spec.patches is the last key of

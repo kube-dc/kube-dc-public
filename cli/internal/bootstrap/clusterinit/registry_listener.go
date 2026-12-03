@@ -19,18 +19,13 @@ package clusterinit
 import (
 	"fmt"
 	"io"
-	"path/filepath"
 	"strings"
 )
 
 const registryListenerMarker = "# image-accel: registry-depot Gateway listener (do not duplicate)"
+const registrySetListenerMarker = "# image-accel: registry-depot platform ListenerSet entry (do not duplicate)"
 
-const registryListenerPatchEntry = `    ` + registryListenerMarker + `
-    - target:
-        kind: Gateway
-        name: eg
-        namespace: envoy-gateway-system
-      patch: |
+const registryListenerPatchBody = `      patch: |
         - op: add
           path: /spec/listeners/-
           value:
@@ -53,21 +48,28 @@ const registryListenerPatchEntry = `    ` + registryListenerMarker + `
 // Kustomization. Keeping it here makes registry-depot genuinely optional:
 // clusters without the addon do not carry a listener whose Certificate and
 // Secret can never become ready.
-func ensureRegistryDepotListener(clusterDir string, out io.Writer) error {
-	path := filepath.Join(clusterDir, "platform.yaml")
-	if err := patchFileLines(path, patchPlatformRegistryListener); err != nil {
-		return fmt.Errorf("image-accel: patch platform Gateway listener: %w", err)
+func ensureRegistryDepotListener(clusterDir string, listenerSet bool, out io.Writer) error {
+	path := gatewayKustomizationPath(clusterDir)
+	if err := patchFileLines(path, func(lines []string) ([]string, bool, error) {
+		return patchPlatformRegistryListener(lines, listenerSet)
+	}); err != nil {
+		return fmt.Errorf("image-accel: patch the platform registry listener: %w", err)
 	}
-	fmt.Fprintln(out, "[scaffold] registry-depot Gateway listener wired (https-registry)")
+	kind, _ := platformListenerTarget(listenerSet)
+	fmt.Fprintf(out, "[scaffold] registry-depot listener wired on %s (https-registry)\n", kind)
 	return nil
 }
 
 // patchPlatformRegistryListener composes with an existing spec.patches list
 // instead of assuming it is the last key. This matters when object-storage or
 // single-IP-NAT already added their own platform patches earlier in scaffold.
-func patchPlatformRegistryListener(lines []string) ([]string, bool, error) {
+func patchPlatformRegistryListener(lines []string, listenerSet bool) ([]string, bool, error) {
+	marker := registryListenerMarker
+	if listenerSet {
+		marker = registrySetListenerMarker
+	}
 	for _, line := range lines {
-		if strings.TrimSpace(line) == registryListenerMarker {
+		if strings.TrimSpace(line) == marker {
 			return lines, false, nil
 		}
 	}
@@ -80,7 +82,15 @@ func patchPlatformRegistryListener(lines []string) ([]string, bool, error) {
 		}
 	}
 
-	entry := strings.Split(registryListenerPatchEntry, "\n")
+	kind, name := platformListenerTarget(listenerSet)
+	entry := []string{
+		"    " + marker,
+		"    - target:",
+		"        kind: " + kind,
+		"        name: " + name,
+		"        namespace: envoy-gateway-system",
+	}
+	entry = append(entry, strings.Split(registryListenerPatchBody, "\n")...)
 	if patches >= 0 {
 		// YAML permits a sequence at the same indentation as its key. Match
 		// the existing list indentation, and do not mistake a two-space
