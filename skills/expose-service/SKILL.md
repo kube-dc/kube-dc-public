@@ -110,6 +110,7 @@ new state. Then tell the user the hostname, the state and, unless it is
 | `Waiting` | `Policy` | The client address allow-list is being put in force; no traffic until it is. | Check again in a few minutes; if it stays, the user should contact the platform operator. |
 | `Waiting` | `ListenerSlot` | The platform has no listener for the hostname yet; it retries every minute. | Check again later; if it stays for more than a few minutes, the user should contact the platform operator. |
 | `Waiting` | `WildcardListener` | The platform's shared listener for the domain is not ready yet. | Check again later. |
+| `Waiting` | `CertificateIssuer` | The certificate issuer is unavailable. | Ask the platform operator to check the issuer for this hostname. |
 | `Refused` | `HostnameTaken` | Another Service, organization or the platform holds this hostname or an overlapping wildcard. | Ask the user for another hostname. Do not pick one yourself. |
 | `Refused` | `HostnameLimit` | The organization has used all of its custom hostnames. | Show the count (below). The user removes a custom hostname or asks the operator to raise the limit. |
 | `Refused` | `DomainNotVerified` | The hostname is under no verified domain of the organization. | An organization admin verifies the domain (console **Organization → Domains**). |
@@ -126,14 +127,24 @@ state or a state whose `hostname` is not the name you asked for, means the
 platform cannot record the hostname; it retries every minute, and the user
 should contact the operator if it stays.
 
+### Organization wildcard HTTPS
+
+An organization admin can enable wildcard HTTPS in **Organization → Domains** for a verified zone. For `example.com`, the wildcard covers `shop.example.com` and `api.example.com`. Deeper names such as `blue.shop.example.com` need individual certificates. Serving `example.com` itself requires the separate apex option.
+
+For automatic renewal, publish the CNAME from `status.wholeDomain.challengeRecord` and keep it in DNS. For an uploaded certificate, select a TLS Secret in an organization Project whose certificate names only `*.example.com`. Enabling the apex with uploaded certificates requires a second Secret naming only `example.com`. Never ask for private keys in chat.
+
+When `status.wholeDomain.phase` is `Serving`, set `expose-route: https` and the ordinary `route-hostname` on each covered Service. Leave `tls-secret` and `tls-issuer` unset. Check the Service's `route-state` for `Published`. HTTP/2 can be unavailable while wildcard and individual listeners overlap during migration, which affects gRPC clients. During release, report the blocking Services and additional hostname quota from `status.wholeDomain.remaining` before changing any Service.
+
 ### Custom hostname limit
 
-A custom hostname is any `route-hostname` outside the platform domain. Each
-one counts once toward the organization's limit, whatever its route type and
-Project. Generated hostnames and other names under the platform domain do
-not count. The default limit is 64 per organization; the platform operator
-can set another one. Read it from the Organization before you add a custom
-hostname:
+Individually served custom hostnames consume one quota entry each.
+A serving organization wildcard consumes one entry, plus one if the apex is
+enabled. Services that move onto either shared listener use no individual
+entry. A new covered Service can therefore publish even when all entries are
+in use. Turning off shared coverage may require new entries for the Services
+that move back to individual listeners. The domain reports that number in
+`status.wholeDomain.remaining.additionalCount`. Platform names are exempt.
+The default limit is 64 entries per organization. Read the actual limit:
 
 ```bash
 kubectl get organization {organization} -n {organization} \
@@ -144,11 +155,10 @@ kubectl get organization {organization} -n {organization} \
 `hard` is the limit, `used` the custom hostnames counted; a `hard` without
 `used` means the installation does not count them and no limit applies. If
 the command fails or prints nothing, do not conclude that there is no limit:
-add the name and read the route state. When `used` is `hard`
-or more, tell the user before adding a name: a new custom hostname is refused
-with `HostnameLimit`, and moving a published Service to another custom
-hostname is refused too (the old name keeps serving). Removing a
-`route-hostname`, the exposure or the Service frees its count.
+add the name and read the route state. When an individual hostname needs a
+new entry and none is available, the Service reports `HostnameLimit`. During a
+rename, the current hostname keeps serving. Removing an individually served
+hostname releases its entry once its claim is retired.
 
 ## Dedicated EIP and LoadBalancer
 

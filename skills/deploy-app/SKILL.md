@@ -95,10 +95,10 @@ writing the manifests below:
   organization admin must first verify the domain (console **Organization →
   Domains**, a TXT record). The app then answers only on that domain; tell
   the user its platform hostname stops working. `domain: ""` brings the
-  platform hostname back. The certificate takes 1 to 3 minutes. A domain of
-  the user's own counts toward the organization's custom hostname limit (64
-  by default; `expose-service`, *Custom hostname limit*). At the limit the
-  call still succeeds, but the app's Service reads `Refused` with
+  platform hostname back. The certificate takes 1 to 3 minutes. A custom hostname with an individual listener consumes one quota entry.
+  A serving organization wildcard consumes one entry plus one for an opted-in
+  apex. A Service covered by either listener uses no individual entry. If a
+  new individual entry exceeds the quota, the app's Service reads `Refused` with
   `HostnameLimit` (see *Conditions* below); `rollout_status` and
   `RoutePublished` only say the address is waiting. An existing app's current
   hostname keeps serving.
@@ -110,9 +110,8 @@ writing the manifests below:
   domain becomes the default for new apps when **New apps get…** is ticked
   (new apps get the address once `*.<domain>` points at the platform).
   Suggest this to users who
-  want many apps on their own domain, instead of one record per app. Each
-  app's name under that domain still counts toward the organization's custom
-  hostname limit.
+  want many apps on their own domain, instead of one record per app. Each app uses an individual quota entry until it moves onto a serving
+  organization wildcard or apex listener.
 - Organization default domain: when it is set and `*.<domain>` points at the
   platform, a new public app without `domain` gets `<app>.<domain>` (or
   `<app>-<project>.<domain>` when taken); the result's `domain` field shows
@@ -432,8 +431,8 @@ before anything is stored):
   `keepPreviousWarm`. `public` defaults to `true` (HTTPS on the shared
   gateway, no EIP); `public: false` keeps it in the Project.
 - `run.hostnames`: one custom hostname (DNS must point at the platform
-  first, as for `deploy_app domain`); omitted, the platform address. A
-  custom hostname counts toward the organization's custom hostname limit
+  first, as for `deploy_app domain`); omitted, the platform address. An
+  individually served custom hostname counts toward the organization's limit
   (`expose-service`, *Custom hostname limit*). A list
   of two passes the dry run but stops the platform managing the app
   (`UnsupportedField`; what runs keeps serving) until one is removed. Only
@@ -672,9 +671,10 @@ kubectl get service {app} \
   -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-state}{"\n"}'
 ```
 
-A `route-hostname` outside the platform domain counts toward the
-organization's custom hostname limit; check it first (`expose-service`,
-*Custom hostname limit*).
+An individually served `route-hostname` outside the platform domain uses one
+entry in the organization's custom hostname quota. An app on the organization's
+shared wildcard or apex listener uses the listener's existing entry. See
+`expose-service`, *Custom hostname limit*.
 
 ## Helm applications
 

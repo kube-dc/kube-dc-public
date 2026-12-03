@@ -130,9 +130,9 @@ spec:
   `config.assume_ssl`).
 - A custom domain goes in `run.hostnames: ["{domain}"]`, after its DNS points
   at the platform (a CNAME to the app's platform address). Only one hostname.
-  It counts toward the organization's custom hostname limit (64 by default).
-  Read the count first, and tell the user when `used` is already `hard` or
-  more; an empty answer does not mean there is no limit
+  An individual custom hostname uses one quota entry. A serving organization wildcard uses one entry, plus one for an enabled apex. Services covered by either listener use no individual entry.
+  For a new individual name, check whether a quota entry is available. If
+  the installation returns no count, check the Service's reported state
   (`expose-service`, *Custom hostname limit*):
 
   ```bash
@@ -171,6 +171,8 @@ kubectl get service {app} \
 - `Waiting` (`Certificate`, `Policy`, `ListenerSlot`, `WildcardListener`):
   the platform publishes the address by itself; check again in a few minutes
   and do not recreate anything.
+- `Waiting` with `CertificateIssuer` means the platform operator needs to
+  check the certificate issuer for the hostname.
 - `Refused` (`HostnameTaken`, `HostnameLimit`, `DomainNotVerified`,
   `PlatformName`): the user has to change something, for example another
   domain, a verified domain, or a custom hostname removed elsewhere. See
