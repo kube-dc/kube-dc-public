@@ -671,9 +671,10 @@ kubectl get service {app} \
   -o jsonpath='{.metadata.annotations.service\.nlb\.kube-dc\.com/route-state}{"\n"}'
 ```
 
-A `route-hostname` outside the platform domain counts toward the
-organization's custom hostname limit; check it first (`expose-service`,
-*Custom hostname limit*).
+An individually served `route-hostname` outside the platform domain uses one
+entry in the organization's custom hostname quota. An app on the organization's
+shared wildcard or apex listener uses the listener's existing entry. See
+`expose-service`, *Custom hostname limit*.
 
 ## Helm applications
 
