@@ -110,6 +110,7 @@ new state. Then tell the user the hostname, the state and, unless it is
 | `Waiting` | `Policy` | The client address allow-list is being put in force; no traffic until it is. | Check again in a few minutes; if it stays, the user should contact the platform operator. |
 | `Waiting` | `ListenerSlot` | The platform has no listener for the hostname yet; it retries every minute. | Check again later; if it stays for more than a few minutes, the user should contact the platform operator. |
 | `Waiting` | `WildcardListener` | The platform's shared listener for the domain is not ready yet. | Check again later. |
+| `Waiting` | `CertificateIssuer` | The certificate issuer is unavailable. | Ask the platform operator to check the issuer for this hostname. |
 | `Refused` | `HostnameTaken` | Another Service, organization or the platform holds this hostname or an overlapping wildcard. | Ask the user for another hostname. Do not pick one yourself. |
 | `Refused` | `HostnameLimit` | The organization has used all of its custom hostnames. | Show the count (below). The user removes a custom hostname or asks the operator to raise the limit. |
 | `Refused` | `DomainNotVerified` | The hostname is under no verified domain of the organization. | An organization admin verifies the domain (console **Organization → Domains**). |

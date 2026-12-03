@@ -171,6 +171,8 @@ kubectl get service {app} \
 - `Waiting` (`Certificate`, `Policy`, `ListenerSlot`, `WildcardListener`):
   the platform publishes the address by itself; check again in a few minutes
   and do not recreate anything.
+- `Waiting` with `CertificateIssuer` means the platform operator needs to
+  check the certificate issuer for the hostname.
 - `Refused` (`HostnameTaken`, `HostnameLimit`, `DomainNotVerified`,
   `PlatformName`): the user has to change something, for example another
   domain, a verified domain, or a custom hostname removed elsewhere. See
