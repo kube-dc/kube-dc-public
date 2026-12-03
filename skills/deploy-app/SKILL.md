@@ -95,10 +95,10 @@ writing the manifests below:
   organization admin must first verify the domain (console **Organization →
   Domains**, a TXT record). The app then answers only on that domain; tell
   the user its platform hostname stops working. `domain: ""` brings the
-  platform hostname back. The certificate takes 1 to 3 minutes. A domain of
-  the user's own counts toward the organization's custom hostname limit (64
-  by default; `expose-service`, *Custom hostname limit*). At the limit the
-  call still succeeds, but the app's Service reads `Refused` with
+  platform hostname back. The certificate takes 1 to 3 minutes. A custom hostname with an individual listener consumes one quota entry.
+  A serving organization wildcard consumes one entry plus one for an opted-in
+  apex. A Service covered by either listener uses no individual entry. If a
+  new individual entry exceeds the quota, the app's Service reads `Refused` with
   `HostnameLimit` (see *Conditions* below); `rollout_status` and
   `RoutePublished` only say the address is waiting. An existing app's current
   hostname keeps serving.

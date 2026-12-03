@@ -17,8 +17,8 @@ spec:
     targetPort: 8080
 ---
 # HTTPS with an explicit hostname. Configure DNS for custom domains.
-# A hostname outside the platform domain counts toward the organization's
-# custom hostname limit (Organization status.quotaUsage.customHostnames).
+# Individually served custom hostnames consume one quota entry each. A serving
+# organization wildcard consumes one entry, plus one for an enabled apex.
 # After applying, read service.nlb.kube-dc.com/route-state: Published,
 # Waiting (the platform finishes by itself) or Refused (for example
 # HostnameLimit, HostnameTaken or DomainNotVerified), with a reason.

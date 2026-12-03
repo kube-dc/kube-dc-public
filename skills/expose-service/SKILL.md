@@ -137,12 +137,14 @@ When `status.wholeDomain.phase` is `Serving`, set `expose-route: https` and the 
 
 ### Custom hostname limit
 
-A custom hostname is any `route-hostname` outside the platform domain. Each
-one counts once toward the organization's limit, whatever its route type and
-Project. Generated hostnames and other names under the platform domain do
-not count. The default limit is 64 per organization; the platform operator
-can set another one. Read it from the Organization before you add a custom
-hostname:
+Individually served custom hostnames consume one quota entry each.
+A serving organization wildcard consumes one entry, plus one if the apex is
+enabled. Services that move onto either shared listener use no individual
+entry. A new covered Service can therefore publish even when all entries are
+in use. Turning off shared coverage may require new entries for the Services
+that move back to individual listeners. The domain reports that number in
+`status.wholeDomain.remaining.additionalCount`. Platform names are exempt.
+The default limit is 64 entries per organization. Read the actual limit:
 
 ```bash
 kubectl get organization {organization} -n {organization} \
@@ -153,11 +155,10 @@ kubectl get organization {organization} -n {organization} \
 `hard` is the limit, `used` the custom hostnames counted; a `hard` without
 `used` means the installation does not count them and no limit applies. If
 the command fails or prints nothing, do not conclude that there is no limit:
-add the name and read the route state. When `used` is `hard`
-or more, tell the user before adding a name: a new custom hostname is refused
-with `HostnameLimit`, and moving a published Service to another custom
-hostname is refused too (the old name keeps serving). Removing a
-`route-hostname`, the exposure or the Service frees its count.
+add the name and read the route state. When an individual hostname needs a
+new entry and none is available, the Service reports `HostnameLimit`. During a
+rename, the current hostname keeps serving. Removing an individually served
+hostname releases its entry once its claim is retired.
 
 ## Dedicated EIP and LoadBalancer
 
