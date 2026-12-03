@@ -126,6 +126,14 @@ state or a state whose `hostname` is not the name you asked for, means the
 platform cannot record the hostname; it retries every minute, and the user
 should contact the operator if it stays.
 
+### Organization wildcard HTTPS
+
+An organization admin can enable wildcard HTTPS in **Organization → Domains** for a verified zone. For `example.com`, the wildcard covers `shop.example.com` and `api.example.com`. Deeper names such as `blue.shop.example.com` need individual certificates. Serving `example.com` itself requires the separate apex option.
+
+For automatic renewal, publish the CNAME from `status.wholeDomain.challengeRecord` and keep it in DNS. For an uploaded certificate, select a TLS Secret in an organization Project whose certificate names only `*.example.com`. Enabling the apex with uploaded certificates requires a second Secret naming only `example.com`. Never ask for private keys in chat.
+
+When `status.wholeDomain.phase` is `Serving`, set `expose-route: https` and the ordinary `route-hostname` on each covered Service. Leave `tls-secret` and `tls-issuer` unset. Check the Service's `route-state` for `Published`. HTTP/2 can be unavailable while wildcard and individual listeners overlap during migration, which affects gRPC clients. During release, report the blocking Services and additional hostname quota from `status.wholeDomain.remaining` before changing any Service.
+
 ### Custom hostname limit
 
 A custom hostname is any `route-hostname` outside the platform domain. Each
