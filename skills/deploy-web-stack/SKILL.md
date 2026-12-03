@@ -131,8 +131,8 @@ spec:
 - A custom domain goes in `run.hostnames: ["{domain}"]`, after its DNS points
   at the platform (a CNAME to the app's platform address). Only one hostname.
   An individual custom hostname uses one quota entry. A serving organization wildcard uses one entry, plus one for an enabled apex. Services covered by either listener use no individual entry.
-  Read the count first, and tell the user when `used` is already `hard` or
-  more; an empty answer does not mean there is no limit
+  For a new individual name, check whether a quota entry is available. If
+  the installation returns no count, check the Service's reported state
   (`expose-service`, *Custom hostname limit*):
 
   ```bash

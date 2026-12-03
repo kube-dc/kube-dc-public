@@ -110,9 +110,8 @@ writing the manifests below:
   domain becomes the default for new apps when **New apps get…** is ticked
   (new apps get the address once `*.<domain>` points at the platform).
   Suggest this to users who
-  want many apps on their own domain, instead of one record per app. Each
-  app's name under that domain still counts toward the organization's custom
-  hostname limit.
+  want many apps on their own domain, instead of one record per app. Each app uses an individual quota entry until it moves onto a serving
+  organization wildcard or apex listener.
 - Organization default domain: when it is set and `*.<domain>` points at the
   platform, a new public app without `domain` gets `<app>.<domain>` (or
   `<app>-<project>.<domain>` when taken); the result's `domain` field shows
@@ -432,8 +431,8 @@ before anything is stored):
   `keepPreviousWarm`. `public` defaults to `true` (HTTPS on the shared
   gateway, no EIP); `public: false` keeps it in the Project.
 - `run.hostnames`: one custom hostname (DNS must point at the platform
-  first, as for `deploy_app domain`); omitted, the platform address. A
-  custom hostname counts toward the organization's custom hostname limit
+  first, as for `deploy_app domain`); omitted, the platform address. An
+  individually served custom hostname counts toward the organization's limit
   (`expose-service`, *Custom hostname limit*). A list
   of two passes the dry run but stops the platform managing the app
   (`UnsupportedField`; what runs keeps serving) until one is removed. Only
