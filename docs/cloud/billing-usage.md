@@ -21,6 +21,18 @@ from some sources can arrive later. The preview remains an incomplete subtotal. 
 the account's billing dates, coverage rules and adjustments.
 A missing observation is unknown, not a zero-cost interval.
 
+### How usage is charged
+
+Usage is charged by the hour. For each product, your Organization's usage in
+one UTC hour is charged only when that hour's measurements are complete. A
+missing measurement is never estimated. When your provider applies the
+free-hour rule, the whole hour of that product is free, and the statement
+lists it as a free hour with its reason. A free hour is never charged later.
+
+After a month ends, your provider waits a short completeness cutoff, then
+prepares the statement and issues the invoice. With automatic billing, the
+invoice is charged to your saved payment method.
+
 An estimate is not an invoice. **Measuring only — not charged** means billing
 is still in observation mode. A total marked **≥** includes only observed
 intervals; gaps are unknown. **Measured, not priced** means that quantity has

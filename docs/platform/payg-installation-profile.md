@@ -6,6 +6,9 @@ provides, then enable organizations and approved statement export. This is an
 operator setup procedure; ordinary collection and subsequent month processing
 run automatically after setup.
 
+For what each component does once it runs, read
+[How PAYG metering and billing works](payg-architecture.md).
+
 ## Before you begin
 
 Use a matched CLI, Fleet starter and complete PAYG image release. Every PAYG
@@ -66,7 +69,8 @@ installs it; keep unneeded sources unselected.
 | --- | --- | --- |
 | Core usage, estimate API and statements | `platform/payg` | `--payg`, installation identity, database/TLS, resource products, rate card and organization policy |
 | Automatic source preparation and proof | `platform/payg/components/continuous-source-hours`, `continuous-native-hours`, `selected-hour-proofs`, `shared-evidence` | Installation-owned active source manifest and compatible worker pins |
-| Automatic monthly settlement | `platform/payg/components/settlement-automation` | Standing authorization, cutoff, start month, and configured source continuation |
+| Automatic monthly settlement | `platform/payg/components/settlement-automation` and `settlement-worker` | Configure standing authorization, cutoff, start month and source continuation. Pin both deployments to the same `PAYG_RECEIVER_IMAGE` digest. The worker uses a separate database pool and resumes committed work after a restart. |
+| Automatic Stripe invoicing | `platform/payg/components/automatic-stripe-issuance` | Enable Stripe export and automatic enrollment. Set `PAYG_EXPORT_AUTO_ISSUE_FROM` to the first authorized prospective billing period. Use test mode to verify an approved statement reaches the correct customer before enabling live issuance. |
 | Stock log and metric charges | `platform/payg/components/stock-telemetry-shadow` | Stock Loki/Mimir source identity, exact topology, namespace attribution and qualified v2 pricing terms |
 | Object and platform backup capacity | `platform/payg-rgw`, `platform/payg-backup`, `platform/payg/components/object-uid-census` | Local RGW store identity, census scope, customer/platform allocation, source manifest and backup registrations |
 | Ceph block and retained storage | `platform/payg-rbd` | Local Ceph identity, storage classes, payer bindings and activated RBD source contract |

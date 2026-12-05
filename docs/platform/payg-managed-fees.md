@@ -124,6 +124,12 @@ PAYG_FEE_PAYABLE_ENROLLMENT=sha256:<activated enrollment digest>
 PAYG_FEE_PAYABLE_SUSPEND=false
 ```
 
+If the installation selects the `continuous-native-hours` component, keep
+`PAYG_FEE_PAYABLE_SUSPEND=true`. That component's combined payable projector
+projects fee hours together with storage hours, and running both projectors
+duplicates expensive audits. See
+[How PAYG metering and billing works](payg-architecture.md#five-minute-source-evidence).
+
 Enable automatic writer renewal after the root is activated:
 
 ```text

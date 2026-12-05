@@ -11,6 +11,9 @@ For the source bundles, preflight, and statement workflow, use
 [the billable installation profile](payg-installation-profile.md). The base
 `--payg` scaffold alone does not select every source or enable customer charges.
 
+To learn how usage is sampled, proven hour by hour, settled and invoiced, read
+[How PAYG metering and billing works](payg-architecture.md).
+
 ## Billing provider rule
 
 PAYG runs only on an installation that bills through Kube-DC. Set the billing
@@ -146,6 +149,15 @@ kubectl -n monitoring logs deploy/kube-dc-metering | grep -E 'schema migrated|bi
 On a running installation, `GET /api/system/features` reports `"payg": true`
 or `"payg": false`.
 
+With the `settlement-worker` component, monthly settlement runs in its own
+Deployment, `kube-dc-settlement-worker`, instead of in the collector. Check
+that both Deployments are Ready and use the same receiver image digest:
+
+```bash
+kubectl -n monitoring get deploy kube-dc-metering kube-dc-settlement-worker \
+  -o custom-columns=NAME:.metadata.name,READY:.status.readyReplicas,IMAGE:.spec.template.spec.containers[0].image
+```
+
 ## What the switch controls
 
 The chart value `billing.payg.enabled` controls these parts of the platform:
@@ -237,6 +249,14 @@ billing.service.url is set: set billing.payg.enabled explicitly — true to keep
 
 Set `billing.payg.enabled: true` to keep PAYG as it was, or `false` to turn it
 off. With `false`, the chart ignores the `billing.service` values.
+
+## Exclude internal accounts from payment notices
+
+To keep an internal organization out of tenant-console payment reminders, set
+`PAYG_PAYMENT_ATTENTION_EXEMPT_ORG_UIDS` in the chart's `backend.extraEnv`.
+Use a comma-separated list of immutable Organization UIDs. An empty value
+enables notices for all eligible organizations. Stripe continues to collect
+issued invoices according to their collection settings.
 
 ## Turn PAYG off
 

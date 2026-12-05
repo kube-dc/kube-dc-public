@@ -125,6 +125,7 @@ const sidebars: SidebarsConfig = {
         'fleet-alert-notifications',
         'upgrading-management-cluster',
         'billing-plans-configuration',
+        'payg-architecture',
         'payg-billing',
         'payg-installation-profile',
         'payg-managed-fees',
