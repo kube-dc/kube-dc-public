@@ -34,9 +34,12 @@ These rules hold for every product and every source:
 - **Unknown is never zero.** A missed sample is a recorded gap, not zero usage.
   A gap makes the affected meter-hour free. It never becomes a guessed
   quantity.
-- **Errors are not gaps.** Contradictory ownership, corrupt evidence, an
-  unpriced product or an invalid source authority stop the statement. They are
-  never turned into free hours or zero usage.
+- **Errors are not gaps.** Corrupt evidence, contradictions that no
+  documented rule explains, an unpriced product or an invalid source authority
+  stop the statement. They are never turned into free hours or zero usage.
+  The few known, harmless disagreements, such as a bucket created between two
+  reads of the same boundary, have a written rule that makes the hour free
+  for every tenant. They are listed under each source below.
 - **Nothing is rewritten.** Usage rows, rate-card revisions, sealed decisions,
   finalized statements and approvals are immutable. A correction is a new,
   typed record.
@@ -156,6 +159,13 @@ reconfiguration. The projector attempts at most one expensive hour per
 physical store in each pass. Hours that are already projected are skipped, so
 a retry is safe and an older hour catches up on the next pass.
 
+The projector also spends part of each pass on **recovery**. It walks the
+older hours of every open period that still lack a projection or a free-hour
+decision, in rotation, and gives the hour where a statement is waiting a
+regular extra turn. An hour that failed because evidence arrived late, or
+because a later release learned to classify it, is picked up again without
+operator action.
+
 An hour is proven only when all thirteen boundaries are present and every
 quantity has a reconciled payer. A missing, late or conflicting sample leaves
 the hour incomplete.
@@ -177,6 +187,20 @@ attributed to its payer.
 An image without a payer is an **unattributed gap**. That image is charged to
 nobody, and the rest of the hour is billed. For every hour, the observed
 capacity equals paid plus platform plus pending plus unattributed capacity.
+The payable projector reports unattributed capacity in three classes:
+
+| Class | Typical images | Charged today |
+| --- | --- | --- |
+| No claim | Images with no PersistentVolume, mostly the RBD images behind `VolumeSnapshot` objects (`csi-snap-*`), and orphaned images | No. Customer snapshots are not billed yet. |
+| Catalog | Golden images and their volumes in the platform image catalog namespaces | No. This is platform cost. |
+| Unpaid claim | A claimed volume whose Project or Organization has no payer for the hour | No, until the payer is resolved. |
+
+A **measurement gap** is different: the capture missed a five-minute
+boundary, so the RBD meter-hour cannot be proven and is free for every
+tenant. A boundary sample is shared by two hours (it ends one and starts the
+next), so one missed capture can free up to two hours. Gaps are expected to be
+rare. A steady stream of them means the capture Job is failing or starting
+late; read its logs.
 
 ### Object storage and backups
 
@@ -197,6 +221,26 @@ service is deleted.
 previous sampled hour and writes a non-billable preview. The payable projector
 writes the charged quantities.
 
+When an object-storage hour cannot be certified, the projector classifies it
+automatically. These outcomes make the hour free for every tenant of the
+store. Each one is recorded with its evidence, and the statement shows its
+reason:
+
+| Reason on the statement | When |
+| --- | --- |
+| S3/archive sample coverage incomplete | A boundary capture or an ownership witness is missing. |
+| S3/archive ownership unverifiable under the automatic exclusion policy | A bucket's owner changed or became unknown inside the hour, for example while a Project was deleted. |
+| S3/archive bucket population changed inside the hour | A bucket was created or deleted between the RGW census read and the S3 inventory read of the same boundary, so the two disagree on whether it exists. The record names the buckets. |
+| owner-approved unprojected source hour | The S3 inventory itself reported an unstable bucket population while it listed. The worker records this exclusion automatically, as actor `kube-dc:automatic-s3-population-change.v1`. An operator's explicit exclusion of any source hour shows the same reason with its own decision digest. |
+
+Population changes are accepted only when they look like a real create or
+delete: each source's view of the bucket is one unbroken run inside the hour
+and the two differ at one boundary, or one source saw a short-lived bucket
+once and the other never did. A bucket that one source drops for a boundary in
+the middle of its life, or reports for several boundaries while the other never
+does, is a contradiction. That hour stays blocked until an operator decides
+it, and is never freed or charged by guesswork.
+
 ### Managed-service and Kubernetes fees
 
 A managed service carries one fixed management fee, prorated by service-time.
@@ -210,6 +254,11 @@ captures, a baseline from before the hour, and a fee enrollment that was
 activated before the hour started. The enrollment pins the writers it trusts.
 When a release replaces the writers, the writer-renewal CronJob activates a
 successor at the next whole hour, and the hours in between are free.
+
+The hour in which the old writer hands its records to the new one is free as
+well. It is closed by the next census in which the successor writer is stable,
+so it never waits for another restart. A fee record written while a census is
+still reading belongs to that census window and does not break the chain.
 
 For setup, read [managed-service fees](payg-managed-fees.md).
 
@@ -519,6 +568,25 @@ paths duplicates expensive audits.
 - **Durability.** Plan WAL retention and backups for the evidence volume. See
   [Prepare database durability](payg-installation-profile.md#prepare-database-durability-and-backup-capacity).
 
+## Alerts
+
+The `payg-alerts` component installs Loki alert rules in the platform alert
+tenant (`PAYG_ALERT_LOKI_TENANT`). They read the summaries that the payable
+projector, the settlement worker and the metering receiver print, and send
+them through the installation's Alertmanager. None of them means a tenant
+workload is affected.
+
+| Alert | Severity | Meaning | What to do |
+| --- | --- | --- | --- |
+| `PaygStatementPreparationBehind` | warning | An open statement is 12 or more hours behind its latest eligible billing hour. One source hour is neither paid nor free. Usage is still recorded. | Find the hour and its reason in the settlement worker log (see [A statement is behind](#a-statement-is-behind)). Most holds clear by themselves after the cause is fixed. |
+| `PaygRBDHoursBlocked` | critical | Closed Ceph hours in the last 24 hours have neither a projection nor a free-hour decision. | Inspect the `kube-dc-rbd-census` and `kube-dc-s3-payable-evidence` Jobs for the affected hours. |
+| `PaygRBDUnpaidClaimUnattributed` | critical | Claimed volumes have no payer and no catalog match. Other volumes are still billed. | Check the volume's Namespace, Project and Organization chain. |
+| `PaygRBDMeasurementGap` | warning | Some Ceph hours are free because a five-minute capture was missed. | Expected occasionally. If it repeats, check that `kube-dc-rbd-census` Jobs finish within their minute. |
+| `PaygRBDCatalogClaimsUnattributed` | warning | Platform catalog images (golden images) hold capacity that no customer pays for. | Informational: this is platform cost. |
+| `PaygRBDUnattributedCapacity` | warning | For 24 hours, Ceph has held images with no volume claim, mostly customer `VolumeSnapshot` images. They are charged to nobody. | Check for orphaned images and snapshots. Customer snapshots are not billed yet, so a steady value is expected while tenants keep snapshots. |
+| `PaygRBDLevelsMissing` | warning | The projector printed no readable RBD report for 30 minutes. | Inspect `kube-dc-s3-payable-evidence` Jobs. |
+| `PaygAutomaticInvoiceOverdue` | warning | An automatic invoice is still pending a day after its settlement cutoff. | Check the exporter logs in `kube-dc-metering` and the Stripe account. |
+
 ## Operate and troubleshoot
 
 | Check | How |
@@ -527,6 +595,7 @@ paths duplicates expensive audits.
 | Billing API is serving | The receiver logged `billing schema migrated` and `billing API serving`. `GET /api/system/features` reports `"payg": true`. |
 | Settlement is progressing | **Settlement periods** shows current periods as `open` and past periods moving to `finalized` after the cutoff. |
 | Source hours are proven | Recent hour proof and payable projector Jobs complete. A successful Job is not a complete statement; read its summary. |
+| No statement is held | `PaygStatementPreparationBehind` is not firing. The worker log line `settlement schedule ...` shows a small `batchPreparationLagHours`. |
 
 Common situations:
 
@@ -540,6 +609,40 @@ Common situations:
   Never delete evidence to unblock a period.
 - **A Services release changed the fee writers.** The writer-renewal job
   activates a successor at the next whole hour. Hours before it are free.
+- **A Project with buckets was deleted.** The hour in which its buckets and
+  claims disappeared is usually free for object storage, with one of the
+  automatic reasons above. No action is needed.
+
+### A statement is behind
+
+Preparation of each open period stops at its first hour that is neither paid
+nor free (the **frontier**). The worker keeps preparing the latest hours and
+retries the frontier once per UTC hour, so a held period looks quiet most of
+the time. The period's last error shows the most recent pass, not
+necessarily the frontier.
+
+To find the reason, read the settlement worker log over at least one hour:
+
+```bash
+kubectl -n monitoring logs deploy/kube-dc-settlement-worker --since=2h \
+  | grep -o 'failed="map\[[^"]*' | sort | uniq -c
+```
+
+Each entry names `<account>/<period>` and the refusal, for example
+`prepare source s3.inventory at 2026-12-02T22:00:00Z: ... missing hours`.
+Refusals for the last two closed hours are normal, because those hours are
+still being projected. The oldest hour that keeps reappearing is the
+frontier. Its source and hour lead to the evidence:
+
+- **The hour's evidence arrives later or a fix ships.** Recovery revisits the
+  hour on its own, and the frontier moves on the next retry.
+- **The evidence is contradictory and no rule applies,** for example both
+  storage collectors were down and disagree about the little they saw. The
+  hour needs an explicit, audited decision to exclude it, made by the
+  billing owner. Never delete or edit evidence to move a frontier.
+- **The cutoff has passed.** Evidence prepared after the completeness cutoff
+  no longer counts for that period. Extend the cutoff before it passes if a
+  fix is under way.
 - **Billing must stop.** Suspend the CronJobs through their configuration
   switches and let running Jobs finish. Suspending a Flux Kustomization does
   not suspend CronJobs that it already installed. Keep the database and
