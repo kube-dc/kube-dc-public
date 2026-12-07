@@ -33,6 +33,7 @@ runners, that family has one plan, `github-runner-preview`.
 | RabbitMQ | `rabbitmq` | `rabbitmq-development`, `rabbitmq-production` |
 | OpenSearch | `opensearch` | `opensearch-development`, `opensearch-production` |
 | GitHub Actions runners, where your provider offers them | `github-runner` | `github-runner-preview` |
+| Forgejo, where your provider offers it | `forgejo` | `forgejo-basic` |
 
 The standard shared plans use `tenant-native`. It publishes the service
 as internal Services inside your Project's network. Workloads in the same

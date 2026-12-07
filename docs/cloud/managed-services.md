@@ -45,6 +45,7 @@ The following families have guides. These examples do not define the complete ca
 | [OpenSearch](managed-services-opensearch.md) | Application search indexes | Verified snapshots of application indexes. Restore creates a new service |
 | [GitHub Actions runners](managed-services-github-runners.md) | Ephemeral CI workers and Dockerfile builds | GitHub keeps workflow history and artifacts; workspaces are temporary |
 | [Container registry](managed-services-registry.md) | Private images; CI pushes with keyless sign-in | None: images are rebuildable build artifacts |
+| [Forgejo](managed-services-forgejo.md) | Git forge for private repositories | On-demand dumps to a volume beside the service. No scheduled backups; restore is manual |
 
 Read the published plan before you select a service.
 Check its capacity, topology, operations, backup policy, and support responsibilities.

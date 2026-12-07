@@ -16,6 +16,7 @@ Check what the service protects before you choose a recovery method:
 | [Kafka](managed-services-kafka.md#backups) | Metadata export | Does not back up messages or provide database-style restore |
 | [RabbitMQ](managed-services-rabbitmq.md#back-up-and-restore-definitions) | Supported application definitions; queued messages are excluded | Restore definitions into another service on the same plan, with fresh credentials |
 | [GitHub Actions runners](managed-services-github-runners.md) | No persistent worker workspace backup | GitHub retains workflow history and artifacts |
+| [Forgejo](managed-services-forgejo.md#backups) | On-demand dump of the repositories and the database, kept on a volume in the Project | No restore operation; unpack a dump by hand |
 
 Scheduled backup settings belong to the family guide and the published plan.
 Replication and high availability do not replace backups.
