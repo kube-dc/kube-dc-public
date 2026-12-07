@@ -631,3 +631,9 @@ article img.screenshot-full {
     box-shadow: none !important;
   }
 }
+
+/* Short tutorials: their screenshots are tall phone-sized captures, so keep them
+   narrow instead of letting them fill the column. */
+.tutorial-page article img {
+  max-width: 320px;
+}

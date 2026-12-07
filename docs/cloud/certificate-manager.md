@@ -58,6 +58,16 @@ default. Public certificates have no default domain allowance: an Organization
 admin must add the exact name or wildcard to
 `Organization.spec.security.certificateDomains` before you request it.
 
+If your installation enforces verified domains, each new public DNS name must
+also fall under a domain your Organization has verified.
+The platform base domain and its subdomains are reserved. You can renew a
+public name that Kube-DC previously issued to this ManagedCertificate.
+Another Organization's whole-domain reservation blocks new public names even
+when verification is optional. If any requested name is refused, check the
+ManagedCertificate's Ready condition. Existing approved names keep serving.
+Removing a name allows another Organization to reserve its domain after the
+last public certificate issued for that name expires.
+
 The controller creates and owns a `cert-manager` `Certificate` under
 the hood, fulfills the request, and writes `tls.crt` + `tls.key` into
 the `Secret` named by `targetSecretName`. Your workloads mount that

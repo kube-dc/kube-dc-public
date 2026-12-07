@@ -111,6 +111,14 @@ The manager mount then supplies the same validated bundle to every
 `OpenIDConnect.spec.caBundle` and to OpenBao `oidc_discovery_ca_pem`; the
 backend consumes `ca.pem` through `NODE_EXTRA_CA_CERTS`.
 
+When the installation builds its own Managed SSH images, `trusted-ca.yaml`
+also supplies the `vm-ssh-site-ca` ConfigMaps used by the image builder and CDI.
+To rotate trust, edit the anchored PEM bundle in that file. Flux renders the
+same bundle for all three ConfigMaps. If you switch the site builder to public
+CA trust, remove `VM_SSH_SITE_CERT_CONFIGMAP` from `vm-ssh-site-images.yaml`
+and remove the two `vm-ssh-site-ca` ConfigMaps from the trust manifest. Keep
+the platform ConfigMap as long as other services still use private trust.
+
 For an existing cluster created before this installer input, the equivalent
 day-2 migration is to commit that ConfigMap and the three env keys
 `MANAGER_TRUSTED_CA_CONFIGMAP=kube-dc-private-ca`,

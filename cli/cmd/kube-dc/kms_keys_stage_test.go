@@ -111,8 +111,7 @@ func TestStageKMSKeysNativeMatchesBackend(t *testing.T) {
 	}
 	t.Logf("native list/create/describe/delete on %s: %d keys, same as the backend route", ns, len(n))
 
-	// Certificates and credential policies take the same path; their lists
-	// must equal the backend's.
+	// Certificates take the same path; their list must equal the backend's.
 	certs, err := scope.certificates(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -131,25 +130,7 @@ func TestStageKMSKeysNativeMatchesBackend(t *testing.T) {
 	if !reflect.DeepEqual(nc, lc) {
 		t.Errorf("certificate lists differ:\nnative  %+v\nbackend %+v", nc, lc)
 	}
-	creds, err := scope.credentialPolicies(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := creds.(nativeCredentialPolicies); !ok {
-		t.Fatalf("credential policies: %T was chosen", creds)
-	}
-	np, err := creds.List(ctx, ns)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lp, err := legacyCredentialPolicies{bc}.List(ctx, ns)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(np, lp) {
-		t.Errorf("credential policy lists differ:\nnative  %+v\nbackend %+v", np, lp)
-	}
-	t.Logf("certificates (%d) and credential policies (%d) native, same as the backend route", len(nc.Items), len(np.Items))
+	t.Logf("certificates (%d) native, same as the backend route", len(nc.Items))
 
 	// Typed KMS operations, where served: each path decrypts what the other
 	// encrypted. The key is retained until provisioned, then scheduled.

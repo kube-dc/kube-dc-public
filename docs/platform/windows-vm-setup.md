@@ -10,18 +10,19 @@ when you cannot run the automated bake.
 ## The QEMU guest agent is REQUIRED (not optional)
 
 Install `qemu-guest-agent` in the golden **before** sysprep/export, and verify it
-after: KubeVirt injects the Project's SSH public key *through* the agent and reads
-`guestOSInfo` from it. A golden without a running agent still boots and serves
-RDP, but **Project key injection silently does nothing**.
+after. KubeVirt uses the agent to read `guestOSInfo` and synchronize the per-VM
+console password. Cloudbase-Init reads SSH public keys from the NoCloud disk.
 
 In the commands below, replace `<backing-namespace>` with the generated `<organization>-<project>` namespace for the operator Project used to build and validate the image.
 
-Verify before publishing (must print `AgentConnected ... True`):
+Before publishing, validate the restored golden in the project namespace.
 
 ```sh
-./hack/windows/automated/validate-clone.sh <backing-namespace>
-# PHASE 1 proves Windows booted (RDP), PHASE 2 proves the agent is live.
+./hack/windows/automated/validate-clone.sh <backing-namespace> <block-snapshot-name>
 ```
+
+A passing gate reports key-based SSH and an authenticated RDP desktop. To
+qualify a Filesystem snapshot, set `EXPECTED_VOLUME_MODE=Filesystem` explicitly.
 
 ## Licensing model: bring your own license
 

@@ -13,14 +13,14 @@ Set up an installation in this order: check the prerequisites, build the guest i
 | HTTPS hostnames recorded as hostname claims | On an installation where nothing is exposed over HTTPS yet, the manager adopts claims by itself. Set `EXPOSURE_MIN_MANAGER=v0.9.26` in the cluster's Fleet configuration so the Fleet checks accept the manager version. An installation whose earlier manager already exposed HTTPS services completes the hostname claims migration of its release before it takes a managed SSH manager. |
 | OpenBao and the Console API enabled, with one backend API replica and autoscaling disabled | The chart refuses `backend.vmSSH.enabled` without them. |
 | Block and ReadWriteMany VM storage with a retained snapshot class | The built-in Ceph profile uses `rbd-vm` and `rbd-vm-golden`. For an external CSI backend, see step 2 of the next section. |
-| KubeVirt KVM nodes and the OS image mirror (`cdi-os-mirror`, from image acceleration with object storage) | `kubectl get nodes -o custom-columns=N:.metadata.name,KVM:.status.allocatable.devices\.kubevirt\.io/kvm` shows KVM capacity, and the `cdi-os-images` bucket exists in `kube-dc`. The image build stores its disks in that bucket, about 3.5 GiB for each build of the six families, within `SYSTEM_QUOTA_CDI_OS_IMAGES`. |
+| KubeVirt KVM nodes and the OS image mirror (`cdi-os-mirror`, from image acceleration with object storage) | `kubectl get nodes -o custom-columns=N:.metadata.name,KVM:.status.allocatable.devices\.kubevirt\.io/kvm` shows KVM capacity, and the `cdi-os-images` bucket exists in `kube-dc`. The image build stores its disks in that bucket, about 3.4 GiB for each build of the six families, within `SYSTEM_QUOTA_CDI_OS_IMAGES`. [Where each build is stored](managed-ssh-image-storage.md) |
 | HTTPS access from the CDI importer to the disk URLs | The build serves its disks at `https://<S3_HOSTNAME>/cdi-os-images/...`; for a Fleet-selected release, the release's host. The first build or import confirms it. |
 | x86-64-v3 CPUs on every KVM node, for AlmaLinux 10 | The node labels `cpu-feature.node.kubevirt.io/avx2`, `bmi2`, `fma` and `movbe` are `true`. Without them, leave AlmaLinux 10 out of the release you select. |
 | A verified HTTPS path from guests to the backend origin | The guest enrolls through `ephemeralCreateOrigin`. For a private endpoint, put the issuing CA (PEM) in `backend.vmSSH.ephemeralCreateCABundle`. |
 
 ## Prepare the guest images
 
-Each installation builds its own managed SSH images. The default way is a daily job on the installation. It downloads pinned vendor images of Debian 12, Debian 13, Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 10 and Fedora 45, installs the managed SSH agent of your Kube-DC release, and seals the disks. Each disk must boot two clones under KVM and pass enrollment and logins before the job publishes it. Fedora and AlmaLinux guests run the agent with SELinux enforcing. The job then imports each disk as a Block/ReadWriteMany golden image with a retained snapshot and selects the set for the Project image catalog. New VMs start from copy-on-write clones of those snapshots. A generic catalog image or a successful OS boot alone does not establish support. [How the images reach a VM](managed-ssh-image-flow.md)
+Each installation builds its own managed SSH images. The default way is a daily job on the installation. It downloads pinned vendor images of Debian 12, Debian 13, Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 10 and Fedora 45, installs the managed SSH agent of your Kube-DC release, and seals the disks. The baker boots two clones under KVM. Its managed-login test gives a clone a larger disk and checks that both the root partition and its mounted filesystem grow. It also opens a named SSH session and writes a temporary file in the user's home directory. A failed check prevents publication of that image. Fedora and AlmaLinux guests run the agent with SELinux enforcing. The job then imports each disk as a Block/ReadWriteMany golden image with a retained snapshot and selects the set for the Project image catalog. New VMs start from copy-on-write clones of those snapshots. A generic catalog image or a successful OS boot alone does not establish support. [How the images reach a VM](managed-ssh-image-flow.md)
 
 1. Choose the storage profile. The built-in Ceph profile uses `rbd-vm` and the `rbd-vm-golden` snapshot class. For an external CSI backend, configure all four `VM_PREPARED_*` settings, including the Flux Kustomization that supplies the classes. Verify Block/ReadWriteMany restore, `Immediate` binding, `Delete` volume reclaim, and `Retain` snapshot deletion on that driver. Qualify live migration separately if you intend to offer it. [External CSI profile and qualification](vm-storage-tiers.md#use-a-qualified-external-csi-class)
 2. On a fresh install, run your normal `kube-dc bootstrap init` with `--dry-run`. With the default `--managed-ssh-images=auto`, the plan adds `vm-ssh-site-images.yaml` and `vm-ssh-managed-goldens` when the installation has KubeVirt, the storage profile and image acceleration with object storage. `--managed-ssh-images=on` fails instead of skipping them, and `--managed-ssh-images=off` leaves them out. When the registry depot is installed, the job also pushes each image there as a ContainerDisk. [Installation guide](installation-guide.md)
@@ -47,10 +47,48 @@ Instead of building images, an installation can select a reviewed `managed-ssh-i
 
 ## Configure identity
 
-Do these steps before you enable managed SSH. They need administrator access to Keycloak and OpenBao, and two new Secrets. Never reuse another installation's tokens, epoch, client or launcher audience.
+Check these before you enable managed SSH. The installation creates the journal identity and the directory reader itself; only the OpenBao policy refresh needs administrator access. Never reuse another installation's journal Secret, client or launcher audience.
 
-1. **Membership journal.** Run Keycloak with the Kube-DC VM SSH journal provider, on every replica that accepts writes for a pilot realm. For Keycloak 26.8.0, use the published image `docker.io/shalb/keycloak:26.8.0-vmssh-journal.1@sha256:792353e5e0ac4445e666675f634f28b9f152ba2f947996cc767ec6a3c2d86337` (amd64): the Kube-DC Keycloak 26.8.0 image with the provider at `/opt/keycloak/providers/kubedc-vmssh-journal.jar` (SHA-256 `a1122f0e5784c2f46b392e0340a2d052865b1a373847c03a0d251719f09fa98c`). Set it as the Keycloak image only on an installation that enables managed SSH: it refuses to start without the journal settings below. For another Keycloak version, the provider must be built and qualified for that exact image. The journal also needs Keycloak server workflows disabled (`KC_FEATURES_DISABLED=workflows`); check that no realm uses them. Set `VMSSH_JOURNAL_REALMS` to the pilot Organization realms, `VMSSH_JOURNAL_EPOCH` to a new random value of 32 lowercase hexadecimal digits that you never change afterwards, and `VMSSH_JOURNAL_TOKEN` from a Secret. When the realms sign in through the platform SSO broker, also set `VMSSH_JOURNAL_BROKER_REALMS` and `VMSSH_JOURNAL_BROKER_ISSUER` (the HTTPS issuer ending in `/realms/sso`). Run a single writer during the change (deployment strategy `Recreate`), and expect sign-ins to pause while Keycloak restarts. Verify that `GET /realms/REALM/kube-dc-vm-ssh-journal/head` returns 200 with the token and 403 without it.
-2. **Directory reader.** Create a service-account client in the master realm with read access to the users, groups and clients of the pilot realms. Create a Secret in the `kube-dc` namespace with four keys: `realm` (`master`, the realm that holds the client), `client-id`, `client-secret`, and `journal-token` (the same token as the journal). Its name is `backend.vmSSH.directorySecretName`. The backend does not start while a key is missing.
+1. **Membership journal.** Keycloak journals every Organization realm when
+   the cluster's Fleet configuration selects the
+   `platform/keycloak/components/vmssh-journal` component. `kube-dc bootstrap
+   init` selects it for a new installation with VMs, and leaves it out with
+   `--no-kubevirt`. Use the CLI and Fleet starter from the same Kube-DC
+   release: the starter carries the qualified journal JAR for its stock
+   Keycloak runtime. Verify that no realm uses Keycloak server workflows,
+   which the provider configuration disables.
+
+   A one-shot Job, `vmssh-journal-identity`, creates the Secret
+   `keycloak/kube-dc-vm-ssh-journal` with a random `epoch` and `token` before
+   Keycloak needs it. It never changes an existing Secret. Keycloak reads both
+   values from that Secret, and briefly pauses sign-ins while it restarts with
+   the provider and applies its database migration. Verify that
+   `GET /realms/REALM/kube-dc-vm-ssh-journal/head` returns 200 with the token
+   and 403 without it.
+
+   Do not set the journal variables (`VMSSH_JOURNAL_*`) in the cluster's own
+   Keycloak patch. A variable with both a literal value and the component's
+   Secret reference is rejected, and Keycloak does not start. An installation
+   that set them for an earlier release copies its epoch and token into
+   `keycloak/kube-dc-vm-ssh-journal` (keys `epoch` and `token`) first, then
+   removes its own variables in the same Fleet change that brings in the
+   updated component. Keep the epoch for the life of the journal. Deleting the
+   Secret stops Keycloak at its next restart, because the Job does not run
+   again; to start a new journal, delete both the Secret and the Job. A custom
+   Keycloak image, startup command or provider mount requires separate
+   qualification.
+
+2. **Directory reader.** The manager creates the master-realm client
+   `kube-dc-vm-ssh-directory`, grants it read access to the users, groups and
+   clients of every Organization realm, and writes the Secret
+   `kube-dc/kube-dc-vm-ssh-directory`, with the journal token copied from the
+   journal Secret. `backend.vmSSH.directorySecretName` names that Secret by
+   default. Until it exists, the backend starts with managed SSH unavailable.
+   A reader you created by hand for an earlier release keeps working while
+   `directorySecretName` names its Secret. After you remove that override, you
+   can delete the old client: the manager never deletes clients it did not
+   create.
+
 3. **OpenBao.** Refresh the controller policy with the CLI that matches your release. It adds the VM SSH engine grants, including the SSH certificate signer that `certificateSigner` uses.
 
    ```sh
@@ -68,13 +106,17 @@ Do these steps before you enable managed SSH. They need administrator access to 
        certificateSigner: true
        pilotOrganizations:
          - ORGANIZATION
-       directorySecretName: DIRECTORY_SECRET
+       operatorManagedSSORealms: []
        launcherAudience: urn:kube-dc:vm-ssh-INSTALLATION
        ephemeralCreateOrigin: https://BACKEND_HOSTNAME
        persistentSnapshotControllerUsername: SNAPSHOT_CONTROLLER_USER
        projectCatalog:
          mode: "shadow"
    ```
+
+   Use `operatorManagedSSORealms: []` when the manager reconciles every SSO
+   provider. On upgrades, list any existing operator-managed realms
+   explicitly before changing the pilot Organization list.
 
    `launcherAudience` must be unique to this installation. `ephemeralCreateOrigin` also serves persistent guest enrollment. Set `persistentSnapshotControllerUsername` to the service account of your CSI snapshot controller when it differs from the chart default. `certificateSigner` needs the OpenBao policy refresh of the previous section; leave it `false` to offer public keys and browser sessions only. On an external CSI profile, also set `projectCatalog.storageClass` and `projectCatalog.snapshotClass` to your prepared classes; otherwise the catalogs stay `Preparing`.
 
@@ -98,7 +140,7 @@ With `projectCatalog.mode: "off"`, only the roots you list in `backend.vmSSH.per
 
 ## Pause or roll back
 
-1. To stop new managed VMs without cutting off existing ones, set `projectCatalog.mode: "paused"`. Every image is withdrawn and accepted creations finish. Keep the launcher audience, origin, directory Secret and journal: a managed VM may have no other way in, and enrolling VMs need them.
+1. To stop new dynamic catalog creates, set `projectCatalog.mode: "paused"`. Dynamic image offers are withdrawn and accepted creations finish. Set `retained: true` on any static persistent roots. Let in-flight ephemeral creates release their VMs for enrollment before clearing the ephemeral image and pull-secret maps. The manager blocks unstarted or held ephemeral VMs when their image approval is removed. Keep the launcher audience, origin, directory Secret and journal: a managed VM may have no other way in, and enrolling VMs need them.
 2. List pending creations and managed VMs, and agree a recovery path for each before you remove anything.
 3. To leave `dynamic` mode for `off`, set `shadow` first. The manager then removes the `security.kube-dc.com/vm-ssh-root-catalog` label from each Project namespace. Set `off` only when no namespace carries the label and no creation from the catalog is still in progress. `paused` keeps the label, so do not go from `paused` straight to `off`. Do not remove the `backend.vmSSH` values in one step.
 4. To return to the images selected before the last build, run `kubectl -n kube-dc create job --from=cronjob/vm-ssh-site-images-rollback <name>`. The daily build then stays on hold until the next Kube-DC image arrives, or until you remove the `security.kube-dc.com/vm-ssh-site-hold` annotation from the ConfigMap. With a Fleet-selected release, run `kube-dc bootstrap managed-ssh-images` with the earlier release instead. The catalogs retain the newer entries that accepted creations still use.

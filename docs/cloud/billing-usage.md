@@ -98,6 +98,30 @@ prices shown for your installation.
 [Service offerings](service-offerings.md) list a plan's defaults and limits,
 not its prices.
 
+### Which metrics are stored
+
+Metrics are charged by the number of series stored for your Projects. A series
+is one metric with one set of labels, for example the memory of one container.
+Your provider can store a standard set of the metrics the platform collects for
+you, which keeps this number and the charge low:
+
+- **Kubernetes objects and containers.** Everything the platform's dashboards,
+  console charts and alerts use: Pod phase, readiness and restarts, resource
+  requests and limits, quotas, the state of Deployments, StatefulSets and Jobs,
+  and container CPU, memory, network, file-system and throttling metrics.
+  Bookkeeping metrics are not stored, for example creation timestamps,
+  ReplicaSet counters, and thread, process and pressure counters of containers.
+- **Managed PostgreSQL.** All database, replication and backup metrics, and the
+  most used server settings such as `max_connections`, `shared_buffers` and
+  `work_mem`.
+- **Managed RabbitMQ.** All queue, connection, channel and node metrics. The
+  memory-allocator and scheduler-accounting internals of the Erlang runtime are
+  not stored.
+
+Metrics that your own applications and exporters publish are stored as you
+publish them. If you need a metric outside the standard set, ask your provider:
+an operator can store the full set for a Project.
+
 ### Monetary precision
 
 Metering keeps quantities and prices at sufficient precision to accumulate

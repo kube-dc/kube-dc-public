@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+
 	"github.com/spf13/cobra"
 )
 
@@ -49,6 +51,15 @@ on an already-bootstrapped cluster is safe and produces no diff.
 The subcommand takes the cluster name as a positional arg + --repo
 from the parent bootstrap command. Both must point at the fleet
 repo that holds the cluster overlay.`,
+		// A group command without RunE prints its help and exits 0 for any
+		// argument, so a script that still calls a removed subcommand (such
+		// as managed-ssh) would carry on as if it had run. Refuse instead.
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+			}
+			return cmd.Help()
+		},
 	}
 	cmd.AddCommand(bootstrapKeycloakInitCmd(fleetRepo))
 	cmd.AddCommand(bootstrapKeycloakSSOCmd(fleetRepo))

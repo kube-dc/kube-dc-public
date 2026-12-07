@@ -5,6 +5,26 @@ with an approved SSH credential. On Kube-DC Cloud and self-hosted installations,
 availability depends on your Organization and Project. For an existing VM,
 open **Access** and check for **Managed SSH enabled**.
 
+## Add managed SSH to an existing VM
+
+You need a Project administrator account and a running VM with a working
+Project-key login. Automatic setup supports amd64 Debian 12, Ubuntu 24.04,
+Ubuntu 26.04, and Fedora 45 when your installation has approved the package
+for that OS. Ubuntu 26.04 needs at least 2 GiB of configured guest RAM for the
+restart. Setup preserves the original guest account and SSH key.
+
+1. Open the VM's **Access** tab and select **Migrate to Managed SSH**.
+   If the page reports a blocker, resolve it before continuing. A missing
+   approved package requires your platform operator to enable the matching OS.
+2. Follow the progress shown in **Access**. Kube-DC verifies the guest's SSH
+   host identity, installs the package, restarts the VM, and checks a named SSH
+   login automatically. The restart can interrupt active connections.
+3. After **Managed SSH is ready** appears, open **Connect** to use managed SSH.
+
+You can close the browser while migration runs. Reopen **Access** to see its
+progress. The backend resumes an interrupted operation after it restarts.
+Your original Project-key login remains available.
+
 ## Create a managed VM with a persistent disk
 
 You need current Project membership and permission to create VMs and
@@ -56,6 +76,11 @@ root disk across restarts. [Standard VM creation](creating-vm.md)
 2. Open the running VM and select **Connect**.
 3. Click **Open SSH terminal**. Run `id -un` and compare the result with the
    Linux username shown under **Browser SSH**.
+
+The terminal stays open while you use it and stay signed in. It closes after
+30 minutes without typing, with a warning two minutes before, and after 12
+hours. The console checks your access again every few minutes: a removed
+grant or a changed access policy closes the terminal.
 
 If the terminal button is unavailable, confirm the VM is running and check
 whether your VM grant includes **Browser SSH**. Ask a VM access administrator

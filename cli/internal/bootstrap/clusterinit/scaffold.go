@@ -394,6 +394,11 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	if opts.Plan.IngressAddressLayer != "" {
 		scaffoldEnv["SCAFFOLD_INGRESS_ADDRESS_LAYER"] = opts.Plan.IngressAddressLayer
 	}
+	if opts.Plan.NoKubeVirt {
+		if err := noKubeVirtScaffold(opts.FleetRepo, scaffoldEnv, out); err != nil {
+			return err
+		}
+	}
 	if rabbitPins := resolvedRabbitMQPins(opts.Plan.InheritedDefaults, opts.Sets); len(rabbitPins) > 0 {
 		encoded, err := json.Marshal(rabbitPins)
 		if err != nil {

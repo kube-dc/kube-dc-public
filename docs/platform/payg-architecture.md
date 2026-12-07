@@ -86,6 +86,7 @@ typical card.
 | Public IPv4 | `network.ipv4` | Minute collector | Each public address held by an `EIp`, from allocation until release. |
 | Local-path disks | `storage.block.local_path` | Minute collector | Provisioned capacity of local-path volumes. |
 | Ceph block storage | `storage.block.ceph_rbd` | RBD capture | Provisioned size of each RBD image, at five-minute boundaries. |
+| Ceph block snapshots | `storage.block.ceph_rbd_snapshot` | Snapshot sampler | Bytes each `VolumeSnapshot` alone holds in Ceph, sampled hourly. Only on installations with an enrolled snapshot source. |
 | Object storage | `storage.object.current` | RGW capture | All stored bytes of a bucket, at five-minute boundaries. |
 | Backups | `storage.backup.base`, `.incremental`, `.wal`, `.replica` | RGW capture and archive registrations | Bytes in registered backup archive roots, at five-minute boundaries. |
 | Managed-service fees | `service.<family>.<tier>.management` | Fee census | Service-seconds of one logical managed service. |
@@ -192,7 +193,7 @@ The payable projector reports unattributed capacity in three classes:
 
 | Class | Typical images | Charged today |
 | --- | --- | --- |
-| No claim | Images with no PersistentVolume, mostly the RBD images behind `VolumeSnapshot` objects (`csi-snap-*`), and orphaned images | No. Customer snapshots are not billed yet. |
+| No claim | Images with no PersistentVolume: the RBD images behind `VolumeSnapshot` objects (`csi-snap-*`) and orphaned images | No. With an enrolled snapshot source, snapshots are billed by their own source (below), not as head capacity. |
 | Catalog | Golden images and their volumes in the platform image catalog namespaces | No. This is platform cost. Under v5, namespaces listed in `PAYG_RBD_PLATFORM_NAMESPACE_UIDS` get an automatic platform cost binding per image, and those images count as platform capacity from the next hour. |
 | Unpaid claim | A claimed volume whose Project or Organization has no payer for the hour | No, until the payer is resolved. |
 
@@ -224,6 +225,40 @@ Namespace's Project or Organization annotation alone keeps the payer when
 the Namespace UID is unchanged; the hour records it as namespace drift.
 Observed capacity then equals paid plus platform plus pending plus
 unattributed plus disputed capacity.
+
+### Snapshots
+
+An installation can enroll a snapshot source (contract
+`native-rbd-snapshot-payable.v1`) through a manifest cutover from a future
+whole hour. The hourly snapshot sampler then measures the bytes each CSI
+snapshot alone holds in Ceph and records one sample per hour, at a fixed
+minute offset away from the five-minute census boundaries.
+
+- **Who pays.** A snapshot image is adopted to the Project of its
+  `VolumeSnapshot` namespace from the next whole hour, and never moves to
+  another payer.
+- **What an hour costs.** It is charged from the samples on both sides of
+  each part of the hour, at the smaller of the two. A part is charged only when
+  both samples show the same live `VolumeSnapshot` in the adopted namespace.
+- **What is never charged.** A missing sample, a snapshot whose
+  `VolumeSnapshot` is gone (for example a `Retain` content), a snapshot being
+  deleted, and snapshots in platform or non-Project namespaces are recorded as
+  platform capacity. So is an hour whose Organization's rate card does not
+  price `storage.block.ceph_rbd_snapshot` for the whole hour.
+- **Missing samples.** Every hour the source manifest declares is projected,
+  as zero when nothing is proven. A missing sample never holds a statement.
+- **Enabling it.** The producer, the enrollment, the manifest cutover and a
+  card revision whose snapshot rate starts at the same first hour (never
+  earlier) all come before that hour. Next month's source manifest is
+  published seven days before the month; in those last seven days, the first
+  hour must be in next month.
+- **Stopping it.** Removing `cluster` from the sampler config stops
+  measuring; hours then charge nothing. Revoking the snapshot producer is
+  permanent: every hour not yet projected is recorded with no charge, and the
+  source cannot charge again.
+
+Snapshots appear as their own statement line, `storage.block.ceph_rbd_snapshot`,
+priced by the rate card.
 
 ### Object storage and backups
 
@@ -607,12 +642,15 @@ workload is affected.
 | `PaygRBDUnpaidClaimUnattributed` | critical | Claimed volumes have no payer and no catalog match. Other volumes are still billed. | Check the volume's Namespace, Project and Organization chain. |
 | `PaygRBDMeasurementGap` | warning | Some Ceph hours are free because five-minute captures were missed and could not be bridged. | Expected rarely. If it repeats, check the RBD census task lines in the `kube-dc-metering` log. |
 | `PaygRBDCatalogClaimsUnattributed` | warning | Platform catalog images (golden images) hold capacity that no customer pays for. | This is platform cost. On a v5 installation, list the catalog namespace UIDs in the Fleet variable `PAYG_RBD_PLATFORM_NAMESPACE_UIDS`, which the `metering-task-rbd` component passes to the RBD task as `platformNamespaces` (lowercase, separated by spaces; a malformed list is ignored and logged, and captures continue); refusals appear as `payg rbd platform namespace images` lines in the `kube-dc-metering` log. |
-| `PaygRBDUnattributedCapacity` | warning | For 24 hours, Ceph has held images with no volume claim, mostly customer `VolumeSnapshot` images. They are charged to nobody. | Check for orphaned images and snapshots. Customer snapshots are not billed yet, so a steady value is expected while tenants keep snapshots. |
+| `PaygRBDUnattributedCapacity` | warning | For 24 hours, Ceph has held images with no volume claim that the snapshot sampler did not measure (real orphans, or snapshots without an enrolled snapshot source). They are charged to nobody. | Check for orphaned images and snapshots. Without a snapshot source, a steady value is expected while tenants keep snapshots. |
 | `PaygRBDLevelsMissing` | warning | The projector printed no readable RBD report for 30 minutes. | Inspect the settlement worker log for `collect-live-native-hours` lines. |
 | `PaygTaskSlotsMissed` | warning | A scheduled PAYG task (a census or fee writer in `kube-dc-metering` or the settlement worker) missed two or more slots in the last hour. A missed census slot can leave hours without evidence. | Read the task's `payg task attempt failed` lines in the metering or settlement worker log. |
 | `PaygTaskSilent` | critical | A five-minute PAYG task logged slot results in the last two hours but none in the last 15 minutes. The task stopped, or its process is down. | Check that `kube-dc-metering` (or the settlement worker) is running, and look for `payg task configuration refused`. |
 | `PaygTaskConfigurationRefused` | critical | Metering or the settlement worker started without one of its PAYG tasks because the task's Fleet value was refused. The rest keeps running. | The log line names the task and its environment variable. Fix that Fleet value and let Flux restart the process. |
-| `PaygRBDSnapshotSamplerSilent` | warning | The optional hourly snapshot sampler (`metering-task-rbd-snapshots` component) finished no sample in three hours. It records and charges nothing. | Check the `payg rbd snapshot` lines in the `kube-dc-metering` log and the `kube-dc-payg-snapshot-tools` Pod in `rook-ceph`. |
+| `PaygRBDSnapshotHoursBlocked` | critical | Closed snapshot hours that the source manifest declares have no projection; their statement periods cannot be prepared. | Read the `collect-live-native-hours` lines (`sourceRefusals` for the `block_snapshot` source). Check the snapshot producer is registered for the snapshot meter, the Ceph fsid and the cluster, with an open epoch. |
+| `PaygRBDSnapshotSamplerSilent` | warning | The hourly snapshot sampler (`metering-task-rbd-snapshots` component) finished no sample in three hours. Hours without samples charge no snapshot. | Check the `payg rbd snapshot` lines in the `kube-dc-metering` log and the `kube-dc-payg-snapshot-tools` Pod in `rook-ceph`. |
+| `PaygRBDSnapshotNotRecording` | warning | The snapshot sampler recorded samples earlier today but none in three hours. Those hours charge no snapshot. | Read `payg task attempt failed` (`snapshot record: <class>`) and `payg rbd snapshot slot not recorded` in the `kube-dc-metering` log. |
+| `PaygRBDSnapshotBudgetExceeded` | warning | Every sample in three hours skipped some snapshot parents, so some snapshots are sampled only in rotation. | Raise the sampler's `budgetSeconds` (at most 1200 while recording) or check slow parents (`parentScanSecondsMax`). |
 | `PaygAutomaticInvoiceOverdue` | warning | An automatic invoice is still pending a day after its settlement cutoff. | Check the exporter logs in `kube-dc-metering` and the Stripe account. |
 
 ## Operate and troubleshoot

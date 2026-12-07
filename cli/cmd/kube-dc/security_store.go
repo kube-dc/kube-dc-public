@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"regexp"
 
@@ -10,12 +9,11 @@ import (
 	"github.com/shalb/kube-dc/cli/internal/k8sapi"
 )
 
-// Certificate and database-credential CRUD, served like kmsKeys: by the
-// Kubernetes API where the cluster serves the resource and the installation
-// audits Kubernetes calls on its group, by the backend routes otherwise. Both
-// paths answer the backend's summary shapes (certificatesModule.js,
-// databaseCredentialsModule.js). Renew, rotate, issue and credential reads
-// stay on the backend: they are OpenBao/cert-manager operations.
+// Certificate CRUD, served like kmsKeys: by the Kubernetes API where the
+// cluster serves the resource and the installation audits Kubernetes calls on
+// its group, by the backend routes otherwise. Both paths answer the backend's
+// summary shape (certificatesModule.js). Renewal stays on the backend: it is a
+// cert-manager operation.
 
 func field(m map[string]any, key, def string) string {
 	if v, ok := m[key].(string); ok && v != "" {
@@ -43,7 +41,7 @@ func orEmpty(m map[string]any) map[string]any {
 	return m
 }
 
-// dns1123Subdomain is the backend's name check for both kinds.
+// dns1123Subdomain is the backend's name check.
 var dns1123Subdomain = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
 
 // ---- certificates -------------------------------------------------------
@@ -184,138 +182,4 @@ func summariseCertificate(o *k8sapi.Object) backend.CertificateSummary {
 			Conditions: conditions(status),
 		},
 	}
-}
-
-// ---- database credential policies ----------------------------------------
-
-type credentialPolicies interface {
-	List(ctx context.Context, namespace string) (*backend.DBCredentialPolicyList, error)
-	Get(ctx context.Context, namespace, name string) (*backend.DBCredentialPolicySummary, error)
-	Create(ctx context.Context, namespace, name string, opts backend.CreateDBCredentialPolicyOptions) error
-	Delete(ctx context.Context, namespace, name string) error
-}
-
-func (s *secretsScope) credentialPolicies(ctx context.Context) (credentialPolicies, error) {
-	if s.native(ctx, k8sapi.SecurityGroupVersion, k8sapi.DatabaseCredentialPolicies.Plural) {
-		k8s, err := s.k8s()
-		if err != nil {
-			return nil, err
-		}
-		return nativeCredentialPolicies{k8s}, nil
-	}
-	bc, err := s.backend()
-	if err != nil {
-		return nil, err
-	}
-	return legacyCredentialPolicies{bc}, nil
-}
-
-type legacyCredentialPolicies struct{ c *backend.Client }
-
-func (l legacyCredentialPolicies) List(ctx context.Context, ns string) (*backend.DBCredentialPolicyList, error) {
-	return l.c.ListDBCredentialPolicies(ctx, ns)
-}
-func (l legacyCredentialPolicies) Get(ctx context.Context, ns, name string) (*backend.DBCredentialPolicySummary, error) {
-	return l.c.GetDBCredentialPolicy(ctx, ns, name)
-}
-func (l legacyCredentialPolicies) Create(ctx context.Context, ns, name string, o backend.CreateDBCredentialPolicyOptions) error {
-	return l.c.CreateDBCredentialPolicy(ctx, ns, name, o)
-}
-func (l legacyCredentialPolicies) Delete(ctx context.Context, ns, name string) error {
-	return l.c.DeleteDBCredentialPolicy(ctx, ns, name)
-}
-
-type nativeCredentialPolicies struct{ c *k8sapi.Client }
-
-func (n nativeCredentialPolicies) List(ctx context.Context, ns string) (*backend.DBCredentialPolicyList, error) {
-	list, err := n.c.List(ctx, k8sapi.DatabaseCredentialPolicies, ns)
-	if err != nil {
-		return nil, err
-	}
-	out := &backend.DBCredentialPolicyList{Items: make([]backend.DBCredentialPolicySummary, 0, len(list.Items))}
-	for i := range list.Items {
-		out.Items = append(out.Items, summariseCredentialPolicy(&list.Items[i]))
-	}
-	return out, nil
-}
-
-func (n nativeCredentialPolicies) Get(ctx context.Context, ns, name string) (*backend.DBCredentialPolicySummary, error) {
-	o, err := n.c.Get(ctx, k8sapi.DatabaseCredentialPolicies, ns, name)
-	if err != nil {
-		return nil, err
-	}
-	s := summariseCredentialPolicy(o)
-	return &s, nil
-}
-
-func (n nativeCredentialPolicies) Create(ctx context.Context, ns, name string, o backend.CreateDBCredentialPolicyOptions) error {
-	spec, err := credentialPolicySpec(name, o)
-	if err != nil {
-		return err
-	}
-	_, err = n.c.Create(ctx, k8sapi.DatabaseCredentialPolicies, ns, name, spec)
-	return err
-}
-
-func (n nativeCredentialPolicies) Delete(ctx context.Context, ns, name string) error {
-	return n.c.Delete(ctx, k8sapi.DatabaseCredentialPolicies, ns, name)
-}
-
-// credentialPolicySpec applies the backend's validateCreatePayload and sends
-// the spec as given, as the backend route does.
-func credentialPolicySpec(name string, o backend.CreateDBCredentialPolicyOptions) (map[string]any, error) {
-	if !dns1123Subdomain.MatchString(name) {
-		return nil, fmt.Errorf("name must be a DNS-1123 subdomain")
-	}
-	s := o.Spec
-	if s.DatabaseRef.Name == "" {
-		return nil, fmt.Errorf("spec.databaseRef.name is required")
-	}
-	if s.Mode != "static-rotated" && s.Mode != "dynamic" {
-		return nil, fmt.Errorf("spec.mode must be one of static-rotated | dynamic")
-	}
-	if st := s.Rotation.Strategy; st != "" && st != "rolling" && st != "immediate" {
-		return nil, fmt.Errorf("spec.rotation.strategy must be one of rolling | immediate")
-	}
-	return toMap(s)
-}
-
-// summariseCredentialPolicy is the backend's summariseDBCP.
-func summariseCredentialPolicy(o *k8sapi.Object) backend.DBCredentialPolicySummary {
-	spec, status := orEmpty(o.Spec), orEmpty(o.Status)
-	out := backend.DBCredentialPolicySummary{
-		Name: o.Metadata.Name, Namespace: o.Metadata.Namespace, CreationTimestamp: o.Metadata.CreationTimestamp,
-		Mode: field(spec, "mode", "static-rotated"), Username: field(spec, "username", "app"),
-		Role: field(spec, "role", ""), TTL: field(spec, "ttl", ""), MaxTTL: field(spec, "maxTtl", ""),
-		Status: backend.DBCredentialPolicyStatus{
-			Endpoint: field(status, "endpoint", ""), Username: field(status, "username", ""),
-			TargetSecretName: field(status, "targetSecretName", ""), LastRotatedTime: field(status, "lastRotatedTime", ""),
-			NextRotationTime: field(status, "nextRotationTime", ""), LeaseSupported: status["leaseSupported"] == true,
-			Conditions: conditions(status),
-		},
-	}
-	if ref, ok := spec["databaseRef"].(map[string]any); ok {
-		out.DatabaseRef = field(ref, "name", "")
-	}
-	if r, ok := spec["rotation"].(map[string]any); ok {
-		out.Rotation = backend.DBCredentialRotation{Interval: field(r, "interval", ""), Strategy: field(r, "strategy", "")}
-	}
-	if sy, ok := spec["sync"].(map[string]any); ok {
-		if e, ok := sy["enabled"].(bool); ok {
-			out.Sync.Enabled = &e
-		}
-		out.Sync.TargetSecretName = field(sy, "targetSecretName", "")
-	}
-	return out
-}
-
-// toMap turns a typed spec into the JSON object the API server receives,
-// with the same field names and omissions as the backend route's body.
-func toMap(v any) (map[string]any, error) {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	var m map[string]any
-	return m, json.Unmarshal(b, &m)
 }

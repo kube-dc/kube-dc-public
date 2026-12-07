@@ -165,6 +165,14 @@ cache, so rebuilding an unchanged app is fast. Each build is an
 `ApplicationBuild`: the **Builds & releases** tab and `kubectl get appbuild`
 list them, and GitHub shows the check run `kube-dc` on the commit.
 
+To see where an attempt spent its time, run `kubectl get appbuild BUILD_NAME -o yaml`
+in your Project namespace. `status.pod` records when Kubernetes created and
+scheduled the pod and when the build container started and finished. The time
+between scheduling and container start includes image pulls and init
+containers. Use `kube-dc app logs APP_NAME --build BUILD_NAME` for source
+checkout, BuildKit startup, and Railpack plan timings. BuildKit logs elapsed
+times for base-image pulls, build steps, registry pushes, and cache exports.
+
 - A failed build is named on the app's **Build** step (the `Built`
   condition). The running release keeps serving.
 - A build that fails in your code (the build fails, there is nothing to

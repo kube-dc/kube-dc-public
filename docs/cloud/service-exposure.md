@@ -187,6 +187,7 @@ Project network type.
 | Annotation | Description | Example Values |
 |------------|-------------|----------------|
 | `expose-route` | Enable Gateway route | `http`, `https`, `tls-passthrough` |
+| `pool-probe-path` | Application readiness path for HTTP and HTTPS Gateway pool moves | `/healthz` |
 | `route-hostname` | Custom hostname (optional) | `api.example.com` |
 | `route-port` | Target port (optional) | `8080`, `50051` |
 | `tls-issuer` | Your own cert-manager Issuer (dns01, CA, self-signed, or HTTP-01 through your own ingress); default is the platform issuer | `my-dns01-issuer` |
@@ -249,6 +250,17 @@ the shared Gateway with a hostname (and, for `https`, a certificate) and
 allocates **no EIP**. A `LoadBalancer` Service with the same annotations is
 published too, but it also gets its own EIP; use one only when the Service
 needs selected TCP or UDP ports as well (see Part 2).
+
+#### Choose a readiness path for Gateway pool moves
+
+When an operator moves your organization, the platform checks the Service hostname
+through each Gateway before updating DNS. For HTTP and HTTPS routes it normally
+sends `HEAD /` and retries with `GET /` if the response could be a Gateway error.
+If your application returns an error at the root, set
+`service.nlb.kube-dc.com/pool-probe-path: "/healthz"` on the Service. Use a
+path on the same host that answers an unauthenticated GET with a 2xx or 3xx
+status. The probe preserves the hostname and verifies the HTTPS certificate.
+Your existing source IP restrictions apply during the move.
 
 #### Multi-port Services
 
@@ -493,8 +505,34 @@ spec:
 
 **Note**: You must configure DNS to point `api.mycompany.com` to the Gateway IP.
 
-A custom hostname counts toward your organization's
+An individually served custom hostname counts toward your organization's
 [custom hostname limit](#custom-hostname-limit).
+
+#### Share one wildcard certificate across Services
+
+In **Organization → Domains**, open a verified domain and select **Wildcard HTTPS**.
+This option covers a single DNS label such as `shop.example.com` or
+`api.example.com`. A deeper name such as `api.eu.example.com` keeps its
+individual certificate. Services still need their own HTTPS exposure and
+hostname. Point the wildcard DNS record at your installation's Gateway.
+
+Choose one certificate source:
+
+- **Renew automatically using DNS delegation**. Save the settings, then publish
+  the CNAME shown in the domain's wildcard HTTPS status. Keep this one-hop
+  delegation in place for renewal. The installation must support delegated issuance.
+- **Use an uploaded TLS Secret**. Select a Project namespace in your organization
+  and a TLS Secret whose certificate names only `*.example.com`. Replace the
+  Secret with a valid certificate and matching private key before expiry.
+
+To serve `example.com` too, enable the apex option and point its DNS record
+at the Gateway. Uploaded mode requires a separate Secret whose certificate
+names only `example.com`.
+
+Check the domain's reported certificate expiry, listener readiness and covered
+hostname count. When you select **Off**, the domain lists Services waiting for
+individual listeners and any additional hostname quota they require. Overlapping
+listeners can temporarily disable HTTP/2 during migration. gRPC requires HTTP/2.
 
 ### Check whether a hostname is published
 
@@ -565,8 +603,11 @@ stays.
 Each organization can publish a limited number of custom hostnames. A custom
 hostname is any name outside the platform domain, such as `api.mycompany.com`.
 Generated names (`<service>-<project-namespace>.<platform-domain>`) and other
-names under the platform domain don't count. Each custom hostname counts once,
-whatever its route type and whichever Project uses it.
+names under the platform domain don't count. Each individually served custom hostname consumes one entry.
+A serving organization wildcard consumes one entry and its optional apex
+consumes one more. Services covered by either listener use no individual
+entry. During release, check `status.wholeDomain.remaining.additionalCount`
+for the additional entries your Services need.
 
 The default limit is 64 custom hostnames per organization. Your operator can
 set another limit for your organization. Read the count and the limit from the
@@ -584,16 +625,16 @@ limit applies.
 
 When the organization is at its limit:
 
-- A new custom hostname is refused (`Refused`, reason `HostnameLimit`). It is
+- A new custom hostname that needs its own entry is refused (`Refused`, reason `HostnameLimit`). It is
   retried every minute and published as soon as a count is free or the limit
   is raised.
-- Moving a published Service to another custom hostname needs a free count
+- Moving a published Service to another individually served custom hostname needs a free count
   too, because the new name is taken before the old one is released. At the
   limit the change is refused and the old hostname keeps serving.
 - Hostnames that are already published keep working, also if the limit is
   later lowered below what the organization uses.
 
-A count is freed when the Service stops using the hostname: you remove the
+An individual entry is freed when the Service stops using that hostname: you remove the
 `route-hostname` annotation or `expose-route`, change the hostname, or delete
 the Service.
 

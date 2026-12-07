@@ -16,21 +16,13 @@ func TestPlatformOperationsAreUsedWhereServed(t *testing.T) {
 	var got []string
 	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/apis/platform.kube-dc.com/v1alpha1" {
-			_, _ = w.Write([]byte(`{"resources":[{"name":"kmskeyrotations"},{"name":"databasecredentials"},{"name":"databasecredentialissues"},{"name":"databasecredentialrotations"},{"name":"managedsecretversiondestructions"}]}`))
+			_, _ = w.Write([]byte(`{"resources":[{"name":"kmskeyrotations"},{"name":"managedsecretversiondestructions"}]}`))
 			return
 		}
 		raw, _ := io.ReadAll(r.Body)
 		got = append(got, r.Method+" "+strings.TrimPrefix(r.URL.Path, "/apis/platform.kube-dc.com/v1alpha1/namespaces/acme-web/")+" "+string(raw))
-		switch {
-		case r.Method == http.MethodGet:
-			_, _ = w.Write([]byte(`{"status":{"username":"app","password":"pw","ttl":60}}`))
-		case strings.HasSuffix(r.URL.Path, "databasecredentialissues"):
-			w.WriteHeader(201)
-			_, _ = w.Write([]byte(`{"status":{"username":"v","password":"p2","leaseId":"l","leaseDuration":3600}}`))
-		default:
-			w.WriteHeader(201)
-			_, _ = w.Write([]byte(`{"status":{}}`))
-		}
+		w.WriteHeader(201)
+		_, _ = w.Write([]byte(`{"status":{}}`))
 	}))
 	defer api.Close()
 	t.Setenv("HOME", t.TempDir())
@@ -40,19 +32,10 @@ func TestPlatformOperationsAreUsedWhereServed(t *testing.T) {
 	if r, err := s.rotateKMSKey(ctx, "app"); err != nil || !r.Rotated {
 		t.Fatalf("kms rotate %+v %v", r, err)
 	}
-	if c, err := s.getDBCredentials(ctx, "pol"); err != nil || c.Password != "pw" || c.TTL != 60 {
-		t.Fatalf("db read %+v %v", c, err)
-	}
-	if l, err := s.issueDBCredentials(ctx, "dyn"); err != nil || l.LeaseDuration != 3600 || l.Password != "p2" {
-		t.Fatalf("db issue %+v %v", l, err)
-	}
-	if r, err := s.rotateDBCredentialPolicy(ctx, "pol", false); err != nil || !r.Rotated {
-		t.Fatalf("db rotate %+v %v", r, err)
-	}
 	if r, err := s.destroySecretVersion(ctx, "db", 3); err != nil || r.DestroyedVersion != 3 {
 		t.Fatalf("destroy %+v %v", r, err)
 	}
-	if len(got) != 5 {
+	if len(got) != 2 {
 		t.Fatalf("calls %v", got)
 	}
 	check := func(i int, prefix, field, want string) {
@@ -73,12 +56,9 @@ func TestPlatformOperationsAreUsedWhereServed(t *testing.T) {
 		}
 	}
 	check(0, "POST kmskeyrotations", "keyRef", "app")
-	check(1, "GET databasecredentials/pol", "", "")
-	check(2, "POST databasecredentialissues", "policyRef", "dyn")
-	check(3, "POST databasecredentialrotations", "policyRef", "pol")
-	check(4, "POST managedsecretversiondestructions", "secretRef", "db")
-	if !strings.Contains(got[4], `"versions":[3]`) {
-		t.Errorf("destroy body %s", got[4])
+	check(1, "POST managedsecretversiondestructions", "secretRef", "db")
+	if !strings.Contains(got[1], `"versions":[3]`) {
+		t.Errorf("destroy body %s", got[1])
 	}
 }
 

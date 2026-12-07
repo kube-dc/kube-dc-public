@@ -151,6 +151,12 @@ type Plan struct {
 	IngressAddressLayer string   `json:"ingressAddressLayer,omitempty"`
 	IngressNodes        []string `json:"ingressNodes,omitempty"`
 
+	// NoKubeVirt (--no-kubevirt) lives on the plan for the same reason: the
+	// scaffold selects platform/components/no-kubevirt and leaves the managed
+	// SSH journal out from it, so apply must scaffold what was reviewed.
+	// omitempty keeps the hash of every plan with VMs unchanged.
+	NoKubeVirt bool `json:"noKubeVirt,omitempty"`
+
 	// IngressNodeLabel is the label the host-bind front-door component selects on, and
 	// the label Apply applies to IngressNodes before committing the overlay. Empty
 	// means DefaultIngressNodeLabel. Recorded in the plan so the label that gets
@@ -931,6 +937,7 @@ func BuildPlan(o *InitOptions, fleet FleetState) (*Plan, error) {
 		Mode:                    o.Mode,
 		IngressAddressLayer:     planLayer,
 		IngressNodes:            planIngressNodes,
+		NoKubeVirt:              o.NoKubeVirt,
 		// The label Apply will put on those nodes, recorded next to the resolved node
 		// set so the label that gets APPLIED and the label the rendered host-bind
 		// component SELECTS cannot drift apart. Empty means DefaultIngressNodeLabel.
@@ -1681,6 +1688,9 @@ func (p *Plan) Render(w io.Writer) {
 	}
 	if p.InstallationKind != "" {
 		fmt.Fprintf(w, " Installation: %s\n", p.InstallationKind)
+		if p.NoKubeVirt {
+			fmt.Fprintf(w, " VMs: none (platform/components/no-kubevirt; managed SSH off)\n")
+		}
 		fmt.Fprintf(w, " Manager nodes: %d\n", p.ManagerNodes)
 		fmt.Fprintf(w, " Managed services: %s\n", p.ManagedServicesMode)
 		if p.ManagedServicesMode == "on" {
@@ -1879,6 +1889,13 @@ func VerifyApplyPlanInput(p *Plan, o *InitOptions) error {
 		if current := o.managedSSHStarterDigest; current == nil || *current != *reviewed {
 			return fmt.Errorf("%w: the reviewed managed SSH starter release changed", ErrPlanInputDrift)
 		}
+	}
+	if o.NoKubeVirt != p.NoKubeVirt {
+		// A plan saved by a CLI before NoKubeVirt was recorded keeps the same
+		// input hash, so compare the field itself: the scaffold reads it from
+		// the plan, and a silent false would install the journal and the
+		// KubeVirt render on a cluster declared without VMs.
+		return fmt.Errorf("%w: the saved plan does not review the no-kubevirt scaffold (plan %t, flag %t); run bootstrap init --dry-run again", ErrPlanInputDrift, p.NoKubeVirt, o.NoKubeVirt)
 	}
 	want, err := ComputeInputHash(o)
 	if err != nil {

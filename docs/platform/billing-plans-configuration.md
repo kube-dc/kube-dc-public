@@ -63,13 +63,13 @@ ignored there.
 | Fleet installation | `BILLING_PLAN_REQUIRED` in `clusters/<name>/cluster-config.env`, read by the kube-dc HelmRelease patch in that cluster's `platform.yaml` |
 | Chart | `billing.planRequired` (backend env `BILLING_PLAN_REQUIRED`), used when the ConfigMap has no `planRequired` key |
 
-The chart default is `true`. An installation created with
-`kube-dc bootstrap init` from a starter that includes this setting gets
-`BILLING_PLAN_REQUIRED=false`, so organizations open the console without a
-plan. To keep the plan picker, pass `--set BILLING_PLAN_REQUIRED=true` to
-`bootstrap init`, or change the value in `cluster-config.env` later.
-Installations created before this setting keep the chart default unless they
-set it.
+The chart defaults to `false`. To require a plan when you run
+`kube-dc bootstrap init`, pass `--set BILLING_PLAN_REQUIRED=true`. If your
+cluster's `platform.yaml` reads this setting, you can also set it in
+`cluster-config.env` after installation.
+
+If you rely on the previous chart default to show the picker, set
+`billing.planRequired: true` in your Helm values before you upgrade.
 
 To assign a plan manually without a payment provider:
 ```bash

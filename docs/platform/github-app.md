@@ -352,6 +352,17 @@ to 2 CPU, 2Gi memory, 24Gi of BuildKit state (26Gi of node disk in all) and
 day. A cold build of a Rust and Node app needs more than 8Gi of
 state; plan node disk for one build per pushing app.
 
+**Cache public base images.** To reuse public Docker Hub layers across
+Applications and previews, set `apps.builds.dockerHubMirror` to an HTTPS
+pull-through cache you trust, such as a cache for your installation. Specify
+its lowercase hostname and optional port. Use a certificate trusted by the
+builder image and grant build pods anonymous pull access only.
+Allow the build pods to reach both the cache and Docker Hub for cache misses.
+Seed common images such as `node:22-alpine`, `python:3.13-alpine`, and
+`golang:1.26-alpine` by pulling them through the mirror before the first
+builds. Verify hits in the mirror's access logs. Application builds and
+previews use the same mirror, in addition to the per-Application build cache.
+
 **Where builds run.** Unpacking base images can put a node under disk
 pressure, so by default build pods stay off nodes with the
 `node-role.kubernetes.io/control-plane` label while a worker they may use

@@ -116,7 +116,7 @@ OpenSSH and cloudbase-init, then `sysprep /generalize /oobe /shutdown`.
 ```
 remaster  rebuild the ISO with efisys_noprompt.bin        hack/windows/automated/remaster-noprompt-iso.yaml
 bake      VM installs Windows unattended, then sysprep    hack/windows/automated/build-vm.yaml
-verify    assert the disk is genuinely sealed             (offline)
+verify    check the stopped build disk before export      hack/windows/automated/verify-seal.sh
 export    compressed qcow2 -> image bucket                hack/windows/automated/export-golden.yaml
 ```
 
@@ -140,8 +140,8 @@ kubectl -n golden-images-build create secret generic win11-sysprep \
 # 3. bake (~2h20m on SSD-backed Ceph)
 kubectl apply -f hack/windows/automated/build-vm.yaml
 
-# 4. export the sealed disk -> s3://cdi-os-images/windows/11/<date>/windows11-x64-golden.qcow2
-kubectl apply -f hack/windows/automated/export-golden.yaml
+# 4. after the build VM shuts down, check the seal and export the disk
+hack/windows/automated/verify-seal.sh && kubectl apply -f hack/windows/automated/export-golden.yaml
 ```
 
 Add `--from-literal=apply-updates.enabled=1` to the sysprep Secret for the monthly
@@ -207,15 +207,16 @@ spec:
   source:
     http:
       url: "https://images.example.com/windows/11/BUILD_ID/windows11-x64-golden.qcow2"
+      checksum: "sha256:DIGEST"
   storage:
-    accessModes: [ReadWriteOnce]
-    volumeMode: Filesystem
+    accessModes: [ReadWriteMany]
+    volumeMode: Block
     storageClassName: rbd-vm
     resources: { requests: { storage: 75Gi } }
 ```
 
-Replace the sample URL with the immutable import URL and `BUILD_ID` with the
-image build identifier. Then snapshot that PVC with the golden contract labels. Name goldens **versioned**
+Replace the sample URL with the immutable import URL and `DIGEST` with the
+SHA-256 printed by the export job. Then snapshot that PVC with the golden contract labels. Name goldens **versioned**
 (`golden-windows-11-golden-<date>`) so a candidate can sit beside the incumbent.
 `<date>` is the build date.
 
@@ -235,11 +236,14 @@ image build identifier. Then snapshot that PVC with the golden contract labels. 
 
 ## Gating
 
-Promotion must never happen on inspection alone. `hack/windows/automated/validate-clone.sh`
-clones the candidate exactly as a tenant would and checks the boot contract:
+After the build VM shuts down, run `hack/windows/automated/verify-seal.sh` on the build PVC.
+It checks the bake marker and the Windows Setup state before you export the disk.
+Then restore and validate the candidate in a Project namespace. Run the gate from
+a machine with `kubectl`, `virtctl`, Python 3, OpenSSH, FreeRDP 3, Xvfb, and `xauth`.
 
 ```bash
-KEEP=1 MEM=8Gi ./hack/windows/automated/validate-clone.sh <project-ns> <snapshot> 45
+EXPECTED_VOLUME_MODE=Block MEM=8Gi ./hack/windows/automated/validate-clone.sh \
+  <project-namespace> <block-snapshot-name> 45
 ```
 
 - **Run it in a project namespace.** `golden-images` enforces PodSecurity `baseline` and
@@ -247,10 +251,11 @@ KEEP=1 MEM=8Gi ./hack/windows/automated/validate-clone.sh <project-ns> <snapshot
 - **`MEM` must be ≥ 8Gi** (the catalog `minMemory`). A failure below that is
   inconclusive, not a regression.
 - **Allow time for Windows Setup and Cloudbase-Init to restart the VM.** The
-  gate verifies the negotiated RDP response, the key login and assigned
-  hostname, and the guest agent after provisioning.
-- **Use `KEEP=1`** when you might need to diagnose. The default deletes the VM on exit,
-  taking the evidence with it.
+  gate checks the restored claim's storage profile, SSH login and hostname, and an
+  authenticated RDP desktop with the per-VM password from the guest agent.
+  The SSH and RDP connections use local forwards through the Kubernetes API.
+- **Use `KEEP=1`** to retain the fixture for diagnostics. The default deletes
+  the VM, root claim, and both test Secrets on exit.
 
 To gate a candidate that the seeder has not selected, publish it into the project
 namespace the way the seeder does: a cluster-scoped pre-provisioned

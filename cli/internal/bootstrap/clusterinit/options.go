@@ -202,7 +202,9 @@ type InitOptions struct {
 	// NoKubeVirt marks a cluster where VMs are out of scope (e.g. cs/CloudSigma,
 	// where KubeVirt ships but is unused). Skips the KubeVirt-eligibility (KVM)
 	// preflight so the install is not blocked/warned on nodes that will never run
-	// VMs.
+	// VMs, and scaffolds the cluster with platform/components/no-kubevirt and
+	// without the managed SSH journal (SCAFFOLD_NO_KUBEVIRT, see
+	// noKubeVirtScaffold).
 	NoKubeVirt bool
 
 	// Greenfield managed services are a reviewed installer choice. Empty fields

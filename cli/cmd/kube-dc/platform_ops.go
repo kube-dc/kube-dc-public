@@ -25,21 +25,6 @@ func (s *secretsScope) servesPlatform(ctx context.Context, r k8sapi.Resource) (*
 	return k8s, true
 }
 
-func statusString(o *k8sapi.Object, key string) string {
-	v, _ := o.Status[key].(string)
-	return v
-}
-
-func statusInt(o *k8sapi.Object, key string) int {
-	switch v := o.Status[key].(type) {
-	case float64:
-		return int(v)
-	case int:
-		return v
-	}
-	return 0
-}
-
 func (s *secretsScope) rotateKMSKey(ctx context.Context, name string) (*backend.RotateKMSKeyResult, error) {
 	if k8s, ok := s.servesPlatform(ctx, k8sapi.KMSKeyRotations); ok {
 		if _, err := k8s.Create(ctx, k8sapi.KMSKeyRotations, s.Namespace, "", map[string]any{"keyRef": map[string]any{"name": name}}); err != nil {
@@ -52,54 +37,6 @@ func (s *secretsScope) rotateKMSKey(ctx context.Context, name string) (*backend.
 		return nil, err
 	}
 	return cli.RotateKMSKey(ctx, s.Namespace, name)
-}
-
-func (s *secretsScope) getDBCredentials(ctx context.Context, name string) (*backend.DBCredentials, error) {
-	if k8s, ok := s.servesPlatform(ctx, k8sapi.DatabaseCredentials); ok {
-		o, err := k8s.Get(ctx, k8sapi.DatabaseCredentials, s.Namespace, name)
-		if err != nil {
-			return nil, err
-		}
-		return &backend.DBCredentials{
-			Username: statusString(o, "username"), Password: statusString(o, "password"),
-			LastVaultRotation: statusString(o, "lastVaultRotation"), RotationPeriod: statusInt(o, "rotationPeriod"), TTL: statusInt(o, "ttl"),
-		}, nil
-	}
-	cli, err := s.backend()
-	if err != nil {
-		return nil, err
-	}
-	return cli.GetDBCredentials(ctx, s.Namespace, name)
-}
-
-func (s *secretsScope) issueDBCredentials(ctx context.Context, name string) (*backend.DBLease, error) {
-	if k8s, ok := s.servesPlatform(ctx, k8sapi.DatabaseCredentialIssues); ok {
-		o, err := k8s.Create(ctx, k8sapi.DatabaseCredentialIssues, s.Namespace, "", map[string]any{"policyRef": map[string]any{"name": name}})
-		if err != nil {
-			return nil, err
-		}
-		return &backend.DBLease{Username: statusString(o, "username"), Password: statusString(o, "password"), LeaseId: statusString(o, "leaseId"), LeaseDuration: statusInt(o, "leaseDuration")}, nil
-	}
-	cli, err := s.backend()
-	if err != nil {
-		return nil, err
-	}
-	return cli.IssueDBCredentials(ctx, s.Namespace, name)
-}
-
-func (s *secretsScope) rotateDBCredentialPolicy(ctx context.Context, name string, rotateRoot bool) (*backend.RotateDBCredentialPolicyResult, error) {
-	// --root is retired; only the backend route answers it (HTTP 410).
-	if k8s, ok := s.servesPlatform(ctx, k8sapi.DatabaseCredentialRotations); ok && !rotateRoot {
-		if _, err := k8s.Create(ctx, k8sapi.DatabaseCredentialRotations, s.Namespace, "", map[string]any{"policyRef": map[string]any{"name": name}}); err != nil {
-			return nil, err
-		}
-		return &backend.RotateDBCredentialPolicyResult{Rotated: true, Target: name, ReconcileTriggered: true}, nil
-	}
-	cli, err := s.backend()
-	if err != nil {
-		return nil, err
-	}
-	return cli.RotateDBCredentialPolicy(ctx, s.Namespace, name, rotateRoot)
 }
 
 func (s *secretsScope) destroySecretVersion(ctx context.Context, name string, version int) (*backend.DestroyVersionResult, error) {

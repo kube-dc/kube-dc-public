@@ -615,7 +615,7 @@ SCREAMING_SNAKE_CASE per the cluster-config.env convention).`,
 	cmd.Flags().BoolVar(&o.NoS3Exposure, "no-s3-exposure", false,
 		"Skip the S3 exposure layer (Certificate + HTTPRoute) — cluster-internal S3 only")
 	cmd.Flags().BoolVar(&o.NoKubeVirt, "no-kubevirt", false,
-		"VMs are out of scope for this cluster (e.g. cs/CloudSigma) — skip the KubeVirt-eligibility (KVM) preflight")
+		"VMs are out of scope for this cluster (e.g. cs/CloudSigma) — skip the KubeVirt-eligibility (KVM) preflight, select platform/components/no-kubevirt and leave managed SSH out")
 	cmd.Flags().StringVar(&o.InstallationKind, "installation-kind", "",
 		"Installation kind (required: kube-dc or cloudsigma); determines managed-services qualification")
 	cmd.Flags().StringVar(&o.ManagedServicesMode, "managed-services", defaults.ManagedServicesMode,

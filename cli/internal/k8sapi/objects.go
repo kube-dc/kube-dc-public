@@ -90,20 +90,16 @@ var MachineIdentities = Resource{"kube-dc.com/v1", "machineidentities", "Machine
 
 // The security resources the CLI manages.
 var (
-	KMSKeys                    = Resource{SecurityGroupVersion, "kmskeys", "KMSKey"}
-	ManagedCertificates        = Resource{SecurityGroupVersion, "managedcertificates", "ManagedCertificate"}
-	DatabaseCredentialPolicies = Resource{SecurityGroupVersion, "databasecredentialpolicies", "DatabaseCredentialPolicy"}
+	KMSKeys             = Resource{SecurityGroupVersion, "kmskeys", "KMSKey"}
+	ManagedCertificates = Resource{SecurityGroupVersion, "managedcertificates", "ManagedCertificate"}
 	// Create-only request objects: the result comes back in status.
 	KMSEncryptions = Resource{PlatformGroupVersion, "kmsencryptions", "KMSEncryption"}
 	KMSDecryptions = Resource{PlatformGroupVersion, "kmsdecryptions", "KMSDecryption"}
 	// A ManagedSecret's current value: get, update.
 	ManagedSecretValues = Resource{PlatformGroupVersion, "managedsecretvalues", "ManagedSecretValue"}
-	// Rotations, database credentials and version destruction.
-	KMSKeyRotations             = Resource{PlatformGroupVersion, "kmskeyrotations", "KMSKeyRotation"}
-	DatabaseCredentials         = Resource{PlatformGroupVersion, "databasecredentials", "DatabaseCredential"}
-	DatabaseCredentialIssues    = Resource{PlatformGroupVersion, "databasecredentialissues", "DatabaseCredentialIssue"}
-	DatabaseCredentialRotations = Resource{PlatformGroupVersion, "databasecredentialrotations", "DatabaseCredentialRotation"}
-	SecretVersionDestructions   = Resource{PlatformGroupVersion, "managedsecretversiondestructions", "ManagedSecretVersionDestruction"}
+	// Key rotations and secret version destruction.
+	KMSKeyRotations           = Resource{PlatformGroupVersion, "kmskeyrotations", "KMSKeyRotation"}
+	SecretVersionDestructions = Resource{PlatformGroupVersion, "managedsecretversiondestructions", "ManagedSecretVersionDestruction"}
 )
 
 // SecretValue is a ManagedSecret's current value as the typed operation
