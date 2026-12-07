@@ -168,7 +168,8 @@ operator action.
 
 An hour is proven only when all thirteen boundaries are present and every
 quantity has a reconciled payer. A missing, late or conflicting sample leaves
-the hour incomplete.
+the hour incomplete. Ceph block storage under the v5 contract is the one
+exception: it can bridge an isolated missed boundary (see below).
 
 ### Ceph block storage
 
@@ -192,15 +193,37 @@ The payable projector reports unattributed capacity in three classes:
 | Class | Typical images | Charged today |
 | --- | --- | --- |
 | No claim | Images with no PersistentVolume, mostly the RBD images behind `VolumeSnapshot` objects (`csi-snap-*`), and orphaned images | No. Customer snapshots are not billed yet. |
-| Catalog | Golden images and their volumes in the platform image catalog namespaces | No. This is platform cost. |
+| Catalog | Golden images and their volumes in the platform image catalog namespaces | No. This is platform cost. Under v5, namespaces listed in `PAYG_RBD_PLATFORM_NAMESPACE_UIDS` get an automatic platform cost binding per image, and those images count as platform capacity from the next hour. |
 | Unpaid claim | A claimed volume whose Project or Organization has no payer for the hour | No, until the payer is resolved. |
 
 A **measurement gap** is different: the capture missed a five-minute
-boundary, so the RBD meter-hour cannot be proven and is free for every
-tenant. A boundary sample is shared by two hours (it ends one and starts the
-next), so one missed capture can free up to two hours. Gaps are expected to be
-rare. A steady stream of them means the capture Job is failing or starting
-late; read its logs.
+boundary. Under the v5 contract (`native-rbd-head-payable.v5`) the projector
+**bridges** a missed boundary when both neighbouring captures exist and at
+most two boundaries of the hour are missing, never two next to each other.
+A bridged boundary charges each image the smaller of its two neighbouring
+sizes, and only when the image kept its name, CSI reservation and
+PersistentVolume across both. Otherwise that image gets nothing for the
+missed boundary. This is a lower bound: a bridged hour never charges more than
+was measured. Once an hour has bridged a boundary, a capture for that boundary
+that arrives later is refused, so the decision cannot change.
+
+An hour that cannot be bridged (two adjacent misses, three or more misses, or
+any miss under v4) cannot be proven and is free for every tenant. A boundary
+sample is shared by two hours (it ends one and starts the next), so one missed
+capture can affect two hours. Gaps are expected to be rare. A steady stream of
+them means the in-process RBD census task in `kube-dc-metering` is failing or
+starting late; read its logs.
+
+Under v5, a **disputed image** is a volume whose claim changed in a way that
+breaks the proof of who pays: the claim moved to another Namespace, the
+PersistentVolume was replaced, or the claim could not be proven. Before v5
+such a change refused the whole hour for everyone. Now only that image is
+excluded for the hour, charged to nobody and listed in
+`billing.rbd_disputed_capacity`. Everything else is billed. A change of the
+Namespace's Project or Organization annotation alone keeps the payer when
+the Namespace UID is unchanged; the hour records it as namespace drift.
+Observed capacity then equals paid plus platform plus pending plus
+unattributed plus disputed capacity.
 
 ### Object storage and backups
 
@@ -579,12 +602,17 @@ workload is affected.
 | Alert | Severity | Meaning | What to do |
 | --- | --- | --- | --- |
 | `PaygStatementPreparationBehind` | warning | An open statement is 12 or more hours behind its latest eligible billing hour. One source hour is neither paid nor free. Usage is still recorded. | Find the hour and its reason in the settlement worker log (see [A statement is behind](#a-statement-is-behind)). Most holds clear by themselves after the cause is fixed. |
-| `PaygRBDHoursBlocked` | critical | Closed Ceph hours in the last 24 hours have neither a projection nor a free-hour decision. | Inspect the `kube-dc-rbd-census` and `kube-dc-s3-payable-evidence` Jobs for the affected hours. |
+| `PaygRBDHoursBlocked` | critical | Closed Ceph hours in the last 24 hours have neither a projection nor a free-hour decision. | Inspect the settlement worker's `collect-live-native-hours` lines (`sourceRefusals`) for the affected hours. |
+| `PaygRBDDisputedCapacity` | warning | A v5 hour excluded an image because its claim changed (moved Namespace, replaced PersistentVolume, unproven claim). Only that image is free. | Query `billing.rbd_disputed_capacity` for the image and reason. The alert turns critical after 24 hours. |
 | `PaygRBDUnpaidClaimUnattributed` | critical | Claimed volumes have no payer and no catalog match. Other volumes are still billed. | Check the volume's Namespace, Project and Organization chain. |
-| `PaygRBDMeasurementGap` | warning | Some Ceph hours are free because a five-minute capture was missed. | Expected occasionally. If it repeats, check that `kube-dc-rbd-census` Jobs finish within their minute. |
-| `PaygRBDCatalogClaimsUnattributed` | warning | Platform catalog images (golden images) hold capacity that no customer pays for. | Informational: this is platform cost. |
+| `PaygRBDMeasurementGap` | warning | Some Ceph hours are free because five-minute captures were missed and could not be bridged. | Expected rarely. If it repeats, check the RBD census task lines in the `kube-dc-metering` log. |
+| `PaygRBDCatalogClaimsUnattributed` | warning | Platform catalog images (golden images) hold capacity that no customer pays for. | This is platform cost. On a v5 installation, list the catalog namespace UIDs in the Fleet variable `PAYG_RBD_PLATFORM_NAMESPACE_UIDS`, which the `metering-task-rbd` component passes to the RBD task as `platformNamespaces` (lowercase, separated by spaces; a malformed list is ignored and logged, and captures continue); refusals appear as `payg rbd platform namespace images` lines in the `kube-dc-metering` log. |
 | `PaygRBDUnattributedCapacity` | warning | For 24 hours, Ceph has held images with no volume claim, mostly customer `VolumeSnapshot` images. They are charged to nobody. | Check for orphaned images and snapshots. Customer snapshots are not billed yet, so a steady value is expected while tenants keep snapshots. |
-| `PaygRBDLevelsMissing` | warning | The projector printed no readable RBD report for 30 minutes. | Inspect `kube-dc-s3-payable-evidence` Jobs. |
+| `PaygRBDLevelsMissing` | warning | The projector printed no readable RBD report for 30 minutes. | Inspect the settlement worker log for `collect-live-native-hours` lines. |
+| `PaygTaskSlotsMissed` | warning | A scheduled PAYG task (a census or fee writer in `kube-dc-metering` or the settlement worker) missed two or more slots in the last hour. A missed census slot can leave hours without evidence. | Read the task's `payg task attempt failed` lines in the metering or settlement worker log. |
+| `PaygTaskSilent` | critical | A five-minute PAYG task logged slot results in the last two hours but none in the last 15 minutes. The task stopped, or its process is down. | Check that `kube-dc-metering` (or the settlement worker) is running, and look for `payg task configuration refused`. |
+| `PaygTaskConfigurationRefused` | critical | Metering or the settlement worker started without one of its PAYG tasks because the task's Fleet value was refused. The rest keeps running. | The log line names the task and its environment variable. Fix that Fleet value and let Flux restart the process. |
+| `PaygRBDSnapshotSamplerSilent` | warning | The optional hourly snapshot sampler (`metering-task-rbd-snapshots` component) finished no sample in three hours. It records and charges nothing. | Check the `payg rbd snapshot` lines in the `kube-dc-metering` log and the `kube-dc-payg-snapshot-tools` Pod in `rook-ceph`. |
 | `PaygAutomaticInvoiceOverdue` | warning | An automatic invoice is still pending a day after its settlement cutoff. | Check the exporter logs in `kube-dc-metering` and the Stripe account. |
 
 ## Operate and troubleshoot
