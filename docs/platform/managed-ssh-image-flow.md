@@ -38,7 +38,7 @@ flowchart TD
 
 <ManagedSshImageOverviewDiagram />
 
-1. **Inputs.** For each OS family, the qga-bake image pins a vendor cloud image and the guest package (`.deb` or `.rpm`) of the Kube-DC release. The families are Debian 12, Debian 13, Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 10 and Fedora 45.
+1. **Inputs.** For each OS family, the qga-bake image pins a vendor cloud image and the guest package (`.deb` or `.rpm`) of the Kube-DC release. The families are Debian 12, Debian 13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 10 and Fedora 45.
 2. **Build.** The `vm-ssh-site-images` CronJob in `kube-dc` runs every day at 01:30 UTC on a KVM node. It builds a family again only when that family's inputs have changed.
 3. **Store.** The job uploads each new disk to the `cdi-os-images` bucket. When the registry depot is installed, it also pushes a ContainerDisk copy to the depot.
 4. **Import.** CDI downloads the disk from the bucket into a **candidate** in the `vm-ssh-image-candidates` namespace. A candidate is a Block, ReadWriteMany PVC on the prepared VM class (`rbd-vm` by default), plus a VolumeSnapshot on a snapshot class with the Retain deletion policy (`rbd-vm-golden` by default).
@@ -135,7 +135,7 @@ flowchart LR
 
 <ManagedSshGenerationLifecycleDiagram />
 
-Each build of the six families is a **generation**. A generation goes through these states:
+Each build of the seven families is a **generation**. A generation goes through these states:
 
 - **Pending.** Built, published and imported, listed in `pending.json`, not yet selected.
 - **Selected.** Listed in `managed-ssh-images.json`. New VMs clone it.

@@ -5,7 +5,7 @@ description: Where each managed SSH image build keeps its data, how much space i
 
 # Managed SSH image storage
 
-An installation that builds its own managed SSH images (the `vm-ssh-site-images` job, see [Set up managed SSH](managed-vm-ssh.md)) adds a new **generation** each time it rebuilds the six families: Debian 12, Debian 13, Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 10 and Fedora 45. This page explains where a generation is stored, how much space it takes, and why older generations stay. For the path from build to VM, see [How managed SSH images reach a VM](managed-ssh-image-flow.md).
+An installation that builds its own managed SSH images (the `vm-ssh-site-images` job, see [Set up managed SSH](managed-vm-ssh.md)) adds a new **generation** each time it rebuilds the seven families: Debian 12, Debian 13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 10 and Fedora 45. This page explains where a generation is stored, how much space it takes, and why older generations stay. For the path from build to VM, see [How managed SSH images reach a VM](managed-ssh-image-flow.md).
 
 ## When a new generation is built
 
@@ -13,7 +13,7 @@ The job runs every day, but it rebuilds a family only when that family's inputs 
 
 In practice, a new generation comes from:
 
-- a Kube-DC release that pins a new qga-bake image (`VM_SSH_SITE_IMAGE`). This rebuilds all six families once.
+- a Kube-DC release that pins a new qga-bake image (`VM_SSH_SITE_IMAGE`). This rebuilds all seven families once.
 - a new vendor image pinned in qga-bake. This rebuilds that family only.
 - a disk missing from the bucket. The job checks the selected disk's URL on every run and rebuilds the family if the disk is gone.
 
@@ -23,16 +23,16 @@ Each family's disk is written to three places. Snapshots and Project mirrors add
 
 | Location | What it holds | Space per generation | Counts against |
 | --- | --- | --- | --- |
-| Object storage, bucket `cdi-os-images`, key `<family>/managed-ssh/sha256/<disk sha256>/image.qcow2` | The compressed qcow2 disk and a small `manifest.json`. The CDI importer downloads it from here. | about 3.4 GiB | `SYSTEM_QUOTA_CDI_OS_IMAGES`, the cap shared with the OS image mirror |
-| Registry depot, repository `managed-ssh/<family>` | The same disk as a ContainerDisk OCI image, in one gzip layer. Only when `VM_SSH_SITE_REGISTRY_ENDPOINT` is set. | about 3.4 GiB | The registry depot's bucket |
-| Ceph block, namespace `vm-ssh-image-candidates`, one Block PVC per family | The unpacked disk. PVCs are 5 or 10 GiB thin-provisioned; only written blocks use space. | about 9 GiB | The prepared VM storage pool (`rbd-vm` by default) |
+| Object storage, bucket `cdi-os-images`, key `<family>/managed-ssh/sha256/<disk sha256>/image.qcow2` | The compressed qcow2 disk and a small `manifest.json`. The CDI importer downloads it from here. | about 4.1 GiB | `SYSTEM_QUOTA_CDI_OS_IMAGES`, the cap shared with the OS image mirror |
+| Registry depot, repository `managed-ssh/<family>` | The same disk as a ContainerDisk OCI image, in one gzip layer. Only when `VM_SSH_SITE_REGISTRY_ENDPOINT` is set. | about 4.1 GiB | The registry depot's bucket |
+| Ceph block, namespace `vm-ssh-image-candidates`, one Block PVC per family | The unpacked disk. PVCs are 5 or 10 GiB thin-provisioned; only written blocks use space. | about 11 GiB | The prepared VM storage pool (`rbd-vm` by default) |
 | Retained VolumeSnapshot of each PVC | The golden snapshot that VMs are cloned from | no extra data, shares the PVC's blocks | |
 | Project mirrors | One pre-provisioned VolumeSnapshotContent per Project and family, pointing at the same Ceph snapshot | no extra data | |
 | VMs created from the image | Copy-on-write clones of the snapshot | only the blocks each VM changes | The tenant's own quota |
 
-That is about 16 GiB per generation in total. Only the 3.4 GiB object storage copy counts against the bucket cap.
+That is about 19 GiB per generation in total. Only the 4.1 GiB object storage copy counts against the bucket cap.
 
-Measured sizes of one generation on a production installation (December 2026):
+Measured sizes of one generation on a production installation (December 2026). Ubuntu 22.04 was added later; its size is from a test build:
 
 | Family | qcow2 in the bucket and in the registry |
 | --- | --- |
@@ -40,13 +40,14 @@ Measured sizes of one generation on a production installation (December 2026):
 | Debian 13 | 0.42 GiB |
 | AlmaLinux 10 | 0.43 GiB |
 | Fedora 45 | 0.62 GiB |
+| Ubuntu 22.04 | 0.76 GiB |
 | Ubuntu 24.04 | 0.67 GiB |
 | Ubuntu 26.04 | 0.89 GiB |
-| Total | 3.36 GiB |
+| Total | 4.12 GiB |
 
 ## The shared bucket cap
 
-The OS image mirror and the managed SSH build share the `cdi-os-images` bucket and its cap, `SYSTEM_QUOTA_CDI_OS_IMAGES`. The mirror uses most of it. On the installation above, the mirror held 183 GiB, the managed SSH disks of three generations held 9.5 GiB, and the cap was 260 GiB. The remaining 67 GiB is room for about 20 more generations.
+The OS image mirror and the managed SSH build share the `cdi-os-images` bucket and its cap, `SYSTEM_QUOTA_CDI_OS_IMAGES`. The mirror uses most of it. On the installation above, the mirror held 183 GiB, the managed SSH disks of three generations held 9.5 GiB, and the cap was 260 GiB. The remaining 67 GiB is room for about 16 more generations of seven families.
 
 When the bucket is full, the upload fails, and the family keeps its previous image. VMs are not affected. To make room, raise `SYSTEM_QUOTA_CDI_OS_IMAGES` in the cluster's Fleet configuration. Changing the ObjectBucketClaim makes Rook drop the bucket's public read policy, so run the policy job right after it applies:
 

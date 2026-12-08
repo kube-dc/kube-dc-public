@@ -8,12 +8,30 @@ open **Access** and check for **Managed SSH enabled**.
 ## Add managed SSH to an existing VM
 
 You need a Project administrator account and a running VM with a working
-Project-key login. Automatic setup supports amd64 Debian 12, Ubuntu 24.04,
-Ubuntu 26.04, and Fedora 45 when your installation has approved the package
-for that OS. Ubuntu 26.04 needs at least 2 GiB of configured guest RAM for the
+Project-key login. Automatic setup supports amd64 Debian 12, Ubuntu 22.04,
+Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 10, and Fedora 45 when your installation
+has approved the package for that OS. Ubuntu 26.04 needs at least 2 GiB of configured guest RAM for the
 restart. Setup preserves the original guest account and SSH key.
 
-1. Open the VM's **Access** tab and select **Migrate to Managed SSH**.
+On AlmaLinux 10, first let the QEMU guest agent read the SSH host key. Kube-DC
+confirms the VM's identity with it before it installs anything. As root in the
+VM:
+
+```sh
+sed -i 's/^FILTER_RPC_ARGS="--allow-rpcs=/FILTER_RPC_ARGS="--allow-rpcs=guest-file-open,guest-file-read,guest-file-close,/' /etc/sysconfig/qemu-ga
+setsebool -P virt_qemu_ga_read_nonsecurity_files 1
+systemctl restart qemu-guest-agent
+```
+
+Run all three commands. The change stays after migration. It lets the
+platform read files in the VM through the guest agent, as it already can
+through the VM's disk. This includes the SSH host keys; SELinux still blocks
+files it marks as security files, such as `/etc/shadow`. **Access** shows this step as a
+blocker until the agent allows file reads. If the SELinux command was skipped,
+migration waits at **Preparing this VM for Managed SSH…** and continues on its
+own within a minute after you run it.
+
+1. Open the VM's **Access** tab and select **Enable Managed SSH**.
    If the page reports a blocker, resolve it before continuing. A missing
    approved package requires your platform operator to enable the matching OS.
 2. Follow the progress shown in **Access**. Kube-DC verifies the guest's SSH
@@ -35,15 +53,22 @@ images when your Project has an approved root snapshot.
 2. Select an operating system. When your Project has an approved managed
    image, the wizard checks **Enable managed SSH** and shows **Approved
    managed snapshot** as the image source.
-3. Set CPU, memory, and root disk capacity. Use the storage class and minimum
+3. Keep **Also allow the Project SSH key** checked to add the Project SSH
+   key for the image's login user, such as `ubuntu`. That user then has a
+   terminal with the Project key when managed SSH is unavailable. Clear the
+   box for managed SSH only. You cannot add the key to a managed VM later.
+4. Set CPU, memory, and root disk capacity. Use the storage class and minimum
    size shown for the selected image. Keep automatic Project networking and
    start the VM on creation so the guest can enroll.
-4. Submit the request. Use **Check progress** to resume the same request until
+5. Submit the request. Use **Check progress** to resume the same request until
    the guest applies its SSH policy. Open the VM and confirm that **Access**
    shows **Managed SSH enabled**.
 
 The platform enrolls the creator as the first SSH administrator. Use the
-methods shown in **Connect** after enrollment.
+methods shown in **Connect** after enrollment. On a VM with the Project key,
+**Connect** also offers **Terminal with Project key**, and you can sign in
+from a workstation with the private key in the Project's
+`ssh-keypair-default` Secret.
 
 The root disk and its files survive a restart. Use the VM configuration
 controls to edit CPU, memory, and shutdown grace when your Project role
