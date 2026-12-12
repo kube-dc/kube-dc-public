@@ -180,7 +180,38 @@ sudo systemctl stop systemd-resolved
 sudo systemctl disable systemd-resolved
 sudo rm -f /etc/resolv.conf
 echo -e "nameserver 8.8.8.8\nnameserver 8.8.4.4" | sudo tee /etc/resolv.conf
+
+# Host LVM: keep the host's own physical volumes and volume groups, and never scan
+# or activate LVM inside pod and VM volumes. Run before the node attaches any volume.
+accept=$(sudo pvs --noheadings -o pv_name | awk 'NF{printf "\"a|^%s$|\", ", $1}')
+own=$(sudo vgs --noheadings -o vg_name | awk 'NF{printf "%s\"%s\"", (n++?", ":""), $1}')
+cat <<EOF | sudo tee /etc/lvm/lvmlocal.conf
+local {
+}
+devices {
+	global_filter = [ ${accept}"r|.*|" ]
+}
+activation {
+	auto_activation_volume_list = [ ${own} ]
+}
+EOF
+sudo lvmconfig --validate && sudo pvs   # lists the host's own PVs only, or nothing
 ```
+
+:::warning Tenant LVM inside VM disks
+Tenants often use LVM inside their VM disks and block volumes. With the default
+LVM configuration, the host scans every block device, including Ceph RBD
+devices and multipath devices from an array, and activates any volume group it
+finds. The host's LVs then hold the volume, so it cannot detach: the VM cannot
+live-migrate, and a deleted disk is never removed. The CSI node plugin logs
+`... is used either by LVM or other dm Device`.
+
+The filter above prevents this. On a node that already runs workloads, do not
+generate it: `pvs` would list tenant volumes too. Write the host's own PVs and
+VGs by hand. If root is on LVM, run `sudo update-initramfs -u` after writing
+the file. See [Plan the storage layout](installation-storage-layout.md#vm-disks)
+for how to release a tenant volume group the host has already activated.
+:::
 
 :::note The CLI installer never rewrites your resolver by default
 The steps above are the **manual** fallback. When you install with `kube-dc

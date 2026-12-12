@@ -168,6 +168,25 @@ device with `ls -lL` under `/var/lib/kubelet/pods/*/volumeDevices/` to see
 which case a driver is. Without the setting, the image import and the VM fail
 with `Permission denied` on the device.
 
+Every node also needs the host LVM filter from
+[System optimization](installation-guide.md#14-system-optimization), whichever
+class holds the VM disks: `rbd-vm`, `ceph-block` or an array class. Without it,
+the host activates LVM that a tenant created inside a disk, and holds the
+device. The volume then cannot detach. A VM on it cannot live-migrate, a
+deleted disk stays `Released`, and the CSI node plugin logs `... is used
+either by LVM or other dm Device`.
+
+To release a volume group the host has already activated:
+
+1. On that node, check that nothing on the host uses its LVs:
+   `sudo dmsetup info -c -o name,open` shows open count 0, and `/proc/mounts`
+   lists none of them.
+2. Run `sudo vgchange -an <vg>`, then write the filter. Deactivating first
+   matters: once the filter is in place, LVM no longer sees the volume group.
+   Deactivating removes only the host's device-mapper entries; the VM keeps
+   using its disk.
+3. Kubelet retries the detach within about 2 minutes.
+
 A class with `volumeBindingMode: WaitForFirstConsumer` works for VM disks. For
 such a class, CDI imports the image on the node that the scheduler selected
 for the VM, and the scheduler places the import pod there. If that node has a
