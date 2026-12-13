@@ -98,7 +98,7 @@ see
 returns the price, or says why the plan has no upfront price (many plans are
 billed from measured usage), and the service is created only when the app calls it
 again to confirm, with your choice of what deleting the service later does
-with its data (delete it, keep a final backup, or retain it). The credentials
+with its data (delete it, keep a final backup, or keep it: a delete of a retained service is refused until its policy changes). The credentials
 are delivered to a Secret in the Project. `create_cluster` creates a managed Kubernetes cluster with
 the console's defaults, and `get_kubeconfig` returns its admin kubeconfig
 after you confirm. For a persistent VM with named SSH access, use `vm_ssh`. Use `create_vm` when you choose Project-key access. Tools that delete or stop something are marked so your app

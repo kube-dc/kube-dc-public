@@ -191,9 +191,9 @@ kubectl delete servicebinding/{app}-db-owner
 # Remove the ManagedService only as described below.
 ```
 
-The template sets `deletionPolicy: Retain`: deleting the `ManagedService`
-keeps the database running in the Project, still charged, and only an
-operator can remove it. Ask the user before applying whether they want that,
+The template sets `deletionPolicy: Retain`: a request to delete the
+`ManagedService` is refused until its policy changes, so the database is
+never removed by accident. Ask the user before applying whether they want that,
 `Delete` (data and capacity freed on deletion, no final backup) or
 `SnapshotAndDelete` (a final backup first, where the family and plan support
 it), and set it. Keep the user's choice: do not replace `SnapshotAndDelete`

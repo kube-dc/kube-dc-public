@@ -311,11 +311,11 @@ The plan's `allowedDeletionPolicies` decide what deletion does. See [Delete a se
 
 | Policy | On a Managed Cluster |
 |---|---|
-| `Retain` | The platform stops managing the instance. The engine, volumes and credential Secrets keep running in your cluster, and the service name, its plan slot and its reserved capacity stay held |
+| `Retain` | A delete request is refused and the instance keeps running, managed: change the policy first. An instance your provider retained is no longer managed: the engine, volumes and credential Secrets keep running in your cluster, and the service name, its plan slot and its reserved capacity stay held |
 | `SnapshotAndDelete` | The platform takes a final backup, then removes the instance namespace from your cluster |
 | `Delete` | The platform removes the instance namespace without a final backup |
 
-Before you delete a `Retain` service, record its instance namespace:
+Before your provider deletes a `Retain` service, record its instance namespace:
 
 ```bash
 kubectl get managedservice orders-db -n my-project -o jsonpath='{.status.instanceNamespace}{"\n"}'

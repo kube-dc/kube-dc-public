@@ -393,33 +393,200 @@ again.
 
 ### Remove the database
 
-The database was created with `deletionPolicy: Retain`. With that policy,
-deleting the `ManagedService` only ends its management: the database keeps
-running in the Project and keeps using quota, and only your provider can
-remove it. To remove the database and its data, set the policy to `Delete`
-and confirm the service's name first:
+The database was created with `deletionPolicy: Retain`, so a request to
+delete it is refused: `Retain` keeps the data. To remove the database and its
+data, use **Delete the service with its data** in the console: it changes the
+policy to `Delete`, confirms the name and deletes, all for the exact database
+you reviewed.
+
+With kubectl, pin every step to the database you reviewed, so that a
+database re-created under the same name, or changed by someone else in the
+meantime, is never changed or deleted. First read it once and review what
+you read:
 
 ```bash
-kubectl annotate managedservice wordpress-db services.kube-dc.com/confirm-delete=wordpress-db
-kubectl patch managedservice wordpress-db --type merge -p '{"spec":{"deletionPolicy":"Delete"}}'
+DB_GEN= DB_GEN_UID=   # a new review forgets any earlier change
+DB_CTX=$(kubectl config current-context)   # every later step uses this context and namespace
+read -r DB_NS DB_UID DB_RV DB_RGEN DB_CREATED DB_STATE <<< "$(kubectl --context "$DB_CTX" get managedservice wordpress-db \
+  -o jsonpath='{.metadata.namespace} {.metadata.uid} {.metadata.resourceVersion} {.metadata.generation} {.metadata.creationTimestamp} policy={.spec.deletionPolicy},protected={.spec.deletionProtection},deleting={.metadata.deletionTimestamp},confirmation={.metadata.annotations.services\.kube-dc\.com/confirm-delete}')"
+echo "context $DB_CTX, namespace $DB_NS, uid $DB_UID, created $DB_CREATED, $DB_STATE"
 ```
+
+Check that this is the database you mean to remove (its creation time,
+its context and namespace). The later steps run in that context and
+namespace, also if you switch Projects in between. These steps are for a database that is not being deleted
+yet, still has `deletionPolicy` `Retain`, has deletion protection off, and
+carries no deletion confirmation
+(`policy=Retain,protected=,deleting=,confirmation=` or `policy=Retain,protected=false,deleting=,confirmation=`); for any other state, use the
+console, which shows what deleting it does. A confirmation left on a
+`Retain` database (from an earlier `Delete`) is console-only: if someone
+removes it while you work, the console reports that as someone stopping the
+deletion, which a new review here could not show. If protection is on and you
+mean to delete the database, use the console, or follow
+[Delete a service](managed-services-status-deletion.md#delete-a-service),
+whose protection change is fenced to the UID and version you reviewed. Never
+turn protection off by name: the name could hold another database by then.
+
+Changing the policy is your decision to delete the database with its data,
+not a preparation: from the moment it is written, any delete of it (yours,
+another administrator's, or a GitOps prune still retrying a delete that was
+refused under `Retain`) removes its engine and volumes, without waiting for
+the steps below (the platform removes them under `Delete` while the service's plan allows it; if the provider has withdrawn `Delete` from the plan, it applies the last policy it accepted instead (an event names it), and under `Retain` the engine and volumes stay). Change it only once you have decided, after backing up
+what you need.
+
+Then change the policy and confirm the name, for that UID and the version
+you reviewed. The API refuses the change if the UID no longer matches, and
+answers `Conflict` if the database changed since you read it; in either
+case, start again from the review. The command first checks that you
+may delete this database: a policy change you could make but a delete you
+could not would leave it deletable by someone else's later delete (a
+GitOps prune), with its data:
+
+```bash
+if [ "$(kubectl --context "$DB_CTX" -n "$DB_NS" auth can-i delete managedservices.services.kube-dc.com/wordpress-db 2>/dev/null)" != yes ]; then
+  echo "you may not delete wordpress-db: nothing changed; ask a Project administrator"
+elif [ "$DB_STATE" = "policy=Retain,protected=,deleting=,confirmation=" ] || [ "$DB_STATE" = "policy=Retain,protected=false,deleting=,confirmation=" ]; then
+  DB_ARMED=$(kubectl --context "$DB_CTX" -n "$DB_NS" patch managedservice wordpress-db --type merge -o jsonpath='{.metadata.generation} {.metadata.resourceVersion}' \
+    -p "{\"metadata\":{\"uid\":\"$DB_UID\",\"resourceVersion\":\"$DB_RV\",\"annotations\":{\"services.kube-dc.com/confirm-delete\":\"wordpress-db\"}},\"spec\":{\"deletionPolicy\":\"Delete\"}}") \
+    && read -r DB_GEN DB_ARMED_RV <<< "$DB_ARMED" && DB_GEN_UID=$DB_UID && echo "changed: generation $DB_GEN, rv=$DB_ARMED_RV"
+else
+  echo "wordpress-db is not a live, unprotected Retain database without a deletion confirmation: use the console"
+fi
+```
+
+If kubectl answers with an error other than `Conflict`, `Invalid` or a
+refusal (a timeout, a lost connection), the change may have been written
+although kubectl got no answer: treat the database as armed (any delete of
+it may now remove its data). Do not run the review command again (it would
+replace the context, namespace and UID you recorded). Write nothing else,
+and read the database you reviewed with the values you have:
+
+```bash
+kubectl --context "$DB_CTX" -n "$DB_NS" get managedservice wordpress-db \
+  -o jsonpath='{.metadata.uid} rv={.metadata.resourceVersion} {.metadata.generation} {.spec.deletionPolicy} {.metadata.annotations.services\.kube-dc\.com/confirm-delete} deleting={.metadata.deletionTimestamp}{"\n"}'
+echo "reviewed uid $DB_UID rv=$DB_RV generation $DB_RGEN"
+```
+
+Read the output in this order:
+
+- `NotFound` or another UID: the database you reviewed is gone and may have
+  been deleted with its data after the change was written. Check by the UID
+  you recorded with the event and resource commands at the end of this
+  section; do not start again on a database of the same name.
+- The UID you reviewed with a time after `deleting=`: its deletion has
+  started, and your change may have been written, so the engine and volumes
+  may already be going. Write nothing; follow its deletion by that UID with
+  the event and resource commands at the end of this section.
+- The UID you reviewed, no deletion time, with `Delete` and the
+  confirmation: the change was made, but its settings may have changed
+  after it was written. Review them again in full with
+  `kubectl --context "$DB_CTX" -n "$DB_NS" get managedservice wordpress-db -o yaml`
+  (its `metadata.uid` must be `$DB_UID`); only if everything is what you
+  expect, and after checking with the Project's other administrators, and
+  any tool that manages this database, that no one changed its deletion
+  settings since your change (a confirmation removed and restored leaves no
+  trace), set `DB_GEN=<the metadata.generation in that output> DB_ARMED_RV=<its metadata.resourceVersion> DB_GEN_UID=$DB_UID`
+  and go on below.
+- The UID you reviewed, no deletion time, without them, still at the
+  `rv=` you reviewed (`$DB_RV`): your change has not landed, but it still
+  can for as long as the API server may still carry out the request (one
+  minute by default; your provider may allow longer). It is written only to
+  that `rv=`, so it can land only while nothing else changes the database:
+  keep treating it as armed, write nothing, and read it again later; act
+  only once a read shows another `rv=`.
+- The UID you reviewed, no deletion time, without them, at another `rv=`
+  with the generation you reviewed (`$DB_RGEN`): nothing was written, and it
+  can no longer be (it was written only to `$DB_RV`, and changing the policy
+  and back would have moved the generation). Start again from the review.
+- The UID you reviewed, no deletion time, without them, at another `rv=`
+  and another generation: your change may have been written and changed
+  back since; the database cannot tell you which. Treat it as
+  someone's decision to stop the deletion: ask the Project's other
+  administrators, and any tool that manages this database, whether they
+  changed it, and agree with them before you change the policy again; start
+  again from the review only then.
 
 Give the platform a minute or two to apply the change
 ([Is the result current?](managed-services-status.md#is-the-result-current)
-has the exact check), then delete the service and check that its pods are
-gone:
+has the exact check). Then read it again and delete it only if it is still
+the database you changed, unchanged since, with the policy and the
+confirmation in place. The delete options go to kubectl on its standard
+input, so no file can be swapped in between:
 
 ```bash
-kubectl delete managedservice wordpress-db               # about a minute
-kubectl get pods -l services.kube-dc.com/service=wordpress-db    # No resources found
+read -r NOW_UID NOW_GEN NOW_RV NOW_STATE <<< "$(kubectl --context "$DB_CTX" -n "$DB_NS" get managedservice wordpress-db \
+  -o go-template='{{.metadata.uid}} {{.metadata.generation}} {{.metadata.resourceVersion}} policy={{or .spec.deletionPolicy ""}},confirmation={{$c := ""}}{{with .metadata.annotations}}{{with index . "services.kube-dc.com/confirm-delete"}}{{$c = .}}{{end}}{{end}}{{if eq $c "wordpress-db"}}confirmed{{else if eq $c ""}}none{{else}}other{{end}},deleting={{or .metadata.deletionTimestamp ""}}')"
+if [ "$NOW_UID" = "$DB_UID" ] && [[ "$NOW_STATE" != *",deleting=" ]]; then
+  echo "wordpress-db (uid $DB_UID) is already being deleted: do not delete it again; follow it with the commands below"
+elif [ -n "$DB_GEN" ] && [ "$DB_GEN_UID" = "$DB_UID" ] && [ "$NOW_UID" = "$DB_UID" ] && [ "$NOW_GEN" = "$DB_GEN" ] && [ "$NOW_STATE" = "policy=Delete,confirmation=confirmed,deleting=" ] && [ "$NOW_RV" != "$DB_ARMED_RV" ]; then
+  echo "wordpress-db moved since your change (rv=$DB_ARMED_RV, now rv=$NOW_RV): nothing deleted; see below"
+elif [ -n "$DB_GEN" ] && [ "$DB_GEN_UID" = "$DB_UID" ] && [ "$NOW_UID" = "$DB_UID" ] && [ "$NOW_GEN" = "$DB_GEN" ] && [ "$NOW_STATE" = "policy=Delete,confirmation=confirmed,deleting=" ]; then
+  echo "{\"apiVersion\":\"v1\",\"kind\":\"DeleteOptions\",\"propagationPolicy\":\"Background\",\"preconditions\":{\"uid\":\"$DB_UID\",\"resourceVersion\":\"$NOW_RV\"}}" \
+    | kubectl --context "$DB_CTX" delete --raw "/apis/services.kube-dc.com/v1alpha1/namespaces/$DB_NS/managedservices/wordpress-db" -f -
+else
+  echo "wordpress-db changed since you reviewed it, or is gone: check by the UID you recorded before starting again"
+fi
 ```
 
-If pods remain, the service was deleted under `Retain`: ask your provider to
-remove the retained database. This event names the cause:
+It deletes only at the `rv=` your change left. If it prints `moved since
+your change`, the database changed after it: the platform applying your
+change is enough, but so is someone removing the confirmation and a sync
+restoring it, which leaves the generation and the state shown as they
+were. Check with the Project's other administrators, and any tool that
+manages this database, that no one changed its deletion settings (if
+someone did, agree with them first); then run `DB_ARMED_RV=$NOW_RV` and the
+command again.
+
+The delete answers `Conflict` if the database changed between that read
+and the delete (a status update is enough). A `Conflict` cannot tell a status
+update from someone removing the confirmation (and a sync restoring it),
+which a new read cannot show either: before you run the last step again,
+check with the Project's other administrators, and any tool that manages
+this database, that no one changed its deletion settings; if someone did,
+agree with them first.
+
+The database keeps `deletionPolicy: Delete` and its confirmation until you
+change them back, also when your delete does not happen (it is refused, for
+example because someone turned deletion protection on, or you stop here). If
+you decide to keep it after all, change the policy back to `Retain`, which
+also makes a delete request refused again.
+
+Under `Delete` the platform then removes the engine and its volumes (if the
+provider withdrew `Delete` from the plan first, the policy it applies instead
+decides, as described below), which takes a few
+minutes. Check in the context and namespace you reviewed, by the UID you
+reviewed, so that another Project or another database of the same name
+never answers for this one:
 
 ```bash
-kubectl get events --field-selector reason=DeletionPolicyDowngraded
+kubectl --context "$DB_CTX" -n "$DB_NS" get managedservice wordpress-db -o jsonpath='{.metadata.uid} rv={.metadata.resourceVersion} deleting since {.metadata.deletionTimestamp}{"\n"}'
+echo "deleted uid $DB_UID at rv=$NOW_RV"
+kubectl --context "$DB_CTX" -n "$DB_NS" get events --field-selector involvedObject.uid=$DB_UID,reason=DeletionPolicyDowngraded
+kubectl --context "$DB_CTX" -n "$DB_NS" get pods,pvc -l services.kube-dc.com/service-uid=$DB_UID
 ```
+
+While the service is listed with that UID **and** a deletion time, it is
+being deleted
+([Status during deletion](managed-services-status-deletion.md#status-during-deletion)
+shows progress). With that UID and no deletion time, the delete has not happened yet. If
+the delete was refused (its answer says why), start again from the review.
+If it got no answer (a timeout, a lost connection) and the database is still
+at the `rv=` you deleted (`$NOW_RV`), the delete may still be carried out
+(for as long as the API server may still process it; one minute by default,
+your provider may allow longer): do not use the database or start again;
+read it again later. Only once it shows another `rv=` without a deletion
+time has the delete not happened, and it can no longer (it named that
+`rv=`): start again from the review. The service you deleted is gone when the name answers
+`NotFound` or shows a different UID (another database now has the name).
+It is done when that service is gone and no pods or volumes carry its UID. A `DeletionPolicyDowngraded` event for that
+UID means the platform applied another policy than `Delete`; the event
+names it and the cause (for example a plan that no longer allows `Delete`).
+Under `SnapshotAndDelete` the engine is still removed, after a final
+backup when the database can still produce one (when its engine is
+already gone, no final backup is taken and its data volumes are retained
+instead); under `Retain` the service goes away but its pods and volumes stay,
+and your provider removes them on request. Events expire after a while:
+the pods and volumes are the evidence that lasts.
 
 `Delete` takes no final backup. Backups taken earlier stay until their
 retention ends and can be

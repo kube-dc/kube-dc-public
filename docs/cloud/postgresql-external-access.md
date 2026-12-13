@@ -347,7 +347,7 @@ its `deletionPolicy`:
 | `deletionPolicy` | Gateway access |
 |------------------|----------------|
 | `Delete` | The Gateway route and the delivered Gateway binding `Secret` objects are removed together with the engine |
-| `Retain` | The platform stops managing the service, and the resources it created, including the Gateway route, are kept, so the database can stay reachable. Turn off Gateway access before you delete the service |
+| `Retain` | A delete request is refused, and the service keeps running with its Gateway route: change the policy first. A service your provider retained keeps the resources it created, including the Gateway route, so the database can stay reachable: turn off Gateway access before you ask for that |
 | `SnapshotAndDelete` | The platform takes a final backup and removes the engine. Turn off Gateway access before you delete the service |
 
 See [Status and deletion](postgresql-deletion.md).

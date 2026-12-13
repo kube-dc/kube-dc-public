@@ -67,9 +67,14 @@ Read a usable offering by its contract:
   values the plan accepts. Ask the user what deleting the service later
   should do with its data and use their answer as `deletionPolicy` (one of
   `deletionPolicies`): `Delete` frees the data and its capacity at once,
-  `SnapshotAndDelete` keeps a final backup first, `Retain` keeps the data,
-  still charged, until an operator removes it. Do not pick one for them; the
-  hosted MCP tool `create_managed_service` asks the same question.
+  `SnapshotAndDelete` keeps a final backup first, `Retain` protects the
+  data: a delete request for a `Retain` service is refused until its policy
+  is changed to `Delete` (with the confirmation annotation) or
+  `SnapshotAndDelete`. Do not pick one for them; the hosted MCP tool
+  `create_managed_service` asks the same question. A tenant deletes a
+  `Retain` service with its data from the console or the hosted MCP delete
+  tool (`deleteData`), which change the policy and delete it in one step,
+  only at the version the user reviewed.
 - `operations[].requiresApproval` previews which operations a new service
   on this plan may request and which wait for the provider; `backup` gives the
   retention range and schedule (absent means the plan takes no backups).

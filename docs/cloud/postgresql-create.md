@@ -119,9 +119,9 @@ The deletion policies behave as follows:
 
 | `deletionPolicy` | Effect of deleting the `ManagedService` |
 |------------------|------------------------------------------|
-| `Retain` | Management stops. The engine, its volumes and its data stay in the Project and can keep using capacity and quota |
+| `Retain` | A delete request is refused and the service keeps running: change the policy first, or use **Delete the service with its data** in the console ([Delete a service](managed-services-status-deletion.md#delete-a-service)). A service your provider retained is no longer managed; its engine, volumes and data stay in the Project and can keep using capacity and quota |
 | `SnapshotAndDelete` | The platform takes a final backup and then removes the engine and its volumes. This needs working backups. If the engine no longer exists, so that no final backup can be taken, the data volumes are retained instead of deleted |
-| `Delete` | The engine and its volumes are removed and the data is lost. The service must also carry the annotation `services.kube-dc.com/confirm-delete` set to the service name, or deletion waits with reason `DeletionConfirmationNeeded` |
+| `Delete` | The engine and its volumes are removed and the data is lost. The service must also carry the annotation `services.kube-dc.com/confirm-delete` set to the service name: without it, a delete request for a live service is refused and the service stays, and a deletion already under way waits with reason `DeletionConfirmationNeeded` until the annotation is added |
 
 For a service in the Project's own namespace, none of these settings apply
 when the whole Project is deleted. See

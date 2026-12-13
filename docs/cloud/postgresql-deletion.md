@@ -72,26 +72,29 @@ which policies it allows.
 
 | | `Retain` | `SnapshotAndDelete` | `Delete` |
 |--|----------|---------------------|----------|
-| Final backup | No | Yes, before removal | No |
-| Engine and data volumes | Kept in the Project | Removed after the final backup | Removed |
-| Your data | Stays on the retained volumes | Kept in the final backup | Lost, except in earlier backups |
+| A delete request | Refused: change the policy first | Accepted | Accepted with the confirmation |
+| Final backup | No | Yes, before removal, while the engine can produce one (none when the engine is gone) | No |
+| Engine and data volumes | Kept: the service keeps running | Removed after the final backup; when the engine is gone, the service is removed without one and its data volumes are retained | Removed |
+| Your data | Stays in the running service | Kept in the final backup, or, when the engine is gone, in the retained data volumes (no final backup) | Lost, except in earlier backups |
 | Extra requirement | None | The plan's `backup.enabled: true` and working backups | The annotation `services.kube-dc.com/confirm-delete` set to the service name |
 
 ### Retain
 
-- The platform stops managing the service. The database engine, its data
-  volumes, its credential Secrets and the Services it created, including a
-  Gateway route, stay in the Project. They can keep using capacity and quota.
-- The retained objects are protected: Project identities cannot change or
-  delete them. Ask your provider to remove them when you no longer need them.
-- Retained objects no longer belong to a `ManagedService`, so you cannot run
-  operations on them or create bindings for them.
+- A delete request for a `Retain` service is refused: the service keeps
+  running, managed and charged, with its engine, data volumes, credential
+  Secrets and Services, including a Gateway route.
+- To delete it, change its policy to `Delete` (with the confirmation annotation) or
+  `SnapshotAndDelete` first, or use **Delete the service with its data** in the console. See
+  [Delete a service](managed-services-status-deletion.md#delete-a-service).
+- A service your provider retained (or one retained before deletes of
+  `Retain` services were refused) is no longer managed. Its engine, data
+  volumes, credential Secrets and the Services it created, including a
+  Gateway route, stay in the Project and can keep using capacity and quota,
+  and the database can stay reachable. These objects are protected: Project
+  identities cannot change or delete them, and you cannot run operations on
+  them or create bindings for them. Ask your provider to remove them.
 - The service's backup history records remain, and you can restore them into a
   new service.
-- Because retained resources can include a Gateway route, the database can stay
-  reachable. Turn off Gateway access and delete the bindings you no longer need
-  before you delete the service. See
-  [Disable Gateway access](postgresql-external-access.md#disable-gateway-access).
 
 ### SnapshotAndDelete
 

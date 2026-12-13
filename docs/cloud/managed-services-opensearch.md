@@ -142,7 +142,7 @@ users and global cluster state. Restore does not modify the source.
 
 OpenSearch offers exact snapshot recovery, not point-in-time recovery. Use
 [backup and restore](managed-services-backup-restore.md) for the common request,
-retention and deletion contracts. `Retain` preserves the engine and data;
+retention and deletion contracts. `Retain` keeps the service, its engine and data (a delete request is refused until the policy changes);
 `Delete` removes them; `SnapshotAndDelete` requires a verified final backup
 before removal. Retained backups remain subject to their original expiry and
 Project bucket lifecycle.

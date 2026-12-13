@@ -180,7 +180,7 @@ in the console before you delete.
 
 | Policy | Result |
 |---|---|
-| `Retain` | Kube-DC stops managing the service. The server, both volumes and the Secrets stay in your Project |
+| `Retain` | A delete request is refused and the service keeps running: change the policy first, or use **Delete the service with its data** in the console. A service your provider retained is no longer managed; the server, both volumes and the Secrets stay in your Project |
 | `SnapshotAndDelete` | Takes a final dump first, then removes the server and the data volume. The backups volume stays, with the final dump |
 | `Delete` | Removes the server, the data volume, the backups volume and the Secrets |
 
@@ -195,9 +195,9 @@ in your Project, at your organization's rates: the CPU and memory of the
 server and the block storage of its data volume. The first backup creates a
 second volume for the dumps, by default twice the size of the data volume
 and at most the plan maximum; it is charged as block storage from the moment
-it exists. Volumes that remain after you delete the service (both under
-`Retain`, the backups volume under `SnapshotAndDelete`) are charged until
-you remove them.
+it exists. Volumes that remain after the service is gone (the backups volume under
+`SnapshotAndDelete`, and both volumes of a service your provider retained)
+are charged until they are removed.
 
 ## Limits
 

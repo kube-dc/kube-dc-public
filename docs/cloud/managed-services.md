@@ -158,6 +158,7 @@ Use separate Projects for teams or workloads that must not share credentials.
 
 `spec.deletionPolicy` selects `Retain`, `SnapshotAndDelete`, or `Delete`.
 The default is `Retain`. Available policies depend on the plan and service family.
+A delete request for a `Retain` service is refused: change the policy first, or use **Delete the service with its data** in the console.
 `spec.deletionProtection: true` blocks deletion of the service resource until you disable protection in a separate update.
 
 :::warning Project deletion removes service data
