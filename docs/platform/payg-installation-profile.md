@@ -68,15 +68,22 @@ installs it; keep unneeded sources unselected.
 | Capability | Fleet bundle or component | Required setup |
 | --- | --- | --- |
 | Core usage, estimate API and statements | `platform/payg` | `--payg`, installation identity, database/TLS, resource products, rate card and organization policy |
-| Automatic source preparation and proof | `platform/payg/components/continuous-source-hours`, `continuous-native-hours`, `selected-hour-proofs`, `shared-evidence` | Installation-owned active source manifest and compatible worker pins |
+| Automatic source preparation and proof | `platform/payg/components/settlement-worker`, `settlement-evidence-workers`, `shared-evidence` | Installation-owned active source manifest. The settlement worker proves each closed source hour and projects it into usage rows. |
+| Five-minute captures in metering | `platform/payg/components/metering-tasks` plus one component per source: `metering-task-rbd`, `metering-task-rgw`, `metering-task-managed-fees`, `metering-task-kdc-fees` | The source's bundle below and its configuration. Each component runs that source's census (and, for fees, its writer renewal) inside `kube-dc-metering`. |
 | Automatic monthly settlement | `platform/payg/components/settlement-automation` and `settlement-worker` | Configure standing authorization, cutoff, start month and source continuation. Pin both deployments to the same `PAYG_RECEIVER_IMAGE` digest. The worker uses a separate database pool and resumes committed work after a restart. |
 | Automatic Stripe invoicing | `platform/payg/components/automatic-stripe-issuance` | Enable Stripe export and automatic enrollment. Set `PAYG_EXPORT_AUTO_ISSUE_FROM` to the first authorized prospective billing period. Use test mode to verify an approved statement reaches the correct customer before enabling live issuance. |
 | Stock log and metric charges | `platform/payg/components/stock-telemetry-shadow` | Stock Loki/Mimir source identity, exact topology, namespace attribution and qualified v2 pricing terms |
-| Object and platform backup capacity | `platform/payg-rgw`, `platform/payg-backup`, `platform/payg/components/object-uid-census` | Local RGW store identity, census scope, customer/platform allocation, source manifest and backup registrations |
-| Ceph block and retained storage | `platform/payg-rbd` | Local Ceph identity, storage classes, payer bindings and activated RBD source contract |
-| Managed-service plan fees | `platform/payg-managed-fee` | `--payg-managed-fees`, rendered local scope and activated first fee enrollment |
-| Managed Kubernetes fees | `platform/payg-kubernetes-fee` | Local controller scope and activated first fee enrollment |
+| Object and platform backup capacity | `platform/payg-rgw` with `metering-task-rgw`, `platform/payg-backup`, `platform/payg/components/object-uid-census` | Local RGW store identity, census scope, customer/platform allocation, source manifest and backup registrations |
+| Ceph block and retained storage | `platform/payg-rbd` with `metering-task-rbd` | Local Ceph identity, storage classes, payer bindings and activated RBD source contract |
+| Managed-service plan fees | `platform/payg-managed-fee` with `metering-task-managed-fees` | `--payg-managed-fees`, rendered local scope and activated first fee enrollment |
+| Managed Kubernetes fees | `platform/payg-kubernetes-fee` with `metering-task-kdc-fees` | Local controller scope and activated first fee enrollment |
 | Retention and dictionary cleanup | `platform/payg/components/hot-archive` | Compatible SQL role, prepared GC profile, selected retention policy and any required archive credentials |
+
+Apply a source's bundle before adding its `metering-task-*` component, and add
+the component in a later commit. Metering reads the RGW census scope when it
+starts: if the scope ConfigMap does not exist yet, the RGW task is refused
+until metering restarts. Fee components need their scope revision in
+`cluster-config.env` before they render.
 
 CPU, memory, IPv4 and local-path resource collection use the core collector's
 installation-specific products and class provenance. A class name alone is not
@@ -108,11 +115,12 @@ existing overlay. Keep the existing installation's billing identity when you
 upgrade or add components.
 
 Add the selected core components to the existing `payg` Flux layer. Add each
-selected source bundle as a separate per-cluster Flux layer, using its README.
-Configure the required identities and digest-pinned images before unsuspending
-it. The setup has a deliberate one-time enrollment boundary: publish and
-activate the installation's first qualified source terms before their future
-whole-hour start. Installing CronJobs alone does not authorize charges.
+selected source bundle as a separate per-cluster Flux layer, using its README,
+and its `metering-task-*` component to the `payg` layer. Configure the required
+identities and digest-pinned images before unsuspending it. The setup has a
+deliberate one-time enrollment boundary: publish and activate the
+installation's first qualified source terms before their future whole-hour
+start. Capturing evidence alone does not authorize charges.
 
 ## Run the preflight
 
@@ -230,10 +238,13 @@ CNPG cluster when the installation's measured workload requires it.
 
 ## Suspend or disable billing
 
-To pause processing, suspend the selected CronJobs through their configuration
-switches, reconcile their Flux layers, and let active Jobs finish. Suspending a
-Flux Kustomization does not suspend the CronJobs it already installed.
-For managed fees, use the exact switches in
+To pause processing, remove the `metering-task-*` and
+`settlement-evidence-workers` components from the `payg` layer and reconcile;
+metering finishes a running capture before it restarts without them. The
+backup censuses, the purchase signer, evidence maintenance and shared GC are
+CronJobs: suspend them through their configuration switches and let active
+Jobs finish. Suspending a Flux Kustomization does not suspend the CronJobs it
+already installed. For managed fees, follow
 [the managed-fee disable procedure](payg-managed-fees.md#turning-it-off).
 
 To disable the capability, stop the installed PAYG collector and workers and set

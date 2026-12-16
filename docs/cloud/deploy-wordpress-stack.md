@@ -335,10 +335,10 @@ spec:
               STAMP=$(date -u +%Y%m%d-%H%M%S)
               aws s3 cp /out/wp-content.tgz \
                 "s3://$BUCKET_NAME/backups/wp-content-$STAMP.tgz" \
-                --no-progress --endpoint-url "https://s3.<domain>"
-              aws s3 ls "s3://$BUCKET_NAME/backups/" --endpoint-url "https://s3.<domain>"
+                --no-progress --endpoint-url "$BUCKET_ENDPOINT"
+              aws s3 ls "s3://$BUCKET_NAME/backups/" --endpoint-url "$BUCKET_ENDPOINT"
           envFrom:
-            - configMapRef: { name: wordpress-files }   # BUCKET_NAME
+            - configMapRef: { name: wordpress-files }   # BUCKET_NAME and BUCKET_ENDPOINT
             - secretRef: { name: wordpress-files }      # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
           volumeMounts:
             - { name: out, mountPath: /out }
@@ -356,12 +356,12 @@ kubectl wait --for=condition=complete job/wp-content-backup --timeout=240s
 kubectl logs job/wp-content-backup -c upload | tail -2
 ```
 
-:::info Use the public S3 endpoint from workloads
-From pods, use your provider's public S3 endpoint, usually
-`https://s3.<domain>` where `<domain>` is your Kube-DC domain. The in-cluster
-address in the ConfigMap (`BUCKET_HOST`) is not reachable from Project
-networks. The `amazon/aws-cli` image has no `tar`, so a busybox init
-container makes the archive.
+:::info Check the endpoint from the Project
+The Job reads `BUCKET_ENDPOINT` from the bucket ConfigMap. If your
+provider omits it, set `BUCKET_ENDPOINT` explicitly on the upload
+container using the HTTPS URL in **Details**. Rook's `BUCKET_HOST`
+can be unreachable from a Project network. The init container creates
+the archive and the AWS CLI container uploads it.
 :::
 
 ## What you built
@@ -603,5 +603,5 @@ for the policies.
 | The app does not become ready | `kubectl describe app wordpress`: the step that waits says why, for example a missing `wordpress-db-password` Secret while the binding is not ready yet |
 | No address or certificate | The app's **Address** step (`RoutePublished`), and `kubectl get certificate` |
 | The install Job stays `Pending` | It must run on the volume's node: check that the WordPress pod is running. `kubectl describe pod -l job-name=wordpress-install` shows what the node lacks |
-| The S3 upload times out | Use the public S3 endpoint, not `BUCKET_HOST` |
+| The S3 upload times out | Check `BUCKET_ENDPOINT` and confirm the Project can reach it |
 | A database Service name collides | Name the `ManagedService` differently from the app |

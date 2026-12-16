@@ -199,10 +199,9 @@ Scope and current limits, stated plainly:
 - Etcd snapshots protect **Kubernetes API state**; they do not protect
   PersistentVolume contents — protect application data through its owning
   service (database backups, volume snapshots, object storage).
-- Restore currently supports **single-replica etcd datastores**;
-  multi-replica restore is on the roadmap. For clusters using the default
-  three-replica dedicated datastore, restore is an assisted operation
-  until then.
+- The controller can restore a single-member or highly available etcd
+  datastore. For a multi-member restore it rebuilds each member from the
+  same snapshot. The manual recovery procedure covers one member only.
 
 ## Isolation and security
 

@@ -1,8 +1,8 @@
 # Quickstart: install Kube-DC on three servers
 
-This is the shortest path from bare servers to a working Kube-DC cluster you can
-log into. It is linear, every command is copy-pasteable, and it stops at a
-verified checkpoint after each phase.
+Use this guide to install Kube-DC on three servers and verify that you
+can sign in. Replace the example addresses, disk names and repository
+settings with your own. Check the result of each phase before continuing.
 
 :::info Which installation page do I need?
 Three pages, three jobs. Read them in this order only if you need all three.
@@ -62,7 +62,7 @@ two of them (the domain and the addresses) are painful to change afterwards.
 | 4 | Public address for the front door | `203.0.113.10` | Where `*.dc.example.com` resolves |
 | 5 | Admin email | `ops@example.com` | Used for ACME registration |
 | 6 | GitHub owner + repo name | `my-org`, `my-kube-dc-fleet` | An **empty, private** repo. `init` creates it if it does not exist. This page uses GitHub |
-| 7 | Storage devices for Ceph | `/dev/nvme1n1` per node | **Will be wiped.** Must be raw |
+| 7 | Storage devices for Ceph | `/dev/nvme1n1` per node | Use dedicated empty raw disks. Ceph takes ownership of them |
 | 8 | Cloud VLAN id + NIC | `200`, `eth1` | For tenant networking |
 | 9 | SSH user with passwordless sudo | `ubuntu` | Must already exist on all three servers. `root` also works |
 | 10 | Local fleet checkout path | `~/kube-dc-fleet` | Writable on your workstation; every later command needs it |
@@ -248,25 +248,32 @@ API answers `/readyz`. They turn `Ready` during step 4.
 
 ## 4. Install the platform
 
-One command scaffolds a GitOps repository, hands off to Flux, and reconciles the
-whole platform. Put your answers in a config file so the run is reviewable and
-repeatable.
+The installer generates the Fleet configuration for the platform, including
+Rook Ceph, system buckets and the S3 endpoint. Use your worksheet values
+in `dc1.env`. Set `KUBE_DC_INIT_REPO` to the same local directory as
+`KUBE_DC_FLEET`. Verify the SSH host keys for all three nodes before you
+apply the plan. The installer uses each connection to check the selected
+disk. For a storage array or several disks per server, see
+[Plan the storage layout](installation-storage-layout.md).
 
 ```bash
 cat > dc1.env <<'EOF'
 # --- Orchestration: how init should run. These keep the KUBE_DC_INIT_ prefix.
 KUBE_DC_INIT_MODE=install
+KUBE_DC_INIT_INSTALLATION_KIND=kube-dc
 KUBE_DC_INIT_PRESET=cloud-vlan
-KUBE_DC_INIT_SSH_HOST=ubuntu@192.168.0.11   # worksheet #9@#3
+# Map each Kubernetes node name to its verified SSH target.
+KUBE_DC_INIT_SSH_HOST=ubuntu@192.168.0.11
+KUBE_DC_INIT_PRIMARY_NODE=dc1-master-1
+KUBE_DC_INIT_NODE_SSH_HOSTS=dc1-master-2=ubuntu@192.168.0.12,dc1-master-3=ubuntu@192.168.0.13
 # GitOps target: a NEW, EMPTY, PRIVATE repository.
-# KUBE_DC_INIT_REPO is the LOCAL directory the fleet is checked out into. It is
-# required even for new-repo (dry-run passes without it; apply stops at
-# "RepoPath is required"). Later steps use this path too.
+# Choose the local checkout explicitly so later commands use the same path.
+# Without an explicit path the CLI uses KUBE_DC_FLEET or ~/.kube-dc/fleet.
 KUBE_DC_INIT_FLEET_MODE=new-repo
 KUBE_DC_INIT_PROVIDER=github
 KUBE_DC_INIT_GITHUB_OWNER=my-org
 KUBE_DC_INIT_GITHUB_REPO=my-kube-dc-fleet
-KUBE_DC_INIT_REPO=/home/ubuntu/kube-dc-fleet   # must equal $KUBE_DC_FLEET (worksheet #10)
+KUBE_DC_INIT_REPO=/home/ubuntu/kube-dc-fleet
 
 # --- Cluster identity. These are PLAIN keys, with NO prefix.
 CLUSTER_NAME=dc1
@@ -289,7 +296,7 @@ KUBE_OVN_GW_NODES=dc1-master-1,dc1-master-2,dc1-master-3
 # METALLB_FLOATING_IP you MUST also state the layer or init refuses.
 INGRESS_ADDRESS_LAYER=none
 
-# --- Object storage: one raw device per node, WHICH WILL BE WIPED
+# --- Object storage: one empty raw device per node for Ceph
 OBJECT_STORAGE_MODE=rook-ceph-multi-node
 EOF
 
@@ -302,9 +309,13 @@ kube-dc bootstrap init --config dc1.env \
   --dry-run
 ```
 
-Read the plan. Check the **`Front door:`** line, which states the address your
-users dial and which nodes answer, and check the list of
-**devices to be wiped**. When it matches what you intended:
+Check **Front door** for the entry address and ingress nodes. Read the
+**Managed services** line and warnings. If the catalog is off, check
+[storage requirements](managed-services-enable.md) before you proceed.
+
+Compare each `--ceph-node` argument with the disk inventory on that host.
+The plan summary can omit device names. Confirm every selected disk is empty
+and dedicated to Ceph before you apply the same command.
 
 ```bash
 # Same command, --yes instead of --dry-run
@@ -571,7 +582,7 @@ Which phases are safe to re-run:
 | `bootstrap init` after it pushed | Fix forward | Do **not** delete the repo. Fix the cause and re-run; it resumes |
 | `init` killed mid-scaffold | Inspect first | Untracked files in the fleet repo trip the clean-tree gate. Inspect them, then remove or commit them |
 | `oidc-cutover` (standalone, or `init`'s finalize step) | Yes | Finished nodes are skipped; a node whose config was patched but whose running apiserver lacks the flag is finished, not counted done. `--rollback` undoes it |
-| Ceph device wipe | **No** | Destructive and not reversible. Verify the device list in the dry run |
+| Ceph disk allocation | **No** | Verify each selected device on its host before you apply the plan |
 
 Two things that are **not** convergence: changing `init` arguments against an
 existing overlay does not re-apply most of them (edit the fleet repo instead),

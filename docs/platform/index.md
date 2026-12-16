@@ -12,6 +12,8 @@ run the management cluster.
 | Understand the product model | [Architecture overview](architecture-overview.md) |
 | Plan an installation | [Installation overview](installation-overview.md) |
 | Install the platform for the first time | [Quickstart](quickstart.md) |
+| Choose storage for system and tenant workloads | [Plan the storage layout](installation-storage-layout.md) |
+| Check the built-in S3 service | [Operate Rook Ceph object storage](deploy-rook-ceph-object-storage.md) |
 | Install the OS on bare-metal servers through their BMCs | [Provision bare-metal servers with a Metal3 bastion](provision-bare-metal-servers-metal3.md) |
 | Look up every installation option and recovery step | [Installation guide](installation-guide.md) |
 | Understand Organizations, Projects, and access | [Multi-tenancy and access control](architecture-multi-tenancy.md) |

@@ -1,10 +1,14 @@
 # Running more than one backend API replica
 
-The Kube-DC backend (`kube-dc-backend`, which also serves the console API) can
-run several replicas behind the gateway. Each request may reach any replica:
-one-use links and sessions work whichever one they land on, and a rolling
-update replaces pods without a gap. One replica remains the default and needs
-none of the settings below.
+Keep **one backend API replica with autoscaling disabled** for a standard
+Console API installation. [Managed VM SSH](managed-vm-ssh.md) requires this
+topology. Its automatic mode stays off when those requirements are missing,
+and the chart rejects an explicit request to enable it.
+
+The settings below apply only to releases that support distributed ticket
+redemption and relay forwarding. Verify the pinned chart and backend together
+before changing an existing installation. An open console session can end
+when its serving Pod is replaced.
 
 ## What changes with more than one replica
 
@@ -27,7 +31,9 @@ console address, and the customer signs in through "Forgot password".
 
 ## Prerequisites
 
-1. The worker Deployment: `backend.worker.enabled: true`.
+1. Confirm that the installation does not require managed VM SSH and
+   the release supports shared tickets and relays. Enable the worker
+   Deployment with `backend.worker.enabled: true`.
 2. A Secret in the backend namespace holding at least 32 random bytes under
    the key `key`, for example:
 

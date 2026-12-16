@@ -216,7 +216,9 @@ reserved in kube-ovn IPAM. Three rules are load-bearing:
    both answer ARP for one IP on one segment. If an anchor IP ever
    resolves to two MACs, audit `kubectl get ovn-eip -o wide` for a
    pre-exclusion allocation and re-home it (detach/re-attach the VPC's
-   external subnet; fresh allocations honor the exclusion).
+   external subnet; fresh allocations honor the exclusion). The router's port
+   gets a new address then, and so does the EIp that holds the router's
+   address: see [How many addresses a Project takes](#how-many-addresses-a-project-takes).
 3. **Test the VIP with SNI, from off the node.** `curl https://<VIP>/`
    gets a TCP handshake and then an Envoy reset (no SNI filter-chain
    match), which you cannot tell apart from a broken VIP. Use
@@ -224,6 +226,61 @@ reserved in kube-ovn IPAM. Three rules are load-bearing:
    And never test from a cluster node: kube-proxy intercepts
    LoadBalancer IPs in the OUTPUT path, so node-originated probes never
    reach the wire.
+
+## How many addresses a Project takes
+
+A Project's router has a port on every external network the Project is
+attached to, and each port holds one address of that network. kube-ovn records
+it as the `OvnEip` `<project namespace>-<network>` (type `lrp`). The Project
+uses that address itself; it is not overhead:
+
+| Network | What holds the router's address |
+|---|---|
+| The Project's egress network | The Project's `default-gw` EIp. It is the address the Project's outbound traffic leaves from. |
+| A public network that is not the Project's egress network | The Project's first EIp on that network. Unless the network is the installation's default external network, which every Project is attached to, the Project is attached when that EIp is created and detached about ten minutes after its last public address is gone. |
+
+Every further EIp gets an address of its own. So does every Floating IP, also
+the first one: a Floating IP maps a whole address to one workload, and the
+router's address is shared with the Project's SNAT rules. A Project whose first public address is a
+Floating IP therefore takes two addresses of the public network, the router's
+and the Floating IP's; its next EIp takes the router's.
+
+A FIp whose `spec.eip` names an EIp that holds the router's address is
+refused, and the FIp's status conditions carry the reason. Create another EIp
+for it, or leave `spec.eip` empty.
+
+An EIp that holds the router's address follows the router. kube-ovn gives a
+router port a new address when it builds the port again, which happens when
+an operator detaches the Project from the network and attaches it again. The
+EIp then takes the new address, and a Warning event `AddressChanged` on the
+EIp names the old and the new one (the old one only, when the new address is
+not known yet). The manager itself rebuilds only a port
+that is missing.
+
+```bash
+# Router addresses of a Project, and the EIp that holds each (<none>: free)
+kubectl get ovn-eip -o custom-columns='NAME:.metadata.name,NETWORK:.spec.externalSubnet,IP:.status.v4Ip,EIP:.metadata.labels.network\.kube-dc\.com/eip' \
+  | grep -E "^(NAME|<project namespace>-)"
+```
+
+Limits and upgrade behaviour:
+
+- The manager attaches a Project to a network only while that leaves the pool
+  one address in reserve, and it checks before it attaches. With one free
+  address the manager attaches no further Project to the network; an EIp in a
+  Project that is attached already can still take that Project's free router
+  address.
+- An EIp waits for the router's port while kube-ovn builds it, usually a few
+  seconds; its status conditions say so. On a network that is full it does
+  not wait: it gets an address on another network of the same type that has
+  room, or is refused with the reason.
+- Deleting an EIp that holds a router address frees the address for the
+  Project's next EIp. It does not delete the router's port.
+- Addresses that exist keep what they have. A Project created between January
+  2026 and the release with this behaviour has a `default-gw` EIp with an
+  address of its own next to the router's; its outbound traffic leaves from the
+  router's address (`kubectl get ovn-snat-rule <project namespace>`), not from
+  the address `default-gw` shows.
 
 ## Gateway MTU (oversized packets from outside)
 

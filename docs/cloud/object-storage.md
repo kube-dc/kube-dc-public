@@ -47,25 +47,27 @@ spec:
 
 The `kube-dc.com/organization` label must identify the owning Organization. The console uses it to count manually created claims in Organization usage and bucket totals.
 
-When the claim is bound, Rook creates a **Secret** and a **ConfigMap** with the bucket's S3 credentials in the same namespace. To read them, run:
+When the claim reaches `Bound`, look for two resources named after the claim
+in the same namespace. The **Secret** contains `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY`. The **ConfigMap** contains the connection details.
+Check the resources without printing secret values.
 
 ```bash
-# Check bucket status
-kubectl get objectbucketclaim -n acme-production
-
-# Get per-bucket S3 credentials
-kubectl get secret my-bucket -n acme-production -o yaml
-
-# Get bucket connection info
-kubectl get configmap my-bucket -n acme-production -o yaml
+kubectl -n acme-production get objectbucketclaim my-bucket
+kubectl -n acme-production get secret my-bucket
+kubectl -n acme-production get configmap my-bucket -o yaml
 ```
 
-The ConfigMap contains these keys:
+| ConfigMap key | How to use it |
+|---|---|
+| `BUCKET_NAME` | Pass the full S3 bucket name to your client. It can differ from the claim name. |
+| `BUCKET_ENDPOINT` | Use this HTTPS URL from your Project when present. Kube-DC adds it after binding when your provider has configured the endpoint. |
+| `BUCKET_HOST` and `BUCKET_PORT` | These describe Rook's internal gateway. Your Project network may have no route to it. |
+| `BUCKET_REGION` | Use the provider's region if your client requires one. |
 
-- `BUCKET_ENDPOINT`: HTTPS S3 endpoint for project workloads
-- `BUCKET_NAME`: Full bucket name in S3
-- `BUCKET_PORT`: Service port
-- `BUCKET_REGION`: Region identifier
+If `BUCKET_ENDPOINT` is missing, check **Details → S3 endpoint** or ask
+your provider for a URL reachable from the workload. For an example, see
+[Use a bucket from an app](tutorials/data-services/s3-bucket-from-app.md).
 
 ### Encrypt new uploads by default
 
@@ -334,7 +336,7 @@ spec:
       image: amazon/aws-cli
       command: ["/bin/sh", "-c"]
       args:
-        - aws --endpoint-url "${BUCKET_ENDPOINT}" s3 ls "s3://${BUCKET_NAME}/"
+        - aws --endpoint-url "${BUCKET_ENDPOINT:?Set the provider HTTPS endpoint}" s3 ls "s3://${BUCKET_NAME}/"
       envFrom:
         - secretRef:
             name: my-bucket

@@ -35,18 +35,15 @@ In this example, the agent reports the following:
 
 - **Bucket**: `<organization>-<project>-reels-assets`, with the status
   `Bound`.
-- **Endpoint**: `rook-ceph-rgw-my-store.rook-ceph.svc`. This is an address
-  inside the cluster, so only apps that run in the cluster can reach it.
+- The **endpoint** shown here, `rook-ceph-rgw-my-store.rook-ceph.svc`,
+  identifies the internal gateway. Project networks may have no route to it.
 - **Access keys**: in the Kubernetes Secret `reels-assets`, in the namespace
   of the Project. The agent did not read or print the keys.
 
-The full bucket name is `<organization>-<project>-<name>`. In this name,
-`<organization>` and `<project>` are the names of your Organization and
-Project, and `<name>` is the short name you asked for. S3 tools need the full
-name. The Secret has the short name of the bucket.
-
-From your own computer, use the public S3 endpoint with the same keys. On
-kube-dc.cloud, it is `https://s3.kube-dc.cloud`. See
+For S3 operations, use `BUCKET_NAME` and `BUCKET_ENDPOINT` from the
+`reels-assets` ConfigMap. If the HTTPS URL is absent, use the endpoint
+your provider lists on the bucket's **Details** tab. Ask the agent to read
+the ConfigMap and reference the Secret by name. See
 [Create an S3 bucket and access keys](../data-services/s3-bucket-quickstart.md).
 
 ## Give the keys to an app
@@ -67,9 +64,9 @@ variable names.
 
 ## Resources used
 
-A bucket uses object storage. The Dev Pool
-includes 20 GB, the Pro Pool 100 GB, and the Scale Pool 500 GB. An empty
-bucket uses none of it.
+Open **Object Storage → Storage overview** to check your Organization's
+current bucket and capacity limits. An empty bucket still counts towards
+the bucket limit when your plan sets one.
 
 ## Common problems
 

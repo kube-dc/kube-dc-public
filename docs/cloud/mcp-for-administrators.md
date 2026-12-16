@@ -124,7 +124,13 @@ Every tool call runs as the person who signed in: the MCP token is exchanged
 for a Kubernetes token of that person, and Kubernetes RBAC decides. The server
 adds no rights, and the MCP token itself never reaches Kubernetes.
 
-Tools carry MCP annotations, so apps ask the person before a destructive one.
+MCP annotations identify destructive tools. Each client controls when it
+asks for confirmation. Review that policy before connecting a write-capable
+session. For inspection, use the read-only URL.
+
+Check `tools/list` on the URL you connected to. Older backends can offer
+`get_doc` separately and omit `wait`. Use the resource's status in the
+console or the available read tools to check completion in that case.
 
 | Tool | Kind | What it does |
 |---|---|---|
@@ -135,6 +141,7 @@ Tools carry MCP annotations, so apps ask the person before a destructive one.
 | `get_logs` | read | The last lines of a pod's log, or of an app's build (`build`). |
 | `get_resources` | read | Any Kubernetes object the person may read. Secret values are masked. |
 | `rollout_status` | read | Whether an app is live: ready, progressing or failed with the reason, its pods, recent log lines of a failing pod and its HTTPS URL. |
+| `wait` | read | Waits for a resource to reach a condition and returns the last state and reason. |
 | `list_secrets` | read | The project's managed secrets: type, key names (never values), which apps use each one, and its console page. |
 | `create_project` | write | Creates a project. |
 | `create_vm` | write | Creates a Project-key VM through the compatibility flow, with image, quota and storage checks. |
@@ -161,8 +168,7 @@ Tools carry MCP annotations, so apps ask the person before a destructive one.
 | `create_webhook` | write | Sends the organization's platform events (deploys, live hostnames, previews, alerts) to an HTTPS URL, signed. Organization admins only. |
 | `connect_repository` | write | Sets up keyless deploys from GitHub Actions for a repository: machine identities for its production (and preview) environment, plus the workflow files and repository variables to add. Organization admins only. |
 | `registry_login` | write | Where your provider offers a container registry service: a `docker login` command for it, valid 15 minutes, with the user's own push or pull rights. Not offered to read-only sessions. |
-| `search_docs` | read | Searches the Kube-DC documentation and returns the best-matching sections with links. |
-| `get_doc` | read | Reads one documentation page as Markdown, or lists the pages. |
+| `search_docs` | read | Finds sections by `query`, reads a page by `path` or URL, or lists pages with no arguments. |
 | `create_cluster` | write | Creates a Managed Cluster as the console does (catalog version and worker image, dedicated etcd, HTTPS API address). Workers count against the Project's quota. |
 | `get_kubeconfig` | write | Returns a managed cluster's admin kubeconfig, a credential. The user confirms first, and the call is audited as a reveal. Not offered to read-only sessions. |
 | `create_snapshot` | write | Takes a snapshot of a disk, with the snapshot class of its storage class. |
@@ -173,8 +179,46 @@ Use `vm_ssh` with an optional top-level `project` and a `request` object contain
 
 Read-only sessions offer only the read tools above, plus `query`, which runs
 a short read-only script over the read tools to combine several reads in one
-call. `search_docs` and `get_doc` are there unless your provider turned the
-documentation tools off.
+call. Call `wait` directly outside the script. Unless your provider turned
+documentation tools off, `search_docs` also reads full pages. Existing
+`get_doc` calls continue to work. The public documentation endpoint still
+lists both tools.
+
+### Waiting for a resource
+
+After creating a managed service, pass its name to `wait`. This example
+waits up to ten minutes for a cache on a Project URL.
+
+```json
+{"kind":"managed_service","name":"cache","until":"Ready","timeoutSeconds":600}
+```
+
+On an Organization URL, add `project` with the Project name. For
+`kind=project`, use the Project name as `name` on either URL.
+
+| Resource kind | Supported `until` values |
+|---|---|
+| `managed_service`, `project`, `cluster`, `deployment` | `Ready` |
+| `vm` | `Running` or `Ready` (running and ready) |
+| `app` | `Ready` for the rollout or `RoutePublished` for its public hostname |
+| `service` | `RoutePublished` for a Service with `expose-route` |
+| `job` | `Succeeded` using the job name returned by `run_job` |
+
+When `deploy_app` returns a `build` name, pass it as `build` with
+`kind=app` and `until=Ready`. This waits for that build to roll out even
+if the previous release is still serving.
+
+The server checks the named object with the caller's permissions. One call
+produces one audit event. The result gives `status` (`reached`, `failed` or
+`timeout`), the last state and any reason. A timeout ends only the wait.
+Repeat `wait` to continue checking. If the session expires, sign in again first.
+
+The default wait is 300 seconds. Set `timeoutSeconds` from 1 to 600 and
+allow a longer tool timeout in the client. Clients that supply an MCP
+progress token receive progress notifications over the response stream.
+Other clients receive a single JSON result.
+
+### Resources and prompts
 
 The server also offers resources and prompts. Resources are read-only text:
 six step-by-step guides (`kube-dc://guide/<name>`), the agent skills with
@@ -186,8 +230,8 @@ instructions and is the only prompt read-only sessions get. None of them holds d
 ## Data handling
 
 - **What leaves the platform:** tool results go to the AI app, and from there
-  to its model provider, under that app's terms. Only what a tool returns is
-  sent; the server does not stream anything else.
+  to its model provider, under that app's terms. A `wait` call can also send progress
+  notifications with the resource name, state and requested condition.
 - **Secrets:** `get_resources` masks Secret values (keys and sizes only). It
   returns them only when the assistant asks to reveal them, never on a
   read-only URL, and every reveal is recorded in the audit log.

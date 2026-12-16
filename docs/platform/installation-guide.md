@@ -9,12 +9,10 @@ Three pages, three jobs. Read them in this order only if you need all three.
 | **[Installation overview](installation-overview.md)** | *What am I choosing, and what will it change?* | Before the quickstart, to pick a topology and understand the network model and what Flux installs. Concepts, not copy-paste. |
 | **[Installation guide](installation-guide.md)** | *What are all the options, and what if it goes wrong?* | For alternative topologies, the manual RKE2 fallback, per-flag reference, day-2 migrations, and recovery. |
 
-All three describe the **same installer**. Where they overlap, follow the
-Quickstart: it is the tested path. A CLI test checks that the command and
-long flags of every line that starts with `kube-dc` on these three pages exist
-in the CLI. The same test
-checks a few key names in the Quickstart example config. It does not check
-values or results.
+All three pages use the same installer. Start with the Quickstart for
+the three-server example. The CLI tests check command names, long flags
+and required configuration keys. Review the dry run for your own hardware,
+storage and network before applying the plan.
 
 An AI agent can drive the same path with the `install-kube-dc` agent skill
 (`npx skills add kube-dc/kube-dc-public --skill install-kube-dc`): it gathers the
@@ -38,9 +36,10 @@ baseline. The storage prerequisite gate holds Ceph installation if a node fails
 these checks. See [Rook's CephX client requirements](https://rook.github.io/docs/rook/v1.19/Storage-Configuration/Advanced/cephx-key-rotation/).
 Other RKE2-supported systems can be used with object storage disabled.
 
-Use CLI `v0.9.28` for platform bundle `v0.9.28`. The CLI selects the matching
-starter automatically. For a reproducible installation, you can pass the
-bundle's immutable OCI digest with `--starter-ref`.
+Use the CLI release that matches your platform bundle. A released CLI
+selects its qualified Fleet Starter. To reproduce an installation, record
+the full OCI reference with its digest and pass it with `--starter-ref`.
+Check `kube-dc bootstrap init --help` before using examples with an older CLI.
 
 On Ubuntu 24.04, install the HWE kernel (`linux-generic-hwe-24.04`, Linux 7.0)
 and reboot each node before installing RKE2. `bootstrap init` refuses a Ceph
@@ -998,7 +997,11 @@ kube-dc bootstrap init \
   --fleet-mode=new-repo \
   --repo=$HOME/fleet-dc1 \
   --github-owner=my-org --github-repo=my-kube-dc-fleet \
+  --installation-kind=kube-dc \
   --object-storage-mode=rook-ceph-multi-node \
+  --primary-node=master-1 \
+  --node-ssh-host=master-2=root@192.168.0.2 \
+  --node-ssh-host=master-3=root@192.168.0.3 \
   --ceph-node=master-1=nvme1n1 \
   --ceph-node=master-2=nvme1n1 \
   --ceph-node=master-3=nvme1n1 \
@@ -1039,9 +1042,11 @@ applying.
 | `--repo` | Local path for the fleet checkout. Point it at an **empty directory**. The CLI pulls the shared platform trees into it from the fleet-starter OCI artifact. Default when omitted: `$KUBE_DC_FLEET`, else `~/.kube-dc/fleet` |
 | `--starter-ref` | Immutable full OCI starter reference. Released CLIs select their qualified platform bundle; pin that bundle explicitly in controlled/reinstall procedures and never use `:latest` |
 | `--github-owner` / `--github-repo` | Where the fleet repo lives (auto-created in `new-repo` mode) |
-| `--object-storage-mode` | **REQUIRED.** Working: `rook-ceph-local` (loop-file backed, single node), `rook-ceph-multi-node` (raw devices, 1 to 16 nodes; `CEPH_REPLICATION_SIZE` sets the copies, `CEPH_MON_NODES` optionally pins the monitors), `rook-ceph-pvc`. `disabled` installs a **deliberately degraded** cluster: Mimir and Loki are SUSPENDED (no metrics or logs storage), Grafana's database runs with backups and WAL archiving OFF, and alloy log-delivery errors are expected. Never use it for a customer-facing cluster. `external-ceph` and `external-s3` are **recognised but fail closed** (fleet stubs); do not select them |
-| `--ceph-node=NODE=DEVICE` | One raw block device per OSD node (repeat per node, up to 16; in a `--config` file use `CEPH_NODE_<n>` and `CEPH_NODE_<n>_DEVICE`). Stable `/dev/disk/by-id/...` paths are accepted. Every OSD node except the `--ssh-host` node needs an entry in `KUBE_DC_INIT_NODE_SSH_HOSTS` so `init` can check its disk. The device is the **bare name** as `lsblk` shows it (`nvme1n1`, `sdb`), and a `/dev/` prefix is stripped automatically since v0.5.13. When a raw device is named (not the loop-file default) `init` probes it over SSH and **warns** if it is missing or already carries data. See the zap warning. **Re-used hardware: see the zap warning below** |
-| `--rook-osd-device` | `rook-ceph-local` only: OSD block device (bare name). The default is the fleet template's loop file (`loop0`, sized by `--rook-osd-size-gb`). Pass a real device for anything beyond a lab; when set, `init` probes it over SSH and warns if missing or non-empty |
+| `--installation-kind` | Required. Choose `kube-dc` for a standard installation or `cloudsigma` for the CloudSigma profile. This choice controls managed service eligibility. |
+| `--object-storage-mode` | Required. Select `rook-ceph-multi-node` for raw disks, `rook-ceph-pvc` for Block PVCs or `rook-ceph-local` for a lab. The installer generates the [Rook Ceph configuration](deploy-rook-ceph-object-storage.md). Only use `disabled` for a degraded development cluster. External Ceph and external S3 modes are unsupported. |
+| `--ceph-node=NODE=DEVICE` / `--ceph-devices` | For raw OSDs use one `--ceph-node` per host or a [device map](installation-storage-layout.md#raw-disks) for multiple disks. Select at most 16 devices in total. `CEPH_REPLICATION_SIZE` cannot exceed the number of storage hosts. `CEPH_MON_NODES` pins the monitors. |
+| `--primary-node` / `--node-ssh-host` | Name the Kubernetes node reached by `--ssh-host`. Map each additional raw disk node with `--node-ssh-host=NODE=user@host`. Verify host keys before installation. Use `--node-ssh-host-key=NODE=SHA256:fingerprint` to pin a node's key. |
+| `--rook-osd-device` | For `rook-ceph-local`, use an empty disk or leave this unset for a loop device sized by `--rook-osd-size-gb`. A single OSD has no redundancy. |
 | `--ceph-storage-class` / `--ceph-osd-count` / `--ceph-osd-volume-size-gb` | `rook-ceph-pvc` only: the StorageClass backing the OSD PVCs (required), OSD PVC count (0 = fleet default 2) and size in GB (0 = fleet default 200). For servers that get their volumes from a storage array or a cloud volume service instead of raw disks. The class must be able to bind Block volumes while `init` runs: a CSI driver that already works, or static PersistentVolumes you create before `init`. See [Plan the storage layout](installation-storage-layout.md#ceph-on-volumes-from-an-array-rook-ceph-pvc) |
 | `CEPH_OSD_DEVICE_CLASS`, `CEPH_CAPACITY_OSD_*`, `CEPH_*_DEVICE_CLASS`, `CEPH_RGW_DATA_EC` | `rook-ceph-pvc` only, config-file keys (`--set` or `--config`). Split Ceph across two kinds of storage: `CEPH_OSD_DEVICE_CLASS` names the CRUSH class of the OSDs above (for example `ssd`). `CEPH_CAPACITY_OSD_STORAGE_CLASS`, `_COUNT` and `_VOLUME_SIZE_GB` add a second OSD set (class `CEPH_CAPACITY_OSD_DEVICE_CLASS`, default `hdd`; `CEPH_CAPACITY_OSD_PORTABLE=true` when its StorageClass can attach a volume on any node). `CEPH_BLOCK_POOL_DEVICE_CLASS`, `CEPH_RGW_METADATA_DEVICE_CLASS` and `CEPH_RGW_DATA_DEVICE_CLASS` pin `ceph-block`, the bucket index and the bucket data to a class. `CEPH_RGW_DATA_EC=K+M` (for example `4+2`) makes the bucket data pool erasure-coded; replicated pools need `CEPH_REPLICATION_SIZE` OSDs in their class and EC at least K+M, all on distinct hosts. EC **must be chosen before the first install**, because Ceph cannot convert an existing pool. Without these keys the overlay is unchanged. Which data to put on which set: [Plan the storage layout](installation-storage-layout.md#two-kinds-of-storage-in-one-ceph) |
 | `--managed-ssh-images` / `--managed-ssh-images-release` | Managed SSH guest images. `auto` (default) adds the daily image build (`vm-ssh-site-images`) on an installation with KubeVirt, the prepared storage profile and image acceleration with object storage, `on` fails without them, `off` omits them. `--managed-ssh-images-release` selects a reviewed `managed-ssh-images.json` instead of building. Images alone do not enable managed SSH; see [Set up managed SSH for persistent VMs](managed-vm-ssh.md) |
@@ -1072,7 +1077,9 @@ applying.
 | `--dry-run` / `--print-plan` · `--yes` · `--no-tty` | Plan only (writes a consent marker) · apply without prompting · plain stdout for CI/agents. The documented loop is `--dry-run` → read the plan → same command with `--yes` |
 | `--plan-file` / `--apply-plan` | Save the dry-run plan as JSON, then apply *exactly that reviewed plan* (`--apply-plan plan.json`); the apply refuses on any input drift (hash-pinned) or plan-schema mismatch (a plan from an older CLI must be re-dry-run) |
 | `--config <file>` / `--save-config <file>` | Prefill every input from a `cluster-config.env`-format spec (config keys plus `KUBE_DC_INIT_*` orchestration keys; see "Prefill from a file") / write the resolved inputs back out as one (never the git token) |
-| `--vm-storage-mode` / `--vm-golden` | VM root-disk storage: `local` (default) or `shared-rbd` (needs a rook-ceph-* object-storage mode; adds the rbd-vm layers and the FS golden images; `--vm-golden debian-12,alpine-3.21`, Windows opt-in) |
+| `--vm-storage-mode` | `auto` (default) prepares Block images with KubeVirt on Ceph or a qualified external CSI profile. `shared-rbd-live-migration` explicitly requires the shared Block profile. `local` uses `local-path`. `shared-rbd` prepares Filesystem images on Ceph. |
+| `--vm-golden-block` / `--vm-golden` | Select prepared image families from the Fleet starter. Use `--vm-golden-block` for the Block modes and `--vm-golden` for `shared-rbd`. |
+| `--managed-services` | `auto` (default) enables the catalog on eligible Kube-DC installations with a Project bucket provider, expandable database class and bounded storage budget. `on` requires those checks to pass. `off` skips the catalog. See [Enable managed services](managed-services-enable.md). |
 | `--s3-hostname` / `--no-s3-exposure` | S3 endpoint hostname for the exposure layer (default `s3.<domain>`) / keep S3 cluster-internal (no Certificate + HTTPRoute) |
 | `--image-acceleration` (default true) | Wire the on-cluster image path: `cdi-os-mirror` (OS images), and `registry-depot` (zot) with spegel P2P. See [restricted-egress-operation](restricted-egress-operation.md) |
 | `--payg` (default off) | Turn on PAYG usage billing for this new installation. Requires `--set BILLING_PROVIDER=stripe` or `whmcs`; refused for installations billed by a partner. See [PAYG usage billing](#payg-usage-billing-optional) |
@@ -1117,49 +1124,22 @@ requires `EXT_NET_ANCHOR_REQUIRED=true` plus complete audited ext-cloud
 anchors, and changes the security/failure-domain model. Fix the upstream router
 instead whenever possible.
 
-:::danger Re-used disks: `lsblk`/`blkid` looking clean is NOT enough
-If the OSD devices ever belonged to another Ceph cluster, wiping them with
-`wipefs` / `sgdisk --zap-all` / `dd` of the first few hundred MB makes
-`lsblk` and `blkid` report them as empty, while **Ceph still refuses
-them**. `osd-prepare` completes without creating a single OSD and logs:
-
-```
---> Raw device /dev/sdb is already prepared.
-skipping osd.4: "<uuid>" belonging to a different ceph cluster "<old-fsid>"
-skipping OSD configuration as no devices matched the storage settings
-```
-
-Ceph Squid (v19) documents **redundant bluestore labels** at 0, 1 GiB,
-10 GiB, 100 GiB, and 1 TiB. Do not infer that this list is exhaustive or
-hand-zero it: even after a large window at every documented offset was zeroed,
-`ceph-bluestore-tool show-label` still returned the original valid label. The
-cause was not pinned down (a missed copy, stale read path, or another offset),
-so use Ceph's own tool, which owns the on-disk format:
+:::warning Previously used disks
+A device can look empty in `lsblk` and still carry Ceph BlueStore labels.
+If Rook reports a different cluster ID or skips an OSD, stop and confirm
+the disk serial number, ownership and recovery plan. Check the device on
+the correct host with Ceph's read-only inspection tools.
 
 ```bash
-# privileged pod on the node, hostPath /dev + /run/udev, ceph image
-ceph-volume lvm zap --destroy /dev/sdb     # works on RAW devices too
-                                           # (`ceph-volume zap` is NOT a subcommand)
+# Replace the example path with the verified device.
+ceph-volume raw list
+ceph-bluestore-tool show-label --dev /dev/sdb
 ```
 
-Verify with the tools Ceph itself uses, **not** with `lsblk` or `blkid`:
-
-```bash
-ceph-volume raw list                      # must not list the device
-ceph-bluestore-tool show-label --dev /dev/sdb   # must say "unable to read label"
-```
-
-Both commands must execute successfully enough to prove their result. Parse
-`ceph-volume raw list` as JSON and require that the exact device is absent; a
-command or JSON error is **not** an empty inventory. For `show-label`, success
-means the device is still owned, and only the clean-device "unable to read
-label ... (2) No such file or directory" result is acceptance. Treat every
-other error as a hard stop. On a clean reinstall, run this paired gate after
-nodes join but **before** Flux/Rook is allowed to reconcile.
-
-Then `kubectl -n rook-ceph delete job -l app=rook-ceph-osd-prepare` and
-`kubectl -n rook-ceph rollout restart deploy/rook-ceph-operator`; the OSDs
-appear immediately.
+An inspection error leaves the disk state unknown. Use a known empty device
+for a fresh installation. Retire old media through the original cluster's
+decommissioning procedure before reuse. Restarting Rook cannot resolve a
+conflicting label.
 :::
 
 What `init` does, in order: **fetches the fleet starter** (when `--repo`
@@ -1175,8 +1155,7 @@ CNI/CRD-bearing charts so a bare cluster can reconcile → hands off to Flux.
 It is idempotent. It generates and commits in a private checkout and pushes
 exactly that commit; a run that fails before the push leaves your checkout as
 it was, so a retry needs no cleanup.
-You do **not** need to clone or download anything besides the CLI.
-point `--repo` at an empty directory.
+For a new Fleet repository, point `--repo` at an empty directory. The CLI retrieves the starter for you.
 
 For a new installer-managed Rook Ceph deployment with an exposed HTTPS S3
 endpoint, a matching CLI and Fleet Starter provision bucket encryption during
@@ -1400,14 +1379,14 @@ read is reported as *undetected*. Resolve it with
 ### 3.4 Watch the platform converge
 
 Flux reconciles in dependency order:
-`flux-system → infra-cni → infra-core → infra-object-storage → platform`
+`flux-system → infra-cni → infra-core → infra-storage-prerequisites → infra-object-storage → platform`
 (plus the isolated `platform-cdi-storage` child, which converges on its
 own once the CDI operator registers its CRDs).
 
 ```bash
 export KUBECONFIG=~/.kube/config          # the cluster from Phase 2
-flux get kustomizations                   # every listed Kustomization reaches Ready=True
-flux get helmreleases -A                  # ~20 releases go Ready
+flux get kustomizations                   # enabled, unsuspended layers reach Ready=True
+flux get helmreleases -A                  # check the releases in this profile
 kubectl -n rook-ceph get cephcluster      # Mons → OSDs → Ready
 ```
 
@@ -1636,8 +1615,8 @@ matches the generated resources before moving DNS.
 | a `metallb-l2` front-door VIP inside the node subnet carried by `INFRA_ATTACHMENT_ROUTES`, with Envoy on control-plane nodes and managed services on | an internal front door for Projects: an Envoy platform endpoint with a VIP and one anchor per gateway node right after `EXT_NET_EXCLUDE_IPS` on the external network (reserved, added to both global allowlists, anchors bound during finalization), and a generated `vpc-dns-front-door` component on `infra-core` that answers every name under the domain except `kube-api` with it in Project DNS. Dual-homed Project Pods otherwise cannot reach S3, Keycloak or the console ([Class D](internal-platform-endpoints.md#class-d)) |
 | `EXT_NET_EXTRA_EXCLUDE_IPS` | further reserved addresses or `a..b` ranges of the external network (comma-separated), checked against `EXT_NET_CIDR` in the plan, as a generated `ext-net-exclusions` component on `infra-core` that keeps `EXT_NET_EXCLUDE_IPS` first. Kube-OVN never hands them to tenants |
 | three or more nodes labelled `kube-dc-manager=true` (every server `bootstrap install` creates) | Grafana's and Keycloak's PostgreSQL on those nodes, one instance per node, on `local-path` (`platform/components/platform-state-on-managers`); with `OPENBAO_REPLICAS` of three or more, OpenBao's members too, started in parallel (`openbao-on-managers`) |
-| `--object-storage-mode=rook-ceph-multi-node` with the S3 endpoint exposed | Keycloak's PostgreSQL archived and backed up daily like Grafana's, and the `rke2-etcd-backups` bucket (`platform-backups`); with `--trusted-ca-bundle` and operator-supplied TLS, both databases' backups trust that CA (`platform-backup-ca`, Secret `platform-s3-ca`) |
-| multi-node Ceph with `--vm-storage-mode=shared-rbd` | `ceph-block` as the default StorageClass and `local-path` no longer default, so volumes that name no class survive the loss of a node |
+| Bucket provisioning and S3 exposure with the Keycloak 26 component | With `platform-backups`, the installer enables daily Keycloak database backups and WAL archiving, and provisions the `rke2-etcd-backups` bucket. Check the actual backup schedule and successful uploads separately. For operator-supplied TLS, `platform-backup-ca` can add a verified private CA to database backups. |
+| Ceph block class and the `rbd-vm.yaml` layer | When the starter includes the default-class components, `ceph-block` becomes the default and `local-path` remains available by name. Verify with `kubectl get storageclass`. |
 
 :::note What the address layer controls
 Choosing a layer decides three things, all of them live:
@@ -2193,7 +2172,7 @@ curl -v http://203.0.113.20
 
 ### Check how tenant hostnames are placed
 
-On a fresh v0.9.28 installation, the starter sets `listenerPlacement: listenerset`
+On a fresh installation with ListenerSet support, the starter sets `listenerPlacement: listenerset`
 and `claims: authoritative`. Gateway `eg` keeps the login listener first on
 port 443. The manager places each tenant HTTPS hostname in a ListenerSet
 attached to `eg`. When you retry or adopt an installation, the installer
@@ -2220,11 +2199,13 @@ with a reason). See
 
 ---
 
-## Optional add-ons
-
 ### Rook Ceph object storage (S3)
 
-For S3-compatible object storage, see [Deploying Rook Ceph Object Storage](deploy-rook-ceph-object-storage.md).
+The installer configures Rook Ceph and the system bucket claims through Fleet.
+[Verify the object store and the S3 endpoint](deploy-rook-ceph-object-storage.md#verification)
+before you onboard tenants. A healthy cluster alone does not confirm bucket access.
+
+## Optional add-ons
 
 ### SSO with Google OAuth
 

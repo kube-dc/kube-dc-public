@@ -2,63 +2,49 @@
 title: Storage and object storage
 slug: storage
 hide_title: true
-description: Block, shared and S3-compatible object storage from a Kube-DC platform's Ceph storage layer.
+description: Built-in S3 buckets and operator-defined volume classes for containers and virtual machines.
 ---
 
 import {StorageServiceDiagram} from '@site/src/components/Diagram/DatasheetDiagrams';
 
 # Storage and object storage
 
-**Provide block, shared, and S3-compatible storage through standard Kubernetes
-APIs.**
-
-Kube-DC uses Ceph on your hardware for its storage layer. The platform team
-defines storage classes, topology, and replication. Tenants request storage
-through Kubernetes APIs within their assigned quotas.
+Kube-DC installs Rook Ceph for S3-compatible storage. The platform team
+chooses the disks or volumes that back the store and the storage classes
+tenants can use for workloads. A Project can use an S3 bucket and a VM
+disk backed by different storage systems.
 
 ## Block storage
 
-- PersistentVolumes for containers and disks for VMs from a replicated
-  Ceph RBD pool.
-- Online volume expansion.
-- Storage classes are operator-defined: you decide which tiers exist
-  (replicated, node-local, performance) and what backs them — the
-  platform runs on the disks and failure domains you give it.
+Tenants request volumes with PersistentVolumeClaims. The storage class
+determines where the data lives. Ceph RBD provides shared block storage.
+Node-local volumes stay on one server. An external CSI driver can supply
+volumes from a storage array. Expansion depends on the class and driver.
 
 ## Shared (read-write-many) storage
 
-Operator-defined RWX storage classes serve the cases single-writer volumes
-can't — each with the access mode and backend appropriate to its
-semantics:
-
-- **Multi-pod shared filesystems** — several pods writing the same volume
-  (content stores, shared uploads, legacy apps that expect a shared disk).
-- **Migration-eligible VM disks** — a VM whose disk is on the shared block
-  class is eligible for live migration between hosts (see the Virtual
-  Machines datasheet).
+- **Shared files.** Several Pods can mount the same directory when the
+  provider offers a ReadWriteMany filesystem class.
+- **VM disks.** A compatible ReadWriteMany Block volume allows two hosts
+  to access the disk during migration. The VM must also satisfy the
+  compute and network requirements for live migration.
 
 ## S3-compatible object storage
 
-- **Per-project buckets** provisioned through a standard
-  `ObjectBucketClaim` — credentials arrive as a Secret and ConfigMap the
-  workload mounts; no manual account management.
-- The platform's own services use the same storage: database backups and
-  managed-cluster snapshots land in per-project buckets.
-- Typical tenant uses: application assets, exports, log archives, backup
-  targets.
+An `ObjectBucketClaim` provisions a Project bucket. The workload takes
+its access keys from a Secret and its bucket name and connection settings
+from a ConfigMap. The platform also uses dedicated buckets for monitoring
+and backups. Operators choose whether to expose an HTTPS endpoint.
 
 <details data-github-only>
 <summary>Diagram source for GitHub</summary>
 
 ```mermaid
 flowchart TB
-  DISKS[("Your disks — SSD/NVMe/HDD,<br/>topology you define")] --> CEPH["Ceph storage layer"]
-  CEPH --> BLK["Block volumes<br/>PVCs & VM disks"]
-  CEPH --> RWX["RWX storage classes<br/>shared filesystems · migratable VM disks"]
-  CEPH --> S3["S3 object storage<br/>per-project buckets"]
-  BLK --> C1["Containers & VMs"]
-  RWX --> C2["Shared-volume apps · live migration"]
-  S3 --> C3["Apps · backups · snapshots"]
+  ROOK["Rook Ceph<br/>Raw disks or Block PVCs"] --> OBC["ObjectBucketClaim<br/>ceph-bucket"]
+  OBC --> S3["S3 buckets<br/>System data, files and backups"]
+  CSI["Volume storage<br/>RBD, local disks or external CSI"] --> PVC["PersistentVolumeClaim<br/>Class and access mode"]
+  PVC --> DISKS["Workload volumes<br/>Pod filesystems and VM disks"]
 ```
 
 </details>
@@ -67,32 +53,24 @@ flowchart TB
 
 ## Snapshots, clones and images
 
-- **Volume snapshots** through the standard Kubernetes snapshot API —
-  point-in-time copies of workload and VM volumes.
-- **Instant clones**: new volumes from snapshots without duplicating
-  data — the mechanism behind the prepared-OS-image catalog and VM
-  provisioning without image downloads.
-- Prepared images are published per project as snapshots.
+A compatible CSI driver and snapshot class let tenants capture a volume
+and restore it into a new claim. Prepared OS images can speed up VM
+provisioning. Clone methods and restore times depend on the storage backend.
 
 ## Capacity and quota
 
-Storage consumption counts against organization plans and project quotas
-like CPU and memory. Object-storage capacity is governed per organization
-and requires its own capacity planning. How many disks, which tiers, what
-replication — these are platform-team decisions made against your
-hardware; capacity and durability are properties of the topology your
-team designs, validated in the architecture review.
+Plan bucket capacity and volume capacity separately. Organization plans
+can limit object storage. Project volume requests consume storage quota
+even when the filesystem is nearly empty. If both use the same physical
+pool, allow space for replication, growth and recovery.
 
 ## Data protection posture
 
-Storage replication protects against component failure within the
-platform; it is not a backup. The protection stack is layered:
-
-| Layer | Mechanism | Owner |
+| Risk | Protection | Owner |
 |---|---|---|
-| Component failure | Ceph replication per your topology | Platform team |
-| Point-in-time copies | Scheduled jobs run by platform controllers; on-demand snapshots and restores initiated by tenants | Shared |
-| Site/storage loss | Copied by your configured enterprise backup integration via S3 endpoints | Your backup team |
+| Disk or host failure | Replicas across the configured failure domains | Platform team |
+| Unwanted changes | Volume snapshots or application backups, with tested restores | Tenant and platform team |
+| Loss of a storage system or site | Independent copies outside that failure domain | Backup team |
 
 ## Responsibilities
 

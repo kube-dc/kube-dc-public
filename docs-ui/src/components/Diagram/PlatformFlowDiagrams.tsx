@@ -1,23 +1,33 @@
-import {BlockStorage} from '../Workspace/product';
-import {Boxes, Network, Route, Search, Server, Settings2, Users} from 'lucide-react';
+import {BlockStorage, Bucket} from '../Workspace/product';
+import {Boxes, ChartNoAxesCombined, GitBranch, Network, RefreshCw, Search, Server, Settings2, Terminal} from 'lucide-react';
+import {DiagramBoundary, DiagramEdge, DiagramNode, DiagramSectionLabel, ExplainerDiagram} from './index';
 import {LinearFlowDiagram} from './FlowDiagram';
 
 export function RookObjectStorageFlowDiagram(): React.JSX.Element {
   return (
-    <LinearFlowDiagram
-      caption="External S3 traffic terminates TLS at the Gateway, reaches the Rook Ceph object gateway over its Service, and is persisted by Ceph on storage devices managed as OSDs."
-      description="An S3 client connects over HTTPS to s3.example.com. The platform Gateway terminates TLS and forwards the request to the rook-ceph-rgw Service on port 80. The RADOS Gateway handles the S3 operation, and Ceph persists object data through its configured pools and OSDs on worker block devices."
+    <ExplainerDiagram
+      caption="Flux applies the storage layout from Fleet. Rook provisions both system and Project buckets. Publishing an HTTPS endpoint is a separate choice."
+      description="The installer writes the selected storage mode to Fleet. Flux reconciles Rook Ceph. The ceph-bucket StorageClass provisions ObjectBucketClaims for Mimir and Loki and for Project workloads. A workload receives a Secret with credentials and a ConfigMap with connection details."
       diagramId="rook-object-storage-flow-explainer"
-      sectionLabel="S3 REQUEST AND STORAGE PATH"
-      steps={[
-        {title: 'S3 client', detail: 'HTTPS', icon: Users, tone: 'external'},
-        {title: 'Gateway', detail: 'TLS termination', icon: Route, tone: 'accent'},
-        {title: 'Ceph RGW', detail: ['rook-ceph-rgw', 'Service :80'], icon: BlockStorage},
-        {title: 'Ceph storage', detail: ['pools + OSDs', 'worker devices'], icon: BlockStorage, tone: 'storage'},
-      ]}
-      relationships={[{}, {}, {kind: 'data'}]}
-      title="Rook Ceph object-storage request flow"
-    />
+      title="From installation to a Project bucket"
+      minWidth={840}
+      viewBox="0 0 900 512"
+    >
+      <DiagramSectionLabel label="PLATFORM INSTALLATION" x={28} y={28} lineTo={872} />
+      <DiagramEdge d="M266 109 H330" kind="control" />
+      <DiagramEdge d="M570 109 H634" kind="control" />
+      <DiagramNode x={26} y={66} width={240} height={86} icon={Terminal} title="bootstrap init" detail="Storage layout" tone="source" />
+      <DiagramNode x={330} y={66} width={240} height={86} icon={GitBranch} title="Fleet" detail="Cluster overlay" />
+      <DiagramNode x={634} y={66} width={240} height={86} icon={RefreshCw} title="Flux" detail="Reconciliation" />
+
+      <DiagramBoundary x={26} y={188} width={848} height={302} label="ROOK CEPH" labelWidth={116} />
+      <DiagramEdge points={[[754, 152], [754, 232], [450, 232], [450, 254]]} kind="control" />
+      <DiagramNode x={298} y={254} width={304} height={76} icon={BlockStorage} title="Object store" detail="RGW · ceph-bucket class" tone="accent" />
+      <DiagramEdge points={[[450, 330], [450, 360], [246, 360], [246, 390]]} />
+      <DiagramEdge points={[[450, 330], [450, 360], [654, 360], [654, 390]]} />
+      <DiagramNode x={76} y={390} width={340} height={76} icon={ChartNoAxesCombined} title="System buckets" detail="Mimir metrics · Loki logs" />
+      <DiagramNode x={484} y={390} width={340} height={76} icon={Bucket} title="Project buckets" detail="Secret and ConfigMap per claim" tone="storage" />
+    </ExplainerDiagram>
   );
 }
 

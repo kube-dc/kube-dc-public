@@ -94,9 +94,11 @@ The VM has only a private address, so it uses no public IPv4 address.
 The following problems can occur:
 
 - **The graphical console is black**: Windows turns its display off when it is idle. Move the pointer over the screen.
+- **The password is not accepted right after the first boot**: the VM page shows **Windows is still running its first setup** until the platform has applied the password. Wait until it shows **Password applied in the guest.**, then try again with the same password.
 - **The SSH terminal does not connect right after the first boot**: the SSH server starts at the end of the first setup. On kube-dc.cloud, it answered about ten minutes after the lock screen showed. Wait, then click **Reconnect**.
 - **The first `(gcim ...)` command takes several seconds**: this is expected. Wait for the output.
-- **You need the password of `kube-dc`**: it is in the Secret `<vm-name>-console-credentials` in your Project. Replace `<vm-name>` with the name of the VM. Do not show the password in a screen share.
+- **You need the password of `kube-dc`**: open the VM and click **Reveal guest credentials**. It is also in the Secret `<vm-name>-console-credentials` in your Project. Do not show the password in a screen share.
+- **You want a different password**: click **Reset password** on the VM page, then choose **Generate** or **Set my own**. A running VM takes it within about a minute, without a restart. A password changed inside Windows does not last: the platform puts its own back within five minutes.
 - **The image is an evaluation edition**: it reports `Windows 11 Enterprise Evaluation`. Check the license terms of Microsoft before you use it for more than a test.
 - **The VM does not fit in your quota**: Windows needs 8 GiB of memory and 75 GiB of storage. See [How quotas work](../capacity-and-cost/how-quotas-work.md).
 

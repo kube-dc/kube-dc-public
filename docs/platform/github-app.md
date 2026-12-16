@@ -69,6 +69,12 @@ refuses its requests.
 
 ## Enable applications on a new or upgraded installation
 
+The chart runs the Application API by default (`apps.enabled: true`). Builds
+start once a platform administrator connects a GitHub App in **Platform settings
+→ Integrations** and turns on **Builds on push and pull request previews**. An
+installation that serves no tenants of its own, such as one that hosts only
+Managed Clusters, sets `apps.enabled: false`.
+
 1. Deploy the matching chart, manager, backend and consoles. Configure a public
    HTTPS backend hostname and the GitHub callback and webhook URLs shown in
    **Platform settings → Integrations**. A new installation needs its own App.

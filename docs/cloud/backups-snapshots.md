@@ -14,7 +14,7 @@ Start by identifying the data owner:
 | Application files on a PVC | Application-native backup to object storage | Files selected by the application |
 | Object storage bucket | Application retention, versioning, or replication policy | Objects covered by that policy |
 | Project manifests | Git or another configuration repository | Desired configuration, not runtime data |
-| VM or arbitrary Project PVC | No general Project-wide self-service workflow | Use an application-consistent method or a provider-approved storage workflow |
+| VM disk or arbitrary Project PVC | `VolumeSnapshot` of the disk, restored into a new disk. No Project-wide schedule | The disk's bytes at that moment, crash-consistent unless the guest is stopped or quiesced |
 
 :::warning No Project-wide Velero workflow
 Do not create Velero `Backup`, `Restore`, or `Schedule` resources from a
@@ -82,6 +82,12 @@ disaster-recovery copy by itself.
 Back up data from inside the guest or with an application-consistent storage
 workflow approved by the provider. A VM manifest contains hardware and network
 configuration; it does not contain the bytes on the attached disk.
+
+A `VolumeSnapshot` of a VM disk, including the root disk of a
+[managed SSH VM](managed-vm-ssh.md#snapshot-the-root-disk), keeps a
+point-in-time copy in the same storage system. Restore it into a new disk.
+Because it shares the storage system, it is not a disaster-recovery copy by
+itself.
 
 For recoverability, keep:
 

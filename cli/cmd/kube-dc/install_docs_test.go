@@ -182,8 +182,12 @@ func TestQuickstart_ConfigKeysAreRecognised(t *testing.T) {
 		}
 	}
 	// And these are orchestration and must KEEP it.
-	for _, key := range []string{"MODE", "PRESET", "FLEET_MODE"} {
-		if !strings.Contains(block, "KUBE_DC_INIT_"+key+"=") {
+	for _, key := range []string{
+		"MODE", "PRESET", "FLEET_MODE", "INSTALLATION_KIND",
+		// The three-node raw OSD example must map every storage host for preflight.
+		"SSH_HOST", "PRIMARY_NODE", "NODE_SSH_HOSTS",
+	} {
+		if !regexp.MustCompile(`(?m)^KUBE_DC_INIT_` + key + `=[^#\s]`).MatchString(block) {
 			t.Errorf("example config must set KUBE_DC_INIT_%s= (orchestration keys keep the prefix)", key)
 		}
 	}

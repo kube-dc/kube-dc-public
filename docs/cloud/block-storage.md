@@ -23,7 +23,7 @@ The **Actions** menu of a volume offers these actions:
 - **Create snapshot**: creates a VolumeSnapshot of the volume.
 - **Delete**: deletes the PVC.
 
-The DataVolumes of your Project are on the **DataVolumes** page under **Virtual machines** > **Storage**. A DataVolume offers **Clone volume**. When your installation shows the Kubernetes resources section, a DataVolume also offers **Manage underlying volume**. A snapshot offers **Restore to new volume** on the **Snapshots** page.
+The DataVolumes of your Project are on the **DataVolumes** page under **Virtual machines** > **Storage**. A DataVolume offers **Clone volume**. When your installation shows the Kubernetes resources section, a DataVolume also offers **Manage underlying volume**. A snapshot offers **Restore to new volume** and **Delete** on the **Snapshots** page. Project admins and developers can delete the snapshots of their Project. The `golden-*` snapshots behind the VM images belong to the platform and cannot be deleted. Deleting a snapshot with the `Delete` policy of its snapshot class also removes its copy on the storage.
 
 ## Volume types
 
@@ -198,10 +198,11 @@ If the platform cannot read the storage classes (for example during an API serve
 restart), it does not block the request; Kubernetes still validates the claim.
 
 :::tip Pick the class explicitly
-Leaving `storageClassName` empty uses the cluster's default class, which is often
-node-local. A volume restored from a snapshot or cloned from a disk must use a class on
-the source's driver, so name it explicitly when you write YAML yourself. Run
-`kubectl get storageclass` to see the classes on your installation.
+In PVC YAML, omit `storageClassName` to request the cluster default.
+Setting `storageClassName: ""` explicitly requests a volume without a class.
+Run `kubectl get storageclass` to see which class is marked `(default)`.
+It can be node-local or replicated. For a snapshot restore or a CSI clone,
+choose a class that matches the source driver and storage pool.
 :::
 
 ## Create a volume

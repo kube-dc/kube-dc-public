@@ -143,6 +143,7 @@ const pages: Record<string, IconComponent> = {
   'datacenter-vlans': Network,
   'service-exposure': Split,
   'object-storage': Bucket,
+  'deploy-rook-ceph-object-storage': Bucket,
   'block-storage': BlockStorage,
   'storage-classes': BlockStorage,
   'vm-storage-tiers': HardDrive,

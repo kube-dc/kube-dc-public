@@ -1,9 +1,9 @@
 # Plan the storage layout
 
-Use this guide before `kube-dc bootstrap init`, to decide where each kind of
-data of an installation is stored. Decide it once, with the capacity numbers
-written down: the object storage mode, and an erasure-coded bucket pool, cannot
-be changed later without a data migration.
+Before you run `kube-dc bootstrap init`, choose where to store platform
+data, Project buckets and workload volumes. Record the capacity of each
+pool. Changing the object storage mode or converting an existing pool
+to erasure coding requires a data migration.
 
 Related pages: the flags and keys are in the
 [Installation guide](installation-guide.md#33-run-kube-dc-bootstrap-init),
@@ -29,9 +29,30 @@ backups, images. When the site has both, do not put everything on one of them.
 
 | The servers have | `OBJECT_STORAGE_MODE` |
 |---|---|
-| Their own empty raw disks | `rook-ceph-multi-node`: one raw disk per OSD node |
+| Their own empty raw disks | `rook-ceph-multi-node`: one or more disks per storage host |
 | Volumes from a storage array (Fibre Channel or iSCSI LUNs) or from a cloud volume service | `rook-ceph-pvc`: each OSD is a PersistentVolumeClaim |
 | One node, a lab | `rook-ceph-local` |
+
+### Raw disks
+
+Choose one format for the entire installation. For one disk per server,
+repeat `--ceph-node=NODE=DEVICE`. For several disks on a server, pass a
+versioned map to `--ceph-devices` or use this single line in the installer's
+`--config` file.
+
+```dotenv
+KUBE_DC_INIT_CEPH_DEVICES={"version":1,"nodes":{"master-1":["sdb","sdc"],"master-2":["sdb"],"master-3":["sdb"]}}
+```
+
+This example allocates four OSDs across three hosts. At most three copies
+can occupy distinct hosts. The installer accepts up to 16 devices in total.
+Use the Kubernetes node names and verify disk identities on each host.
+Supply `--primary-node` for the host reached by `--ssh-host` and a
+`--node-ssh-host` mapping for each additional storage host.
+
+On a new installation the installer checks the disks over SSH before it
+writes the overlay. During adoption or resume, keep the existing mode and
+device assignments. After installation, [verify Ceph and the bucket claims](deploy-rook-ceph-object-storage.md#verification).
 
 ## Ceph on volumes from an array (`rook-ceph-pvc`)
 
@@ -138,10 +159,16 @@ See [Enable managed services](managed-services-enable.md).
 
 ## VM disks
 
+The default `--vm-storage-mode=auto` prepares Block images when KubeVirt
+and a supported Ceph or external CSI storage profile are available. Choose
+`shared-rbd-live-migration` when the shared Block profile is a requirement.
+Select Block image families with `--vm-golden-block`. Check the actual disk
+class, access mode and VM migration conditions before moving a running VM.
+
 | Choice | Use when | Limit |
 |---|---|---|
 | `local-path` (`KUBE_DC_INIT_VM_STORAGE_MODE=local`) | Fastest durable writes; VMs that do not move | Bound to one node: no live migration, and the disk is lost with the node |
-| `rbd-vm` (`KUBE_DC_INIT_VM_STORAGE_MODE=shared-rbd`) | Snapshots, fast clones from golden images, live migration | Needs a Ceph mode. The disks use the same Ceph pool as `ceph-block`: count them in the fast set. Durable writes are slower than on a local disk |
+| `rbd-vm` (`KUBE_DC_INIT_VM_STORAGE_MODE=shared-rbd`) | Filesystem images selected by `--vm-golden` and clones on shared storage | Needs a Ceph mode. The disks use the same Ceph pool as `ceph-block`: count them in the fast set. Durable writes are slower than on a local disk |
 | A class of your storage array, through its CSI driver | The array has the capacity and the driver supports what VMs need | Kube-DC reads a class of an unknown provisioner as RWO Filesystem only. Declare what it can do: see [Storage classes](storage-classes.md#declaring-a-class) |
 
 For an array class, declare `rwx-block` and `live-migration` only after a live

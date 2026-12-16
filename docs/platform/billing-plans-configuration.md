@@ -122,7 +122,9 @@ When a billing plan is assigned to an organization (through annotations), the co
 - Hierarchical Namespace Controller (HNC) installed with HRQ support
 - HNC configured to propagate `LimitRange` resources (`mode: Propagate`)
 - Project backing namespaces configured as children of the Organization namespace through the HNC hierarchy
-- (Optional) Rook-Ceph installed for Object Storage (S3) quota enforcement
+- A [healthy Rook Ceph object store](deploy-rook-ceph-object-storage.md#verification)
+  for S3 quotas. Verify the Organization's `CephObjectStoreUser` and its
+  quota separately from Project persistent volume quotas.
 
 ---
 

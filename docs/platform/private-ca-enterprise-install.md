@@ -231,16 +231,16 @@ node. What you get, and what it needs:
   set `osImages.mirrorBaseURL: https://s3.${DOMAIN}/cdi-os-images` on the HR
   and trigger the first run manually
   (`kubectl -n kube-dc create job --from=cronjob/cdi-os-mirror-refresh first-run`).
-- **rbd-vm goldens**: opt-in through `--vm-storage-mode=shared-rbd`
-  (DataImportCrons with `pullMethod: node` pre-import VM base images into
-  golden sources for instant clones). Start with the registry-based subset
-  (ubuntu/debian/fedora); http-based goldens need the cdi-os-mirror populated
-  first.
+- **Prepared VM images** use Block volumes by default with KubeVirt and
+  a supported Ceph or external CSI profile. Choose `--vm-golden-block`
+  families from your Fleet starter. The `shared-rbd` mode uses Filesystem
+  images selected through `--vm-golden`. Check the mirror and CA trust
+  before the first import from an internal HTTPS URL.
 
-The S3-backed pieces (registry-depot, cdi-os-mirror) require an object-storage
-mode. `init` skips them, with a warning, on installs without one. On clusters
-scaffolded by an older CLI, wire the same three Flux Kustomizations by hand and
-mind the drain rule in §1 when enabling spegel.
+The registry depot and OS mirror use the [built-in Rook Ceph object store](deploy-rook-ceph-object-storage.md).
+A storage-disabled development install cannot provide either S3-backed
+mirror. When upgrading an earlier installation, review the generated Flux
+dependencies and the node drain procedure in section 1 before enabling Spegel.
 
 ## 7. Billing (quota-only mode)
 

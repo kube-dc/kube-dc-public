@@ -144,7 +144,10 @@ configuration, Flux reconciles:
 - Kamaji, Cluster API, and supported worker providers;
 - HNC and admission policy;
 - Grafana, Mimir, Loki, and collection agents;
-- optional OpenBao, Rook Ceph, GPU, Metal3, and billing integrations.
+- [Rook Ceph object storage](deploy-rook-ceph-object-storage.md) for system and Project buckets,
+  using the [storage layout](installation-storage-layout.md) selected during installation.
+- OpenBao for secrets and key management when enabled.
+- optional GPU, Metal3 and billing integrations.
 
 Consult the Fleet pin rather than a copied version table when planning an
 upgrade.
@@ -224,8 +227,8 @@ Beyond what `accept` automates, confirm by hand the things only a human can:
 - a test Organization **and Project** reach Ready. An Organization alone gives a
   tenant token no namespaces, so their login succeeds and creates no context;
 - the test Project has working DNS and the expected egress path;
-- enabled storage, backup, observability, and public exposure paths pass their
-  own checks;
+- [Ceph health and bucket provisioning](deploy-rook-ceph-object-storage.md#verification)
+  pass, along with checks for backup, monitoring and any public endpoints,
 - the front door answers from the network your **users** are on, not only from
   the workstation that installed it. Two scripted checks in the fleet repo cover the
   failure modes that every other signal reports as healthy.
@@ -238,7 +241,6 @@ Beyond what `accept` automates, confirm by hand the things only a human can:
 
 Enable these only after their prerequisites and recovery paths are understood:
 
-- [Rook Ceph object storage](deploy-rook-ceph-object-storage.md)
 - [Google SSO](sso-google-auth.md)
 - [Metal3 bare-metal workers](deploy-metal3-bare-metal-workers.md)
 - [Bare-metal server provisioning from a Metal3 bastion](provision-bare-metal-servers-metal3.md)

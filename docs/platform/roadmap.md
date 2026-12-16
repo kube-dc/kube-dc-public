@@ -15,10 +15,11 @@ in your Fleet repository. A roadmap entry is not an API or support contract.
 | Virtual machines | Available | Linux and Windows VM lifecycle, images, console access, and storage profiles |
 | Managed Clusters | Available | Kamaji control planes, supported worker providers, upgrades, etcd backup, and optional etcd encryption |
 | Managed services | Available by installation | Extensible catalog with family-specific operations and recovery. See the [managed services guide](/cloud/managed-services) |
-| Object storage | Available when configured | Per-Project S3-compatible buckets backed by Rook Ceph |
+| Object storage | Standard installation | [Rook Ceph](deploy-rook-ceph-object-storage.md) for system and Project buckets. External HTTPS access is configurable. |
+| Agent access | Available when configured | [Hosted MCP](hosted-mcp.md) with user permissions and Project scope |
 | External networking | Available when configured | Cloud/public EIPs, FIPs, LoadBalancer Services, Gateway routes, and delegated datacenter VLANs |
-| Observability | Available when configured | Organization views over Project metrics, logs, alerts, and dashboards |
-| Billing and quota | Available | Quota-only, Stripe, and WHMCS operating modes; plans and add-ons from platform configuration |
+| Observability | Standard installation | Organization views over Project metrics, logs, alerts, and dashboards |
+| Billing and quota | Available | Quota-only, Stripe and WHMCS modes, plus the [usage-based billing profile](payg-installation-profile.md) |
 | Managed security services | Available when configured | Managed secrets, certificates, KMS keys, and private-CA integration through OpenBao |
 | GPU workloads | Pilot | Gated shared-Pod and dedicated-device workflows; hardware and profile support is deployment-specific |
 | Bare-metal worker provisioning | Deployment-specific | Metal3 workflows for qualified hardware and networks |
@@ -50,7 +51,7 @@ The project is concentrating on:
 These areas are exploratory and should not be treated as committed features:
 
 - multi-site federation and cross-site disaster recovery;
-- network peering, VPN gateways, and higher-level security-group workflows;
+- network peering and higher-level security-group workflows;
 - disconnected installation and broader edge or ARM deployment profiles;
 - workload migration from external virtualization platforms;
 - additional managed data services and policy-driven automation.

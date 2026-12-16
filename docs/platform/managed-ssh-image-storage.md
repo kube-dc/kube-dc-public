@@ -5,7 +5,7 @@ description: Where each managed SSH image build keeps its data, how much space i
 
 # Managed SSH image storage
 
-An installation that builds its own managed SSH images (the `vm-ssh-site-images` job, see [Set up managed SSH](managed-vm-ssh.md)) adds a new **generation** each time it rebuilds the seven families: Debian 12, Debian 13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 10 and Fedora 45. This page explains where a generation is stored, how much space it takes, and why older generations stay. For the path from build to VM, see [How managed SSH images reach a VM](managed-ssh-image-flow.md).
+An installation that builds its own managed SSH images (the `vm-ssh-site-images` job, see [Set up managed SSH](managed-vm-ssh.md)) adds a new **generation** each time it rebuilds its configured families. Depending on the build image, they can include Debian 12, Debian 13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 9, AlmaLinux 10 and Fedora 45. This page explains where a generation is stored, how much space it takes, and why older generations stay. For the path from build to VM, see [How managed SSH images reach a VM](managed-ssh-image-flow.md).
 
 ## When a new generation is built
 
@@ -13,13 +13,14 @@ The job runs every day, but it rebuilds a family only when that family's inputs 
 
 In practice, a new generation comes from:
 
-- a Kube-DC release that pins a new qga-bake image (`VM_SSH_SITE_IMAGE`). This rebuilds all seven families once.
+- a Kube-DC release that pins a new qga-bake image (`VM_SSH_SITE_IMAGE`). This rebuilds the configured families once.
 - a new vendor image pinned in qga-bake. This rebuilds that family only.
 - a disk missing from the bucket. The job checks the selected disk's URL on every run and rebuilds the family if the disk is gone.
 
 ## Where a generation is stored
 
-Each family's disk is written to three places. Snapshots and Project mirrors add no data of their own.
+The following example uses Ceph RBD and the optional registry depot.
+Other CSI drivers can allocate snapshot and clone space differently.
 
 | Location | What it holds | Space per generation | Counts against |
 | --- | --- | --- | --- |
@@ -30,7 +31,7 @@ Each family's disk is written to three places. Snapshots and Project mirrors add
 | Project mirrors | One pre-provisioned VolumeSnapshotContent per Project and family, pointing at the same Ceph snapshot | no extra data | |
 | VMs created from the image | Copy-on-write clones of the snapshot | only the blocks each VM changes | The tenant's own quota |
 
-That is about 19 GiB per generation in total. Only the 4.1 GiB object storage copy counts against the bucket cap.
+In this example, a generation uses about 19 GiB. Only the 4.1 GiB in object storage counts against the bucket cap.
 
 Measured sizes of one generation on a production installation (December 2026). Ubuntu 22.04 was added later; its size is from a test build:
 

@@ -139,23 +139,25 @@ export function GpuServiceModelDiagram(): React.JSX.Element {
 export function StorageServiceDiagram(): React.JSX.Element {
   return (
     <ExplainerDiagram
-      caption="The operator's disk topology feeds Ceph, which publishes block, shared and S3 services to Project workloads through standard Kubernetes storage interfaces."
-      description="Operator-provided SSD, NVMe, or HDD capacity forms the Ceph storage layer. Ceph publishes block volumes for Pods and virtual machines, shared read-write storage for shared applications and migration-eligible VM disks, and S3-compatible per-Project buckets used by applications, backups, and snapshots."
+      caption="Rook manages the platform object store. The volume classes you publish determine which disks, shared filesystems and snapshot operations tenants can use."
+      description="Raw devices or block PVCs back the Rook Ceph object store. System and Project buckets use S3. Volume claims use storage classes for block or filesystem access. A compatible CSI driver and a corresponding snapshot class enable volume snapshots."
       diagramId="datasheet-storage-services"
-      minWidth={900}
-      title="Storage services from operator-provided disks"
-      viewBox="0 0 900 500"
+      minWidth={850}
+      title="Object storage and persistent volumes"
+      viewBox="0 0 900 430"
     >
-      <DiagramEdge d="M450 146 V196" kind="data" />
-      <DiagramEdge points={[[450, 288], [450, 320], [160, 320], [160, 350]]} kind="data" />
-      <DiagramEdge d="M450 288 V350" kind="data" />
-      <DiagramEdge points={[[450, 288], [450, 320], [740, 320], [740, 350]]} kind="data" />
-      <DiagramSectionLabel label="PHYSICAL CAPACITY · STANDARD CONSUMPTION" lineTo={872} x={28} y={28} />
-      <DiagramNode detail="SSD · NVMe · HDD" height={78} icon={BlockStorage} title="Your disks" tone="external" width={300} x={300} y={68} />
-      <DiagramNode detail="topology + replication" height={92} icon={BlockStorage} title="Ceph storage layer" tone="accent" width={380} x={260} y={196} />
-      <DiagramNode detail="PVCs · VM disks" height={92} icon={BlockStorage} title="Block volumes" width={250} x={35} y={350} />
-      <DiagramNode detail={['shared filesystems', 'migratable VM disks']} height={92} icon={BlockStorage} title="RWX storage" width={250} x={325} y={350} />
-      <DiagramNode detail={['Project buckets', 'apps · backups']} height={92} icon={Bucket} title="S3 object storage" tone="storage" width={250} x={615} y={350} />
+      <DiagramSectionLabel label="BUCKETS" lineTo={423} x={28} y={28} />
+      <DiagramSectionLabel label="VOLUMES" lineTo={872} x={476} y={28} />
+      <DiagramEdge d="M226 146 V187" kind="control" />
+      <DiagramEdge d="M674 146 V187" kind="control" />
+      <DiagramEdge d="M226 267 V308" kind="data" />
+      <DiagramEdge d="M674 267 V308" kind="data" />
+      <DiagramNode x={44} y={66} width={364} height={80} icon={Server} title="Rook Ceph" detail="Raw disks or block PVCs" />
+      <DiagramNode x={492} y={66} width={364} height={80} icon={BlockStorage} title="Volume storage" detail="RBD, local disks or external CSI" />
+      <DiagramNode x={44} y={187} width={364} height={80} icon={Bucket} title="ObjectBucketClaim" detail="ceph-bucket · S3 credentials" tone="accent" />
+      <DiagramNode x={492} y={187} width={364} height={80} icon={BlockStorage} title="PersistentVolumeClaim" detail="StorageClass and access mode" tone="accent" />
+      <DiagramNode x={44} y={308} width={364} height={90} icon={ArchiveRestore} title="S3 buckets" detail={['System data, application files', 'and backup archives']} tone="storage" />
+      <DiagramNode x={492} y={308} width={364} height={90} icon={VirtualMachine} title="Workload volumes" detail={['Pod filesystems and VM disks', 'Snapshots on supported classes']} tone="storage" />
     </ExplainerDiagram>
   );
 }

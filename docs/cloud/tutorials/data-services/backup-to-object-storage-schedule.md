@@ -25,7 +25,11 @@ You need these items:
 
 ## Create the CronJob
 
-Save this manifest as `backup.yaml`. It runs every night at 02:00:
+Check that `reels-backups` has a `BUCKET_ENDPOINT` in its ConfigMap.
+If the key is absent, replace the endpoint's `valueFrom` block below with
+`value: "https://s3.example.com"` using the URL on your bucket's **Details**
+tab. Save this manifest as `backup.yaml`. The schedule runs at 02:00 in the
+controller's time zone.
 
 ```yaml
 apiVersion: batch/v1
@@ -51,7 +55,11 @@ spec:
             - {name: RCLONE_CONFIG_S3_TYPE, value: s3}
             - {name: RCLONE_CONFIG_S3_PROVIDER, value: Other}
             - {name: RCLONE_CONFIG_S3_ENV_AUTH, value: "true"}
-            - {name: RCLONE_CONFIG_S3_ENDPOINT, value: "https://s3.kube-dc.cloud"}
+            - name: RCLONE_CONFIG_S3_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: reels-backups
+                  key: BUCKET_ENDPOINT
             - {name: RCLONE_S3_NO_CHECK_BUCKET, value: "true"}
             command: [sh, -c]
             args:

@@ -99,8 +99,9 @@ VM creation from a matching OS becomes a ~1s copy-on-write clone.
 The current pipeline imports a checksum-pinned HTTPS image or an OCI digest
 into a CDI Block/RWX volume and takes a retained snapshot after the import
 succeeds. Boot a disposable clone and verify its guest access before adding a
-`GoldenImageSelection` that names the exact OS family, snapshot, and release
-digest. Add the `kube-dc.com/catalog-project-namespace` annotation to restrict
+`GoldenImageSelection` that names the exact OS family and snapshot. The
+release digest is optional: it gives Projects a versioned mirror when the
+snapshot carries matching release metadata, and never blocks seeding. Add the `kube-dc.com/catalog-project-namespace` annotation to restrict
 the selection to one canary Project.
 
 For an image update, build a new versioned snapshot and qualify it before

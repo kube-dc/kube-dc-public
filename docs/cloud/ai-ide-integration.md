@@ -37,7 +37,8 @@ project (for example `kube-dc-dev`, `kube-dc-prod`) to keep them apart.
 To only **search the documentation**, connect an app to
 `https://backend.<domain>/mcp` with no Organization in the URL. It needs no
 sign-in and offers two tools, `search_docs` and `get_doc`. The Organization
-URLs offer the same two tools beside the others.
+URLs combine both operations in `search_docs`. Use `query` to search or
+`path` to read a page.
 
 For **read-only** use, add `/read_only` to either URL (or tick **Read-only** in
 the console dialog), for example
@@ -81,12 +82,18 @@ Run it again to update them. Apps without skills (ChatGPT, Claude web,
 Le Chat) need nothing extra: the MCP server itself serves the guides (see
 **Guides** below).
 
-**Tools.** A standard full session offers 40 tools. The ten read tools are `whoami`,
+**Tools.** Check the connected client's tool list. On older versions, use
+`get_doc` for a page and check resource status directly if `wait` is absent.
+Read tools on current signed-in sessions include `whoami`,
 `list`, `get_vm`, `get_quota`, `get_logs`, `get_resources`, `rollout_status`,
-`list_secrets`, `search_docs`, and `get_doc` (the last two search and read
-this documentation). A read-only URL also has `query`: the assistant writes a
-short script that calls the read tools and returns only the answer, which
-saves tokens on questions that span many projects or pods. The change tools manage projects, VMs, disks and their
+`wait`, `list_secrets`, and `search_docs`. For a long operation, ask the
+assistant to [wait for the resource](mcp-for-administrators.md#waiting-for-a-resource)
+and report the final state. The server can wait up to ten minutes per call.
+A read-only URL also offers `query`. The assistant can combine short reads
+in a script and return only the answer, which saves tokens on questions
+that span many projects or pods. Call `wait` outside the script.
+
+The change tools manage projects, VMs, disks and their
 snapshots, IPs, buckets, managed services and their backups, managed
 Kubernetes clusters, secrets, apps, jobs, previews, webhooks, GitHub
 repository connections, and, where your provider offers a container
@@ -695,7 +702,10 @@ Create an S3 bucket called "uploads" in Project production in Organization acme.
 Show me how to mount the credentials in my deployment.
 ```
 
-The agent will: create an ObjectBucketClaim with the required `kube-dc.com/organization` label, and show the `envFrom` pattern for mounting the auto-created Secret and ConfigMap.
+Check that the agent created the claim in the intended Project. Ask it to
+reference the Secret and ConfigMap by name with `envFrom` and to use the
+[HTTPS endpoint for the bucket](object-storage.md#use-credentials-from-kubernetes-secrets).
+Keep key values out of the conversation.
 
 ---
 

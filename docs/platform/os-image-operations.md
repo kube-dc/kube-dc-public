@@ -138,10 +138,24 @@ export    compressed qcow2 -> image bucket                hack/windows/automated
 
 ### Run it
 
+Use a restricted build namespace and a workstation with `jq`. The build
+requires the OS mirror's bucket credentials. Only allow trusted builders to
+run workloads in this namespace. Refresh the copy after credential rotation.
+
 ```bash
-# 0. credentials (they live in kube-dc, the build namespace needs its own copy)
-kubectl -n kube-dc get secret cdi-os-images -o yaml \
-  | sed 's/namespace: kube-dc/namespace: golden-images-build/' | kubectl apply -f -
+# 0. Prepare a dedicated build namespace. The export Job reads both
+#    a Secret and a ConfigMap. Copy only its inputs, without owner references.
+kubectl create namespace golden-images-build --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n kube-dc get secret cdi-os-images -o json \
+  | jq -e 'select(.data.AWS_ACCESS_KEY_ID and .data.AWS_SECRET_ACCESS_KEY)
+    | {apiVersion, kind, metadata: {name: "cdi-os-images"},
+       data: (.data | {AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY})}' \
+  | kubectl -n golden-images-build apply --server-side -f -
+kubectl -n kube-dc get configmap cdi-os-images -o json \
+  | jq -e 'select(.data.BUCKET_HOST and .data.BUCKET_PORT and .data.BUCKET_NAME)
+    | {apiVersion, kind, metadata: {name: "cdi-os-images"},
+       data: (.data | {BUCKET_HOST, BUCKET_PORT, BUCKET_NAME})}' \
+  | kubectl -n golden-images-build apply --server-side -f -
 
 # 1. remaster the ISO once per ISO revision: creates its own namespace, reads S3
 kubectl apply -f hack/windows/automated/remaster-noprompt-iso.yaml

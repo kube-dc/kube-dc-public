@@ -78,6 +78,38 @@ class. After expanding, check whether your guest operating system needs to
 grow its partition or filesystem to use the new capacity. Review the root
 disk and data removal before deleting the VM.
 
+## Snapshot the root disk
+
+You can take a snapshot of a managed VM's root disk, for example before a
+risky change. The root disk is the claim named `kdc-vm-ssh-root-<VM UID>`:
+
+```bash
+kubectl -n PROJECT_NAMESPACE get pvc -o custom-columns=NAME:.metadata.name,VM:.metadata.ownerReferences[0].name
+```
+
+```yaml
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: web-01-before-upgrade
+  namespace: PROJECT_NAMESPACE
+spec:
+  volumeSnapshotClassName: SNAPSHOT_CLASS
+  source:
+    persistentVolumeClaimName: kdc-vm-ssh-root-VM_UID
+```
+
+`kubectl get volumesnapshotclass` lists the classes. A snapshot of a running
+VM is crash-consistent; stop the VM first, or flush the application, when you
+need a clean copy.
+
+To get data back, restore the snapshot into a new disk and attach that disk
+to a VM. The restore never replaces the managed VM's own root disk. Snapshot
+names starting with `kdc-vm-ssh-source-` are reserved for the platform.
+
+Anyone in the Project who may create snapshots can restore a copy of the
+disk and read it, regardless of the VM's SSH grants.
+
 ## Create an ephemeral pilot VM
 
 You need an Organization administrator account, access to the selected

@@ -56,24 +56,20 @@ ARP".
 
 ## What the installer checks for you
 
-`kube-dc bootstrap init` runs two advisory (fail-open) preflight probes that
-catch the most common restricted-egress traps before they become a green install
-with a dead data path:
+A failed gateway probe and a failed disk check have different consequences.
 
-- **Egress-gateway ARP probe**: warns if `EXT_NET_GATEWAY` does not answer ARP
-  on the ext interface (tenant internet egress would black-hole).
-- **OSD block-device check**: warns if a configured Rook OSD device is missing
-  or already carries data (object storage, and with it both image planes, would
-  never come up).
-
-Both only warn, and neither blocks the install. Read the output. On a
-restricted-egress cluster a warning here is usually the difference between a
-working cluster and a silently broken one.
+- **Gateway reachability.** If the gateway does not answer ARP, the
+  installer warns you. Verify routing from the intended network before
+  relying on image downloads.
+- **Raw Ceph devices.** A fresh installation stops if a selected disk is
+  missing, read-only, in use, nonempty or cannot be verified over SSH.
+  Correct the host mapping or select a dedicated empty device. For
+  `rook-ceph-pvc`, check that the underlying class can bind Block volumes.
 
 ## Checklist for a restricted-egress install
 
-1. Confirm object storage is real: raw OSD devices attached and empty (the
-   installer probes this; verify by hand with `lsblk` if unsure).
+1. [Check Ceph and the system buckets](deploy-rook-ceph-object-storage.md#verification)
+   before testing either mirror.
 2. Confirm `EXT_NET_GATEWAY` answers ARP (the installer probes this).
 3. Confirm the OS-image mirror has run at least once so the images tenants will
    boot are present in `cdi-os-images`. See

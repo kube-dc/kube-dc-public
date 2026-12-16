@@ -11,10 +11,11 @@ This tutorial is for a Project member who uses an AI agent, such as Claude
 Code, with the Kube-DC MCP server. After you read it, you can ask the agent
 platform questions and get answers from the Kube-DC docs, with a link.
 
-The MCP server includes two docs tools:
-
-- **`search_docs`**: finds the best-matching sections of docs.kube-dc.com.
-- **`get_doc`**: reads a whole page.
+On your Project URL, the agent uses `search_docs` with a `query` to find
+matching sections of docs.kube-dc.com. It can pass a `path` to the same
+tool to read a whole page. The public documentation URL and older Project
+endpoints may list `get_doc` as a separate page reader. Use the tools
+advertised by your connection.
 
 On kube-dc.cloud, the agent answered a question about pull request previews
 24 seconds after the question. Nothing in the Project changed.
@@ -82,8 +83,8 @@ The common problems are these:
   older version.
 - **The answer has no link**: ask for the link. `search_docs` returns one for
   every section it finds.
-- **You need the whole page**: ask the agent to read it with `get_doc`. The
-  tool returns the page as Markdown.
+- **For the whole page**, ask the agent to pass the page URL as `path` to
+  `search_docs`. The tool returns the page as Markdown.
 
 ## Related tutorials
 

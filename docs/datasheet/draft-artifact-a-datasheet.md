@@ -176,10 +176,10 @@ with one manifest:
   cluster load grows.
 - **Staged, tenant-controlled upgrades** — control plane and worker pools
   move separately, in steps.
-- **Scheduled etcd snapshots** (with optional envelope encryption) and
-  restore — self-service for single-replica etcd datastores, assisted for
-  multi-replica; private in-VPC endpoints by default, public HTTPS
-  endpoints via the platform's gateway and certificate issuer on request.
+- **Scheduled etcd snapshots** with optional envelope encryption.
+  The controller restores all datastore members from the same snapshot.
+- Private endpoints in the Project VPC by default. Public HTTPS endpoints
+  are available on request.
 - Admin and break-glass kubeconfigs retrievable by the tenant.
 
 <details data-github-only>
@@ -202,7 +202,7 @@ flowchart LR
   PUB["Public clients"] -- "operator-configured<br/>HTTPS endpoint" --> CP
   CP === WP
   ETCD -- "scheduled snapshots" --> S3[("Project S3 bucket")]
-  S3 -- "restore — self-service<br/>for single-replica etcd" --> ETCD
+  S3 -- "restore all members<br/>from one snapshot" --> ETCD
 ```
 
 </details>
@@ -243,13 +243,13 @@ See the [managed services datasheet](function-managed-databases.md) for the desi
 
 ## Storage
 
-- **Block storage** for VMs and workloads (Ceph RBD), including a shared
-  read-write-many tier for multi-pod volumes and live-migratable VMs.
-- **S3-compatible object storage** with per-project buckets, provisioned
-  through a standard `ObjectBucketClaim`.
-- **Volume snapshots** and instant clones from golden images.
-- Storage classes, replication factors and capacity are yours to define —
-  the platform runs on the disks and topology you give it.
+- **Built-in S3** backed by Rook Ceph for platform data and Project buckets.
+  The installer configures the store on raw disks or Block volumes.
+- **Persistent volumes** for containers and VMs, with operator-defined
+  storage classes. Shared filesystems and migration-capable VM disks
+  require the appropriate access mode and driver.
+- **Snapshots and clones** on compatible classes, with prepared OS images
+  for faster VM provisioning.
 
 ## Networking
 
@@ -359,7 +359,7 @@ flowchart LR
   VOL["VM & volume snapshots"] --> CEPH[("Storage pool")]
   GITC[("Platform config in Git —<br/>desired state, not a backup")]
   S3 -- "restore" --> DB
-  S3 -- "restore — self-service<br/>for single-replica etcd" --> MK
+  S3 -- "restore all members<br/>from one snapshot" --> MK
   S3 -- "copied by your configured<br/>enterprise backup integration" --> EXT[("Your enterprise<br/>backup system — off-site")]
 ```
 
@@ -403,7 +403,7 @@ domains and validated NIC/firmware compatibility.
 | Server nodes | 3 | 3+ (scale by adding nodes) |
 | CPU per node | 8 cores | 16+ cores |
 | RAM per node | 32 GB | 64+ GB |
-| Storage per node | 500 GB SSD | Per your capacity plan; dedicated disks for Ceph |
+| Storage per node | 500 GB SSD | Per your capacity plan; dedicated disks or Block volumes for Ceph |
 | Operating system | Ubuntu 24.04 LTS | Ubuntu 24.04 LTS |
 | Network | VLAN-capable NIC; management, cloud and provider networks | Redundant NICs |
 

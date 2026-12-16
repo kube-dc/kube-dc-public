@@ -1,9 +1,15 @@
 # Enable managed services on a Kube-DC installation
 
 As a platform operator, use this procedure to install the managed services control plane and publish selected service plans.
-`kube-dc bootstrap init` enables managed services when the installer has verified
-expandable storage and an explicit capacity budget. Existing installations
-enable them through their per-cluster Fleet overlay. The Fleet starter carries
+For new `kube-dc` installations, `bootstrap init --managed-services=auto`
+checks for a Project bucket provider, an expandable database class and a
+bounded storage budget. The installer can derive a budget from PVC-backed
+OSDs. Use `--services-storage-budget` to set a specific allocation.
+Check **Managed services** in the plan. With `auto`, an unqualified
+installation can proceed with the catalog off. Use `--managed-services=on`
+if the catalog is required.
+
+For existing installations use the per-cluster Fleet overlay. The Fleet starter carries
 the services hub, the catalog components, and the operator trees of the
 families. Enable only the families that you qualify on the target cluster.
 

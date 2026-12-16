@@ -11,11 +11,10 @@ This tutorial is for a developer who wants an app to read and write an S3
 bucket. After you read it, you can give the app the bucket keys without
 copying them anywhere.
 
-Every bucket comes with a Secret of the same name in your Project. The Secret
-holds the two access keys of the bucket. Your app loads the Secret with
-`envFrom` and gets the endpoint `https://s3.kube-dc.cloud` as a plain
-variable. Then it can use any S3 client. On kube-dc.cloud, a Job uploaded a
-file 46 seconds after `kubectl apply`.
+The Job loads the bucket's Secret and ConfigMap. The Secret supplies the
+access keys. The ConfigMap supplies the full bucket name and, when
+configured, the HTTPS endpoint. The same manifest can run in another
+Project with a claim of the same name.
 
 You need these items:
 
@@ -28,8 +27,8 @@ You need these items:
 
 1. In the console, open **Object storage**, then **Buckets**.
 2. Click the bucket and open the **Details** tab.
-3. Note the **Endpoint** (`https://s3.kube-dc.cloud`) and the **Connection
-   Secret**. The Secret has the same name as the bucket.
+3. Check the **Endpoint** and **Connection Secret**. The Secret has the
+   same name as the claim.
 
    ![The Details tab of the bucket reels-uploads shows the claim name, the full S3 bucket name, the endpoint, the internal host, port 80, and the connection Secret reels-uploads](../../images/tutorials/s3-bucket-from-app-1-details.jpg)
 
@@ -42,14 +41,17 @@ You need these items:
 
    ![The terminal shows that the Secret reels-uploads has two keys, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY](../../images/tutorials/s3-bucket-from-app-2-keys.jpg)
 
-A ConfigMap with the same name holds the other values: `BUCKET_NAME` (the
-full S3 bucket name), `BUCKET_HOST`, `BUCKET_PORT`, and `BUCKET_REGION`.
-
 ## Write the app
 
-The example app is a Job that writes the date to a file and uploads it.
-`envFrom` loads the keys from the Secret and the bucket name from the
-ConfigMap. The endpoint is a plain variable.
+Check that the ConfigMap has a value for `BUCKET_ENDPOINT`.
+
+```bash
+kubectl get configmap reels-uploads -o jsonpath='{.data.BUCKET_ENDPOINT}{"\n"}'
+```
+
+The Job maps that key to `AWS_ENDPOINT_URL`. If the key is absent,
+replace the `valueFrom` block with `value: "https://s3.example.com"`,
+using the endpoint from **Details**. The screenshot shows this variant.
 
 Save this manifest as `app.yaml`:
 
@@ -72,7 +74,12 @@ spec:
             name: reels-uploads
         env:
         - name: AWS_ENDPOINT_URL
-          value: https://s3.kube-dc.cloud
+          valueFrom:
+            configMapKeyRef:
+              name: reels-uploads
+              key: BUCKET_ENDPOINT
+        - name: AWS_DEFAULT_REGION
+          value: us-east-1
         command: [sh, -c]
         args:
         - date > report.txt; aws s3 cp
@@ -113,15 +120,12 @@ no memory, and no public IP address.
 
 These are the common problems and what to do:
 
-- **The app cannot reach the internal host**: the **Details** tab and the
-  ConfigMap show an internal host (`BUCKET_HOST`). On kube-dc.cloud, that
-  name did not resolve from a pod in a Project. Use the **Endpoint**,
-  `https://s3.kube-dc.cloud`.
+- **The app cannot reach the internal host.** Use the provider's HTTPS
+  endpoint. A Project Pod may be unable to resolve or reach `BUCKET_HOST`.
 - **The app uses two buckets**: each bucket has its own Secret with its own
   keys. Load the Secret of the bucket that the app writes to.
-- **The app asks for a region**: the bucket has none. If your S3 client
-  requires one, set `AWS_DEFAULT_REGION=us-east-1`. The **Connect an
-  application** example on the **Details** tab does the same.
+- **The app asks for a region.** The example uses `us-east-1`. Set
+  `AWS_DEFAULT_REGION` to your provider's region if it differs.
 - **Your client wants the endpoint in its own setting**: older tools do not
   read `AWS_ENDPOINT_URL`. Pass the same address in the endpoint option of
   the tool.

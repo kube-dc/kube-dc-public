@@ -43,17 +43,26 @@ kubelets reconcile them against the restored state.
 
 For every Managed Cluster whose Project backing namespace has a working
 `managed-k8s-backups` S3 ObjectBucketClaim, the controller creates a
-`<cluster>-etcd-backup` CronJob. The platform provisions the claim automatically
-when Rook Ceph object storage is available.
+`<cluster>-etcd-backup` CronJob. The Project controller creates this claim
+automatically when it finds the `ceph-bucket` class. Check the [platform
+object store](deploy-rook-ceph-object-storage.md#verification) if the claim
+is missing or stays pending.
 
 | Default | Configurable through |
 |---|---|
-| Schedule: `0 2 * * *` (02:00 UTC daily) | `KdcCluster.spec.backup.schedule` |
-| Retention: 7 days (S3 lifecycle policy) | `KdcCluster.spec.backup.retentionDays` |
+| Schedule: `0 2 * * *` (daily at 02:00 in the CronJob time zone) | `KdcCluster.spec.backup.schedule` |
+| Retention set by the admitted resource or controller fallback, checked after successful uploads | `KdcCluster.spec.backup.retentionDays` |
 | Bucket: name recorded by the `managed-k8s-backups` OBC | `KdcCluster.spec.backup.destinationPath` |
 | Object key (plaintext): `<cluster>/<cluster>-<ts>.db` | (not configurable) |
 | Object key (envelope-encrypted): `<cluster>/<cluster>-<ts>/` (a directory of 3 objects; see Encrypted backups) | (not configurable) |
 | S3 endpoint: `S3_ENDPOINT` controller environment (for example, `https://s3.<domain>`) | `KdcCluster.spec.backup.s3Endpoint` |
+
+**Check the effective retention.** When `spec.backup` is supplied without
+`retentionDays`, the installed CRD can default the field to 7 days. With
+no backup block, the current controller uses a 10-day fallback. Set
+`retentionDays` explicitly for a predictable policy. The backup container
+uses `RETENTION_DAYS` to prune old snapshots after upload. Check the
+actual CronJob and its logs, particularly after failed backup runs.
 
 New bucket names retain `<projectNamespace>-managed-k8s-backups` when it fits
 S3's 63-character limit. Longer names use a truncated namespace prefix and a
@@ -63,10 +72,10 @@ reads `BUCKET_NAME` from the OBC ConfigMap for the default backup destination;
 recorded bucket name when listing, restoring, or migrating snapshots.
 
 Snapshot size and upload duration depend on the Managed Cluster's API state,
-etcd history, object storage, and network path. The CronJob is gated on the OBC
-being `Bound` and on `KdcCluster.status.dataStoreName` being set, so a newly
-provisioned Managed Cluster does not try to take a snapshot before its etcd
-datastore exists.
+etcd history, object storage, and network path. The controller waits for
+`KdcCluster.status.dataStoreName`. For the default destination, it also
+waits for the `managed-k8s-backups` claim to reach `Bound`. With an explicit
+destination, verify the chosen bucket, endpoint and credential Secret.
 
 ### Encrypted backups (envelope mode)
 
@@ -118,16 +127,33 @@ kubectl get kdccluster -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.
 # Most recent backup Jobs across the management cluster
 kubectl get jobs -A --sort-by=.metadata.creationTimestamp | grep etcd-backup | tail -20
 
-# Snapshot objects for one Managed Cluster
-NS=<backing-namespace>
-SECRET=$(kubectl -n $NS get obc managed-k8s-backups -o jsonpath='{.spec.secretName}')
-BUCKET=$(kubectl -n $NS get obc managed-k8s-backups -o jsonpath='{.spec.bucketName}')
-ENDPOINT=$(kubectl -n kube-dc get cm cluster-config -o jsonpath='{.data.S3_HOSTNAME}' \
-             | sed 's|^|https://|')
+# Replace both values with the backing namespace and Managed Cluster name.
+NS=acme-production
+CLUSTER=demo
+kubectl -n "$NS" get kdccluster "$CLUSTER" -o jsonpath='{.spec.backup}{"\n"}'
+kubectl -n "$NS" get cronjob "$CLUSTER-etcd-backup" -o json | jq '
+  .spec.jobTemplate.spec.template.spec.containers[]
+  | {name, settings: [.env[]? | select(.name == "S3_BUCKET" or
+      .name == "S3_PREFIX" or .name == "S3_ENDPOINT" or .name == "RETENTION_DAYS")]}'
 
-kubectl -n $NS run s3 --rm -i --restart=Never \
-  --image=amazon/aws-cli:2.15.0 \
-  --overrides="{\"spec\":{\"containers\":[{\"name\":\"s3\",\"image\":\"amazon/aws-cli:2.15.0\",\"command\":[\"sh\",\"-c\",\"aws --endpoint-url $ENDPOINT s3 ls s3://$BUCKET/<cluster>/\"],\"envFrom\":[{\"secretRef\":{\"name\":\"$SECRET\"}}]}]}}"
+# For the default destination, check the claim and both connection resources.
+kubectl -n "$NS" get obc managed-k8s-backups
+kubectl -n "$NS" get secret managed-k8s-backups -o name
+kubectl -n "$NS" get configmap managed-k8s-backups -o jsonpath='{.data.BUCKET_NAME}{"\n"}'
+```
+
+The CronJob inspection uses `jq`. The endpoint comes first from
+`spec.backup.s3Endpoint`, then the controller's `S3_ENDPOINT` and finally
+the internal gateway in the claim ConfigMap. Check reachability from the
+Project network. If you use a custom destination or credential Secret,
+inspect those resources instead of the default claim.
+
+To verify the objects, use a profile authorized to list this backup prefix.
+Substitute the endpoint, bucket and prefix from the CronJob.
+
+```bash
+aws --profile PROFILE --endpoint-url https://S3_HOSTNAME \
+  s3 ls s3://BUCKET/PREFIX/ --recursive
 ```
 
 ### Symptoms / fixes

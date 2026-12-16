@@ -15,7 +15,11 @@ The hosted MCP endpoint lets AI apps, such as Claude, VS Code, Cursor, and
 ChatGPT, work in an Organization. An app connects to
 `https://<backend-host>/mcp/<organization>`, the user signs in on the
 Organization's Keycloak realm, and every tool runs with that user's own
-Kubernetes permissions. The endpoint is off by default.
+Kubernetes permissions. Current Fleet templates enable the endpoint by
+default. Set `KUBE_DC_BACKEND_MCP_ENABLED=false` to omit it, or set
+`backend.mcp.enabled: false` in the effective chart values. Check the
+pinned chart and cluster overrides on an existing installation. Verify
+`backend.mcp.enforceReadOnly` before relying on Kubernetes enforcement.
 
 ## How it works
 
@@ -94,11 +98,11 @@ route hostnames.
 
 ### Tools
 
-Use `tools/list` on the selected URL to discover its tools. The standard full session offers 40 tools. Its `vm_ssh` tool groups seven managed SSH actions. [Set up and use managed VM SSH](managed-vm-ssh.md#create-and-connect-through-hosted-mcp)
+Use `tools/list` on the selected URL to discover its tools. The tool set depends on the backend version and the session. Older versions can expose separate `search_docs` and `get_doc` tools and omit `wait`. The `vm_ssh` tool groups managed SSH actions. [Set up and use managed VM SSH](managed-vm-ssh.md#create-and-connect-through-hosted-mcp)
 
 | Group | Tools |
 |---|---|
-| Read | `whoami`, `list`, `get_vm`, `get_quota`, `get_logs`, `get_resources`, `rollout_status`, `list_secrets`, `search_docs`, `get_doc` |
+| Read | `whoami`, `list`, `get_vm`, `get_quota`, `get_logs`, `get_resources`, `rollout_status`, `wait`, `list_secrets`, `search_docs` |
 | Projects and VMs | `create_project`, `create_vm`, `vm_ssh`, `vm_power`, `expose_vm`, `create_disk`, `attach_disk`, `detach_disk`, `create_snapshot`, `restore_snapshot` |
 | Managed clusters | `create_cluster`, `get_kubeconfig` |
 | Networking and storage | `create_floating_ip`, `create_external_ip`, `create_bucket` |
@@ -109,13 +113,26 @@ Use `tools/list` on the selected URL to discover its tools. The standard full se
 `get_resources` masks Secret values unless the caller asks to reveal them. A
 reveal is audited and is not available on a read-only URL.
 
+On signed-in URLs, `search_docs` handles both searches by `query` and page
+reads by `path`. Older clients can still call `get_doc`.
+
+The [wait tool](/cloud/mcp-for-administrators#waiting-for-a-resource)
+checks one resource every five seconds for up to ten minutes. Each replica
+accepts up to five concurrent waits per user in an Organization, 20 per
+Organization and 100 in total. Clients that supply a progress token receive server-sent events.
+Allow streaming through any proxy on the path. The chart sets both MCP
+route timeouts to `backend.mcp.requestTimeout` (default `660s`). When you
+provide the route separately, allow the same time for a wait and its
+authentication. The caller's session must remain valid throughout the wait.
+
 Read-only URLs also get `query`. The agent sends a short JavaScript program
 that calls the read tools as `kube.<tool>(args)` and returns only its answer,
 instead of passing each full result through the model. The program runs in
 a QuickJS (WebAssembly) sandbox in the backend: no network, files or
 modules, at most 10 s, 50 tool calls, 2 MiB read and a 256 KiB result, and
 2 programs at once per organization. Its tool calls use the session's
-read-only token, like any other call on that URL.
+read-only token, like any other call on that URL. Call `wait` directly
+outside the script.
 
 To read less, `get_logs` takes `grep`, `sinceSeconds` and `previous`;
 `get_resources` and `list` take `fields` (dotted paths such as
@@ -195,6 +212,9 @@ The page's **Prerequisites** panel checks what the endpoint depends on:
 
 ## Enable the endpoint
 
+Use these steps for a new Fleet installation or to enable the endpoint on a
+cluster that previously disabled it.
+
 1. Use Keycloak 26.6 or later with the experimental feature `cimd`. Add
    `cimd` to the features that the installation already enables. Do not
    replace the list, or you lose features such as
@@ -207,7 +227,7 @@ The page's **Prerequisites** panel checks what the endpoint depends on:
 
    Keycloak restarts one time.
 
-2. Set the chart values:
+2. Check the effective values for the chart version in Fleet.
 
    ```yaml
    backend:
@@ -215,6 +235,7 @@ The page's **Prerequisites** panel checks what the endpoint depends on:
        enabled: true
        # publicURL: https://backend.<domain>/mcp     (default)
        # replicaCount: 2
+       # requestTimeout: "660s"
        # metricsPort: 9464
        # rateLimit: { perUser: 600, perAddress: 1200 } # requests a minute
        # trustedRedirectHosts, cimdClientDomains, preregisteredApps: chart defaults
@@ -238,10 +259,10 @@ The page's **Prerequisites** panel checks what the endpoint depends on:
 
 ## Make read-only sessions read-only in Kubernetes
 
-By default, the MCP server enforces read-only URLs: it offers only read tools.
-Set `backend.mcp.enforceReadOnly: true` to make Kubernetes reject changes from
-these sessions too. The manager and the backend must come from the same chart
-version.
+The MCP server enforces read-only URLs: it offers only read tools. With
+`backend.mcp.enforceReadOnly: true`, the default, Kubernetes also rejects
+changes from these sessions. The manager and the backend must come from the
+same chart version.
 
 <details data-github-only>
 <summary>Diagram source for GitHub</summary>
