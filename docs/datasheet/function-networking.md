@@ -145,12 +145,12 @@ datacenter network design.
 
 | Concern | Your platform team | Tenant |
 |---|---|---|
-| Fabric, uplinks, address ranges, VLAN delegation | ✅ | — |
-| VPC creation and isolation | ✅ automatic | — |
-| Egress policy and allowlists | ✅ | requests exceptions |
-| Service exposure (LBs, routes, FIPs) | Mechanisms provided | ✅ configures per service |
-| VLAN segment allocation from the org pool | Pool delegation | ✅ self-service within pool |
-| BGP peers, approved prefixes and transit network | ✅ | attaches delegated routed networks |
-| DNS for published hostnames | Platform zone provided | ✅ own domains via CNAME |
+| Fabric, uplinks, address ranges, VLAN delegation | Configures and delegates networks | — |
+| VPC creation and isolation | Creates an isolated VPC per Project | — |
+| Egress policy and allowlists | Defines and enforces policy | Requests exceptions |
+| Service exposure (LBs, routes, FIPs) | Provides gateways and addresses | Chooses how to expose each service |
+| VLAN segment allocation from the org pool | Delegates a pool | Allocates segments from the pool |
+| BGP peers, approved prefixes and transit network | Configures peers and prefixes | Attaches delegated routed networks |
+| DNS for published hostnames | Provides the platform DNS zone | Adds CNAME records for custom domains |
 
 ---

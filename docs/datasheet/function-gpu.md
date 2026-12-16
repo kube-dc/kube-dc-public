@@ -134,11 +134,11 @@ upgrades.
 
 | Concern | Your platform team | Tenant |
 |---|---|---|
-| Hardware, drivers, GPU operator, qualification of the component tuple | ✅ | — |
-| Enabling GPU capabilities per cluster and per project | ✅ (gated, after qualification) | — |
-| Catalog products (which slices and models exist) | ✅ defines | ✅ requests |
-| Entitlements and reservations | ✅ grants | ✅ consumes within quota |
-| Node-mode transitions and GPU node upgrades | ✅ | — |
-| Workload design, drivers inside VM guests, performance tuning | — | ✅ |
+| Hardware, drivers, GPU operator, qualification of the component tuple | Qualifies the hardware and software together | — |
+| Enabling GPU capabilities per cluster and per project | Enables qualified profiles | — |
+| Catalog products (which slices and models exist) | Defines models and slices | Requests a product |
+| Entitlements and reservations | Grants capacity | Uses the assigned quota |
+| Node-mode transitions and GPU node upgrades | Performs transitions and upgrades | — |
+| Workload design, drivers inside VM guests, performance tuning | — | Configures and tunes workloads and guest drivers |
 
 ---

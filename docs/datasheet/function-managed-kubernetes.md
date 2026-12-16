@@ -227,13 +227,13 @@ planes centrally. The operator defines coverage and retention.
 
 | Concern | Your platform team (via Kube-DC) | Tenant |
 |---|---|---|
-| Control-plane operation, PKI, datastore | ✅ | — |
-| Control-plane/etcd sizing | ✅ automatic, within configured bounds | — |
-| Worker pool sizing and autoscaling bounds | — | ✅ |
-| Kubernetes version and upgrade timing | Controllers execute the staged rollout | ✅ selects target and timing from supported versions |
-| Etcd snapshots | Controllers execute scheduled snapshots | ✅ policy, on-demand runs, restore initiation |
-| Workloads, in-cluster RBAC, CRDs, operators | — | ✅ |
-| Application data protection | — | ✅ via managed services |
-| Network exposure of cluster workloads | Platform provides EIPs/routes | ✅ configures |
+| Control-plane operation, PKI, datastore | Operates the control plane and datastore | — |
+| Control-plane/etcd sizing | Sets limits for automatic sizing | — |
+| Worker pool sizing and autoscaling bounds | — | Sets pool sizes and scaling limits |
+| Kubernetes version and upgrade timing | Runs staged upgrades | Chooses a supported version and timing |
+| Etcd snapshots | Runs scheduled snapshots | Sets policy and starts backups and restores |
+| Workloads, in-cluster RBAC, CRDs, operators | — | Manages cluster workloads and access |
+| Application data protection | — | Configures backups for each service |
+| Network exposure of cluster workloads | Provides EIPs and routes | Configures exposure |
 
 ---

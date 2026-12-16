@@ -131,12 +131,12 @@ the qualification model.
 
 | Concern | Your platform team | Tenant |
 |---|---|---|
-| Virtualization layer, hosts, live-migration machinery | ✅ | — |
-| Prepared image catalog | ✅ publishes | ✅ may bring own images |
-| VM sizing, lifecycle, in-guest configuration | — | ✅ |
-| Guest OS patching and hardening | — | ✅ |
-| VM data protection | Snapshot APIs provided | ✅ snapshots + in-guest/enterprise backup |
-| Network exposure | IPs and routes provided | ✅ configures |
+| Virtualization layer, hosts, live-migration machinery | Operates hosts and virtualization | — |
+| Prepared image catalog | Publishes prepared images | Can supply custom images |
+| VM sizing, lifecycle, in-guest configuration | — | Creates and configures VMs |
+| Guest OS patching and hardening | — | Patches and secures the guest OS |
+| VM data protection | Provides snapshot APIs | Takes snapshots and arranges independent backups |
+| Network exposure | Provides IPs and routes | Configures access |
 
 ## What to know before migrating
 

@@ -76,10 +76,10 @@ pool, allow space for replication, growth and recovery.
 
 | Concern | Your platform team | Tenant |
 |---|---|---|
-| Disks, tiers, replication, failure domains | ✅ | — |
-| Storage classes and quotas | ✅ defines | consumes within quota |
-| Volume/bucket provisioning | Automatic via API | ✅ requests |
-| Snapshots and clones | APIs provided | ✅ initiates |
-| Backup of application data | S3 + snapshot APIs provided | ✅ owns |
+| Disks, tiers, replication, failure domains | Chooses the storage layout | — |
+| Storage classes and quotas | Defines classes and limits | Uses storage within quota |
+| Volume/bucket provisioning | Provisions resources through controllers | Requests volumes and buckets |
+| Snapshots and clones | Provides supported classes and APIs | Initiates snapshots and clones |
+| Backup of application data | Provides storage and snapshot APIs | Runs backups and tests restores |
 
 ---

@@ -109,11 +109,11 @@ flowchart LR
 
 | Concern | Your platform team | Tenant |
 |---|---|---|
-| Identity realms, SSO, login policy defaults | ✅ provisions | ✅ manages own users/groups |
-| Project roles and admission policies | ✅ | assigns members to roles |
-| KMS backend and key custody | ✅ | ✅ creates/uses keys |
-| Secrets service | ✅ operates | ✅ owns contents |
-| Certificates | Issuance machinery | ✅ requests/consumes |
-| Workload and guest-OS security | — | ✅ |
+| Identity realms, SSO, login policy defaults | Provisions realms and sets defaults | Manages users and groups |
+| Project roles and admission policies | Defines roles and policies | Assigns members to roles |
+| KMS backend and key custody | Operates the key service | Creates and uses keys |
+| Secrets service | Operates the service | Manages secret contents |
+| Certificates | Provides certificate issuance | Requests and uses certificates |
+| Workload and guest-OS security | — | Secures workloads and guest systems |
 
 ---

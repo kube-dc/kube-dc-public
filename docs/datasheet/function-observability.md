@@ -75,11 +75,11 @@ The platform team monitors the platform itself from the same tooling:
 
 | Concern | Your platform team | Tenant |
 |---|---|---|
-| Observability stack operation and capacity | ✅ | — |
-| Per-organization provisioning (Grafana org, dashboards, tenants, routing) | ✅ automatic, by controllers | — |
-| Retention and coverage configuration | ✅ | — |
-| Watching workload dashboards, acting on application signals | — | ✅ |
-| Custom dashboards within the organization's Grafana | — | ✅ |
-| Platform alerting and response | ✅ | reports suspected platform issues |
+| Observability stack operation and capacity | Runs and scales the stack | — |
+| Per-organization provisioning (Grafana org, dashboards, tenants, routing) | Automates provisioning | — |
+| Retention and coverage configuration | Sets coverage and retention | — |
+| Watching workload dashboards, acting on application signals | — | Monitors applications and responds to incidents |
+| Custom dashboards within the organization's Grafana | — | Builds dashboards |
+| Platform alerting and response | Responds to platform alerts | Reports suspected platform issues |
 
 ---
