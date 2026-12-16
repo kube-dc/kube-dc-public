@@ -26,7 +26,7 @@ export function ManagedServicesModelDiagram(): React.JSX.Element {
       <DiagramEdge d="M360 406 H540" kind="data" />
       <DiagramEdge d="M695 365 V294" kind="data" />
       <DiagramSectionLabel label="SELECT · PROVISION · CONNECT" lineTo={872} x={28} y={28} />
-      <DiagramBoundary height={410} label="SERVICE WORKFLOW · PROVISION AND CONNECT" labelWidth={390} width={860} x={20} y={160} />
+      <DiagramBoundary height={404} label="SERVICE WORKFLOW · PROVISION AND CONNECT" labelWidth={390} width={860} x={20} y={166} />
       <DiagramNode detail="classes · plans · capabilities" height={82} icon={FileText} title="Provider catalog" tone="source" width={360} x={80} y={70} />
       <DiagramNode detail="console · manifests · GitOps" height={82} icon={Webhook} title="Tenant request" width={330} x={530} y={70} />
       <DiagramNode icon={Boxes} detail="selected class and plan" height={82} title="ManagedService" tone="accent" width={310} x={540} y={212} />

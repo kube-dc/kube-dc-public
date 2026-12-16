@@ -31,13 +31,13 @@ export function ControllerTopologyDiagram(): React.JSX.Element {
       <DiagramEdge d="M280 686.2 H370" />
 
       <DiagramEdge d="M620 259.8 H700" kind="control" />
-      <DiagramEdge points={[[620, 284.2], [660, 284.2], [660, 455], [700, 455]]} kind="control" />
-      <DiagramEdge points={[[620, 295], [650, 295], [650, 549], [700, 549]]} kind="control" />
-      <DiagramEdge points={[[620, 305], [640, 305], [640, 741], [700, 741]]} kind="control" />
-      <DiagramEdge points={[[620, 411], [660, 411], [660, 455], [700, 455]]} kind="control" />
-      <DiagramEdge points={[[620, 549], [650, 549], [650, 357], [700, 357]]} kind="control" />
-      <DiagramEdge points={[[620, 560.2], [660, 560.2], [660, 643], [700, 643]]} kind="control" />
-      <DiagramEdge points={[[620, 571], [640, 571], [640, 741], [700, 741]]} kind="control" />
+      <DiagramEdge points={[[620, 284.2], [670, 284.2], [670, 455], [700, 455]]} kind="control" />
+      <DiagramEdge points={[[620, 295], [660, 295], [660, 549], [700, 549]]} kind="control" />
+      <DiagramEdge points={[[620, 305], [650, 305], [650, 741], [700, 741]]} kind="control" />
+      <DiagramEdge points={[[620, 411], [670, 411], [670, 455], [700, 455]]} kind="control" />
+      <DiagramEdge points={[[620, 549], [660, 549], [660, 357], [700, 357]]} kind="control" />
+      <DiagramEdge points={[[620, 560.2], [670, 560.2], [670, 643], [700, 643]]} kind="control" />
+      <DiagramEdge points={[[620, 571], [650, 571], [650, 741], [700, 741]]} kind="control" />
       <DiagramEdge points={[[370, 686.2], [330, 686.2], [330, 719], [280, 719]]} kind="control" />
 
       <DiagramNode tile detail={['installation', 'command']} height={114} icon={Terminal} title="kube-dc CLI" tone="external" width={180} x={30} y={51} />
@@ -133,17 +133,17 @@ export function ControllerNetworkFlowDiagram(): React.JSX.Element {
       minWidth={1000}
       textScale={1.23}
       title="Project workload network flow"
-      viewBox="0 0 1100 772"
+      viewBox="0 0 1120 772"
     >
       <DiagramEdge d="M240 218 H300" />
       <DiagramEdge d="M560 218 H630" />
-      <DiagramEdge points={[[850, 218], [990, 218], [990, 302]]} />
+      <DiagramEdge points={[[850, 218], [944, 218], [944, 302]]} />
 
       <DiagramEdge d="M240 417 H300" />
       <DiagramEdge points={[[560, 417], [590, 417], [590, 570], [630, 570]]} />
       <DiagramEdge d="M740 534 V466" />
-      <DiagramEdge d="M990 214 V302" />
-      <DiagramEdge points={[[990, 410], [990, 459], [870, 459], [870, 320], [740, 320], [740, 358]]} />
+      <DiagramEdge d="M990 206 V302" />
+      <DiagramEdge points={[[990, 410], [990, 459], [860, 459], [860, 320], [740, 320], [740, 358]]} />
       <DiagramEdge points={[[740, 466], [740, 502], [250, 502], [250, 320], [135, 320], [135, 358]]} />
 
       <DiagramEdge d="M240 630 H300" />
@@ -152,10 +152,10 @@ export function ControllerNetworkFlowDiagram(): React.JSX.Element {
       <DiagramEdge points={[[990, 410], [990, 650], [850, 650]]} />
       <DiagramEdge points={[[740, 686], [740, 722], [270, 722], [270, 160], [135, 160], [135, 182]]} />
 
-      <DiagramBoundary height={632} label="PROJECT" labelWidth={105} width={240} x={20} y={110} />
-      <DiagramBoundary height={632} label="NETWORK CONTROLLERS" labelWidth={225} width={300} x={280} y={110} />
-      <DiagramBoundary height={632} kind="network" label="KUBE-OVN" labelWidth={120} width={260} x={610} y={110} />
-      <DiagramBoundary height={632} kind="network" label="EXTERNAL" labelWidth={120} width={210} x={880} y={110} />
+      <DiagramBoundary height={654} label="PROJECT" labelWidth={105} width={240} x={20} y={88} />
+      <DiagramBoundary height={654} label="NETWORK CONTROLLERS" labelWidth={225} width={300} x={280} y={88} />
+      <DiagramBoundary height={654} kind="network" label="KUBE-OVN" labelWidth={120} width={260} x={610} y={88} />
+      <DiagramBoundary height={654} kind="network" label="EXTERNAL" labelWidth={120} width={220} x={880} y={88} />
 
       <DiagramNode detail="VMs + Pods" height={72} icon={Container} title="Workloads" width={210} x={30} y={182} />
       <DiagramNode icon={Network} detail="VPC + subnet" height={72} title="Project network" width={260} x={300} y={182} />
@@ -170,7 +170,7 @@ export function ControllerNetworkFlowDiagram(): React.JSX.Element {
       <DiagramNode icon={ArrowLeftRight} detail="one-to-one NAT" height={72} title="FIp resource" width={210} x={30} y={594} />
       <DiagramNode detail="Floating IP sync" height={72} icon={Settings2} title="FIp controller" width={260} x={300} y={594} />
       <DiagramNode icon={ArrowLeftRight} detail="DNAT + SNAT" height={72} title="Floating-IP rules" width={220} x={630} y={614} />
-      <DiagramNode icon={Users} detail="ingress source" height={72} title="Clients" width={200} x={890} y={142} />
+      <DiagramNode icon={Users} detail="ingress source" height={72} title="Clients" width={200} x={890} y={134} />
     </ExplainerDiagram>
   );
 }
@@ -187,16 +187,16 @@ export function ControllerSecurityFlowDiagram(): React.JSX.Element {
       viewBox="0 0 1000 908"
     >
       <DiagramEdge d="M310 200 H350" />
-      <DiagramEdge points={[[630, 200], [665, 200], [665, 182], [700, 182]]} kind="control" />
-      <DiagramEdge points={[[390, 236], [390, 253], [335, 253], [335, 693], [100, 693], [100, 708]]} />
+      <DiagramEdge points={[[630, 200], [661, 200], [661, 182], [700, 182]]} kind="control" />
+      <DiagramEdge points={[[390, 236], [390, 253], [320, 253], [320, 693], [100, 693], [100, 708]]} />
 
       <DiagramEdge d="M310 332 H350" />
-      <DiagramEdge points={[[630, 332], [665, 332], [665, 200], [700, 200]]} kind="control" />
+      <DiagramEdge points={[[630, 332], [661, 332], [661, 200], [700, 200]]} kind="control" />
       <DiagramEdge d="M630 354 H700" kind="control" />
       <DiagramEdge points={[[930, 390], [930, 422], [975, 422], [975, 788], [240, 788], [240, 808]]} />
 
       <DiagramEdge d="M310 464 H350" />
-      <DiagramEdge points={[[630, 464], [675, 464], [675, 218], [700, 218]]} kind="control" />
+      <DiagramEdge points={[[630, 464], [672, 464], [672, 218], [700, 218]]} kind="control" />
 
       <DiagramEdge d="M310 596 H350" />
       <DiagramEdge d="M630 596 H700" kind="control" />
@@ -206,9 +206,9 @@ export function ControllerSecurityFlowDiagram(): React.JSX.Element {
       <DiagramEdge points={[[630, 332], [660, 332], [660, 838], [700, 838]]} kind="asynchronous" />
       <DiagramEdge points={[[630, 464], [670, 464], [670, 838], [700, 838]]} kind="asynchronous" />
 
-      <DiagramBoundary height={808} label="PROJECT BACKING NAMESPACE" labelWidth={285} width={310} x={20} y={70} />
-      <DiagramBoundary height={808} label="SECURITY CONTROLLERS" labelWidth={225} width={300} x={340} y={70} />
-      <DiagramBoundary height={808} label="PLATFORM BACKENDS" labelWidth={205} width={300} x={680} y={70} />
+      <DiagramBoundary height={824} label="PROJECT BACKING NAMESPACE" labelWidth={285} width={310} x={20} y={70} />
+      <DiagramBoundary height={824} label="SECURITY CONTROLLERS" labelWidth={225} width={300} x={340} y={70} />
+      <DiagramBoundary height={824} label="PLATFORM BACKENDS" labelWidth={205} width={306} x={680} y={70} />
 
       <DiagramNode icon={KeyRound} detail="source resource" height={72} title="ManagedSecret" width={280} x={30} y={164} />
       <DiagramNode icon={FileBadge} detail="source resource" height={76} title="ManagedCertificate" width={280} x={30} y={294} />
@@ -249,7 +249,7 @@ export function PlatformEndpointFlowDiagram(): React.JSX.Element {
       <DiagramEdge points={[[340, 464], [300, 464], [300, 362], [250, 362]]} kind="control" />
       <DiagramEdge d="M825 258 V302" />
       <DiagramEdge d="M825 378 V426" />
-      <DiagramEdge points={[[690, 464], [630, 464], [630, 402], [270, 402], [270, 362], [250, 362]]} />
+      <DiagramEdge points={[[690, 464], [630, 464], [630, 402], [282, 402], [282, 362], [250, 362]]} />
 
       <DiagramBoundary height={470} label="FLEET DESIRED STATE" labelWidth={215} width={250} x={20} y={90} />
       <DiagramBoundary height={470} label="ENDPOINT RECONCILER" labelWidth={300} width={300} x={320} y={90} />

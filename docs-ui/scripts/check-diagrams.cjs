@@ -62,18 +62,64 @@ function checkLayout(figures) {
     }
 
     // Work in SVG coordinates for paths, including the parts outside a mobile viewport.
+    // Boundary strokes need a visible gutter on both sides. A card or label can be
+    // inside or outside a group, and groups can nest in either direction.
+    const inset = (a, b) =>
+      Math.min(a.x - b.x, a.y - b.y, b.x + b.width - a.x - a.width, b.y + b.height - a.y - a.height);
+    const gap = (a, b) =>
+      Math.max(a.x - b.x - b.width, b.x - a.x - a.width, a.y - b.y - b.height, b.y - a.y - a.height);
+    const clearance = (item, frame) => Math.max(gap(item, frame), inset(item, frame));
+    const groups = [...svg.querySelectorAll('[data-diagram-boundary]')].map((group) => ({
+      frame: group.querySelector(':scope > rect').getBBox(),
+      title: group.querySelector('text').textContent,
+      heading: group.querySelector('rect:nth-of-type(2)').getBBox(),
+    }));
+    const nodes = [...svg.querySelectorAll('[data-diagram-node] > rect, [data-diagram-callout] > rect')];
+    const decorations = svg.querySelectorAll(
+      '[data-diagram-edge] rect, [data-diagram-edge] text, [data-diagram-section-label] line, ' +
+        '[data-diagram-boundary] > rect:nth-of-type(2), [data-diagram-boundary-label]',
+    );
+    for (const [i, {frame, title, heading}] of groups.entries()) {
+      for (const other of groups.slice(0, i)) {
+        if (Math.max(gap(frame, other.frame), inset(frame, other.frame), inset(other.frame, frame)) < 10)
+          fail(title + ' too close to ' + other.title);
+      }
+      for (const node of nodes) {
+        const box = node.getBBox();
+        if (clearance(box, frame) < 10 || gap(box, heading) < 4)
+          fail(node.parentElement.querySelector('text').textContent + ' too close to ' + title);
+      }
+      for (const el of decorations) {
+        if (clearance(el.getBBox(), frame) < 8)
+          fail(el.parentElement.querySelector('text').textContent + ' too close to ' + title);
+      }
+    }
+    for (const line of svg.querySelectorAll('[data-diagram-section-label] line')) {
+      if (nodes.some((node) => gap(line.getBBox(), node.getBBox()) < 8))
+        fail('card too close to divider for ' + line.parentElement.querySelector('text').textContent);
+    }
+
     const obstacles = [
       ...svg.querySelectorAll(
-        '[data-diagram-edge] text, [data-diagram-boundary-label], [data-diagram-section-label] text, [data-diagram-node] > rect, [data-diagram-callout] > rect',
+        '[data-diagram-edge] text, [data-diagram-boundary] > rect:nth-of-type(2), [data-diagram-boundary-label], ' +
+          '[data-diagram-section-label] text, [data-diagram-node] > rect, [data-diagram-callout] > rect',
       ),
     ].map((el) => ({
       box: el.getBBox(),
       title: el.textContent || el.parentElement.querySelector('text').textContent,
     }));
+    const sampleStep = 2;
     for (const edge of svg.querySelectorAll('[data-diagram-edge-path]')) {
       const length = edge.getTotalLength();
-      for (let distance = 1; distance < length; distance += 2) {
+      const runs = groups.map(() => 0);
+      for (let distance = 1; distance < length; distance += sampleStep) {
         const {x, y} = edge.getPointAtLength(distance);
+        // A connector may cross a border, but must not run along it.
+        for (const [i, {frame, title}] of groups.entries()) {
+          const offset = inset({x, y, width: 0, height: 0}, frame);
+          runs[i] = Math.abs(offset) < 5 ? runs[i] + sampleStep : 0;
+          if (runs[i] === 16) fail('line follows border of ' + title);
+        }
         const hit = obstacles.find(
           ({box: b}) => x > b.x + 1 && x < b.x + b.width - 1 && y > b.y + 1 && y < b.y + b.height - 1,
         );

@@ -91,7 +91,7 @@ export function ObservabilityPipelineDiagram(): React.JSX.Element {
       <DiagramEdge d="M220 112 H280" kind="control" />
       <DiagramEdge d="M620 112 H680" kind="control" />
       <DiagramEdge d="M230 322 H280" kind="data" />
-      <DiagramEdge points={[[250, 442], [265, 442], [265, 362], [280, 362]]} kind="data" />
+      <DiagramEdge points={[[230, 442], [245, 442], [245, 362], [280, 362]]} kind="data" />
       <DiagramEdge d="M620 342 H680" kind="data" />
       <DiagramEdge d="M770 302 V153" />
       <DiagramSectionLabel label="PROVISION · COLLECT · ISOLATE · PRESENT" lineTo={872} x={28} y={28} />
@@ -99,7 +99,7 @@ export function ObservabilityPipelineDiagram(): React.JSX.Element {
       <DiagramNode detail="automatic reconciliation" height={82} icon={Settings2} title="Kube-DC controllers" tone="accent" width={340} x={280} y={71} />
       <DiagramNode detail={['Grafana org', 'dashboards']} height={82} icon={ChartNoAxesCombined} title="Tenant view" width={190} x={680} y={71} />
       <DiagramNode detail={['apps · VMs', 'databases']} height={82} icon={Container} title="Project workloads" width={210} x={20} y={281} />
-      <DiagramNode detail={['API servers', 'controllers']} height={82} icon={CreditCard} title="Control planes" width={230} x={20} y={401} />
+      <DiagramNode detail={['API servers', 'controllers']} height={82} icon={CreditCard} title="Control planes" width={210} x={20} y={401} />
       <DiagramBoundary height={190} label="SHARED STACK · TENANT-SCOPED DATA" labelWidth={330} width={380} x={260} y={250} />
       <DiagramNode detail={['Mimir metrics', 'Loki logs']} height={92} icon={ChartNoAxesCombined} title="Telemetry store" tone="storage" width={340} x={280} y={302} />
       <DiagramNode icon={Users} detail="organization SSO" height={82} title="Tenant members" width={190} x={680} y={302} />

@@ -18,12 +18,12 @@ export default function ReferenceArchitectureDiagram(): React.JSX.Element {
       title="Illustrative Kube-DC reference architecture"
       viewBox="0 0 840 970"
     >
-      <DiagramEdge d="M210 87 H220" kind="control" />
-      <DiagramEdge points={[[210, 207], [225, 207], [225, 650], [350, 650]]} kind="asynchronous" />
+      <DiagramEdge d="M190 87 H220" kind="control" />
+      <DiagramEdge points={[[210, 207], [235, 207], [235, 650], [350, 650]]} kind="asynchronous" />
 
-      <DiagramEdge d="M345 223 V256" directed={false} kind="data" />
-      <DiagramEdge d="M520 223 V256" directed={false} kind="data" />
-      <DiagramEdge d="M695 223 V256" directed={false} kind="data" />
+      <DiagramEdge d="M345 231 V256" directed={false} kind="data" />
+      <DiagramEdge d="M520 231 V256" directed={false} kind="data" />
+      <DiagramEdge d="M695 231 V256" directed={false} kind="data" />
       <DiagramEdge d="M345 256 H695" directed={false} kind="data" />
       <DiagramEdge d="M520 256 V301" kind="data" />
 
@@ -33,27 +33,27 @@ export default function ReferenceArchitectureDiagram(): React.JSX.Element {
       <DiagramEdge d="M520 545 V628" kind="control" />
 
       <DiagramEdge bidirectional points={[[210, 830], [272, 830], [272, 682], [350, 682]]} kind="data" />
-      <DiagramEdge points={[[520, 706], [520, 736.5], [420, 736.5], [420, 779]]} kind="asynchronous" />
-      <DiagramEdge points={[[520, 706], [520, 736.5], [680, 736.5], [680, 779]]} kind="asynchronous" />
+      <DiagramEdge points={[[520, 706], [520, 724], [420, 724], [420, 779]]} kind="asynchronous" />
+      <DiagramEdge points={[[520, 706], [520, 724], [680, 724], [680, 779]]} kind="asynchronous" />
       <DiagramEdge d="M560 823.9 H580" kind="control" />
       <DiagramEdge d="M420 857 V882" />
 
       <DiagramSectionLabel label="OPERATIONS AND DESIRED STATE" lineTo={812} x={28} y={28} />
       <DiagramBoundary
-        height={694}
+        height={690}
         label="KUBERNETES MANAGEMENT CLUSTER · PRODUCTION EXAMPLE"
         labelWidth={550}
         width={600}
         x={220}
-        y={48}
+        y={52}
       />
       <DiagramBoundary
-        height={188}
+        height={172}
         label="RKE2 SERVER POOL · CONTROL PLANE AND ETCD QUORUM"
         labelWidth={450}
         width={540}
         x={250}
-        y={82}
+        y={98}
       />
       <DiagramBoundary
         height={199}
@@ -65,12 +65,12 @@ export default function ReferenceArchitectureDiagram(): React.JSX.Element {
       />
       <DiagramSectionLabel label="BOUNDARIES" lineTo={159} x={28} y={759} />
 
-      <DiagramNode detail="automation" height={74} icon={Settings2} title="Operators" tone="external" width={190} x={20} y={50} />
+      <DiagramNode detail="automation" height={74} icon={Settings2} title="Operators" tone="external" width={170} x={20} y={50} />
       <DiagramNode detail={["continuous", "reconciliation"]} height={98} icon={GitBranch} title="Fleet + Flux" tone="source" width={190} x={20} y={150} />
 
-      <DiagramNode tile detail="RKE2" height={88} icon={Server} title="Server 1" width={150} x={270} y={135} />
-      <DiagramNode tile detail="RKE2" height={88} icon={Server} title="Server 2" width={150} x={445} y={135} />
-      <DiagramNode tile detail="RKE2" height={88} icon={Server} title="Server 3" width={150} x={620} y={135} />
+      <DiagramNode tile detail="RKE2" height={88} icon={Server} title="Server 1" width={150} x={270} y={143} />
+      <DiagramNode tile detail="RKE2" height={88} icon={Server} title="Server 2" width={150} x={445} y={143} />
+      <DiagramNode tile detail="RKE2" height={88} icon={Server} title="Server 3" width={150} x={620} y={143} />
 
       <DiagramNode detail={["node · API · etcd", "SSH traffic"]} height={78} icon={Network} title="Management network" width={340} x={350} y={301} />
 

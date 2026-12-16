@@ -80,22 +80,22 @@ export function Metal3TopologyDiagram(): React.JSX.Element {
       minWidth={900}
       textScale={1.04}
       title="Metal3 bare-metal worker topology"
-      viewBox="0 0 900 750"
+      viewBox="0 0 900 766"
     >
       <DiagramEdge d="M450 168 V190" />
       <DiagramEdge points={[[450, 266], [450, 294], [250, 294], [250, 334]]} kind="control" />
       <DiagramEdge points={[[450, 266], [450, 294], [650, 294], [650, 334]]} kind="control" />
       <DiagramEdge points={[[250, 416], [250, 444], [390, 444], [390, 484]]} kind="control" />
       <DiagramEdge points={[[650, 416], [650, 444], [510, 444], [510, 484]]} kind="control" />
-      <DiagramEdge d="M450 566 V630" />
-      <DiagramBoundary height={540} label="KUBE-DC MANAGEMENT CLUSTER" labelWidth={310} width={860} x={20} y={40} />
+      <DiagramEdge d="M450 566 V642" />
+      <DiagramBoundary height={550} label="KUBE-DC MANAGEMENT CLUSTER" labelWidth={310} width={860} x={20} y={30} />
       <DiagramNode detail={['master-1 · master-2', 'master-3 · RKE2 + OVN DB']} height={88} icon={CreditCard} title="Control-plane servers" width={360} x={270} y={80} />
       <DiagramNode detail="Cluster API Provider Metal3 + IPAM" height={76} icon={Settings2} title="CAPM3 control" tone="accent" width={420} x={240} y={190} />
       <DiagramNode detail={['BareMetalHost CRs', 'power + inspection']} height={82} icon={Settings2} title="Bare Metal Operator" width={300} x={100} y={334} />
       <DiagramNode detail={['PXE / virtual media', 'image provisioning']} height={82} icon={Cloud} title="Ironic" width={300} x={500} y={334} />
       <DiagramNode detail={['IPMI · Redfish', 'iDRAC · iLO']} height={82} icon={Network} title="BMC path" tone="external" width={300} x={300} y={484} />
-      <DiagramBoundary height={145} kind="network" label="BARE-METAL WORKER POOL" labelWidth={270} width={860} x={20} y={585} />
-      <DiagramNode detail={['worker-1 · worker-2 · worker-3 · worker-N', 'RKE2 agents · KubeVirt eligible']} height={82} icon={Plus} title="Provisioned workers" width={700} x={100} y={630} />
+      <DiagramBoundary height={150} kind="network" label="BARE-METAL WORKER POOL" labelWidth={270} width={860} x={20} y={596} />
+      <DiagramNode detail={['worker-1 · worker-2 · worker-3 · worker-N', 'RKE2 agents · KubeVirt eligible']} height={82} icon={Plus} title="Provisioned workers" width={700} x={100} y={642} />
     </ExplainerDiagram>
   );
 }
@@ -238,15 +238,15 @@ export function SsoArchitectureDiagram(): React.JSX.Element {
       title="Central Google SSO with Organization realms"
       viewBox="0 0 900 580"
     >
-      <DiagramEdge d="M220 150 H300" />
-      <DiagramEdge d="M600 150 H680" kind="control" />
-      <DiagramEdge points={[[450, 260], [450, 298], [155, 298], [155, 338]]} kind="control" />
-      <DiagramEdge d="M450 260 V338" kind="control" />
-      <DiagramEdge points={[[450, 260], [450, 298], [745, 298], [745, 338]]} kind="control" />
+      <DiagramEdge d="M240 150 H300" />
+      <DiagramEdge d="M600 150 H660" kind="control" />
+      <DiagramEdge points={[[450, 196], [450, 298], [155, 298], [155, 338]]} kind="control" />
+      <DiagramEdge d="M450 196 V338" kind="control" />
+      <DiagramEdge points={[[450, 196], [450, 298], [745, 298], [745, 338]]} kind="control" />
       <DiagramBoundary height={245} label="KEYCLOAK REALM · SSO" labelWidth={230} width={860} x={20} y={40} />
-      <DiagramNode detail={['OAuth', 'auto-link']} height={82} icon={Users} title="Google IdP" tone="external" width={200} x={20} y={109} />
+      <DiagramNode detail={['OAuth', 'auto-link']} height={82} icon={Users} title="Google IdP" tone="external" width={200} x={40} y={109} />
       <DiagramNode detail={['console client', 'broker client · groups']} height={92} icon={KeycloakIcon} title="Central sso realm" tone="accent" width={300} x={300} y={104} />
-      <DiagramNode icon={Fingerprint} detail="email verification" height={82} title="Registration" width={200} x={680} y={109} />
+      <DiagramNode icon={Fingerprint} detail="email verification" height={82} title="Registration" width={200} x={660} y={109} />
       <DiagramSectionLabel label="OIDC" lineTo={125} x={28} y={310} />
       <DiagramNode detail={['local users', 'SSO IdP']} height={82} icon={Fingerprint} title="Realm: shalb" width={250} x={30} y={338} />
       <DiagramNode detail={['local users', 'SSO IdP']} height={82} icon={Fingerprint} title="Realm: acme" width={250} x={325} y={338} />

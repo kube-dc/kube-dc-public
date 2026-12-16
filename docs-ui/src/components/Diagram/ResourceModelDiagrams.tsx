@@ -72,9 +72,9 @@ export function VirtualizationResourceDiagram(): React.JSX.Element {
       <DiagramNode detail="disk provisioner" height={68} icon={Settings2} title="CDI" width={220} x={590} y={60} />
       <DiagramNode detail="Project VM specification" height={72} icon={VirtualMachine} title="VirtualMachine" tone="accent" width={280} x={300} y={200} />
 
-      <DiagramBoundary height={339} label="RUNTIME" labelWidth={110} width={240} x={20} y={305} />
-      <DiagramBoundary height={339} label="STORAGE" labelWidth={110} width={240} x={320} y={305} />
-      <DiagramBoundary height={339} kind="network" label="NETWORK" labelWidth={110} width={240} x={580} y={305} />
+      <DiagramBoundary height={339} label="RUNTIME" labelWidth={92} width={250} x={15} y={305} />
+      <DiagramBoundary height={339} label="STORAGE" labelWidth={92} width={250} x={315} y={305} />
+      <DiagramBoundary height={339} kind="network" label="NETWORK" labelWidth={92} width={250} x={575} y={305} />
       <DiagramNode tile icon={VirtualMachine} detail="KubeVirt runtime" height={88} title="VirtualMachineInstance" width={230} x={25} y={350} />
       <DiagramNode tile icon={Container} detail="VM process Pod" height={88} title="virt-launcher Pod" width={230} x={25} y={461} />
       <DiagramNode icon={VirtualMachine} detail="QEMU + guest OS" height={60} title="Guest runtime" width={230} x={25} y={572} />

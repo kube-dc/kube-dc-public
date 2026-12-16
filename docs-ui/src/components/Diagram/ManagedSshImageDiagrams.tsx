@@ -75,22 +75,22 @@ export function ManagedSshProjectMirrorDiagram(): React.JSX.Element {
       diagramId="managed-ssh-project-mirror"
       minWidth={900}
       title="How a candidate snapshot becomes a VM root disk in a Project"
-      viewBox="0 0 900 544"
+      viewBox="0 0 940 544"
     >
       <DiagramEdge d="M280 136 H320" kind="data" />
-      <DiagramEdge d="M560 136 H630" kind="data" label="handle" labelWidth={64} labelX={595} labelY={116} />
-      <DiagramEdge d="M755 177 V295" kind="data" label="bound" labelWidth={60} labelX={804} labelY={243} />
-      <DiagramEdge d="M630 348 H565" kind="data" label="restore" labelWidth={66} labelX={597} labelY={316} />
+      <DiagramEdge d="M560 136 H670" kind="data" label="handle" labelWidth={64} labelX={625} labelY={116} />
+      <DiagramEdge d="M785 177 V295" kind="data" label="bound" labelWidth={60} labelX={834} labelY={229} />
+      <DiagramEdge d="M670 348 H565" kind="data" label="restore" labelWidth={66} labelX={617} labelY={316} />
       <DiagramEdge d="M335 348 H270" label="boot" labelWidth={52} labelX={302} labelY={316} />
       <DiagramBoundary height={150} label="namespace vm-ssh-image-candidates" labelWidth={300} width={560} x={20} y={50} />
-      <DiagramBoundary height={174} label="Project namespace" labelWidth={170} width={860} x={20} y={250} />
+      <DiagramBoundary height={174} label="Project namespace" labelWidth={170} width={900} x={20} y={250} />
       <DiagramNode detail={['Block PVC, rbd-vm', 'imported by CDI']} height={82} icon={BlockStorage} title="Candidate disk" tone="storage" width={240} x={40} y={95} />
       <DiagramNode icon={ArchiveRestore} detail={['retained', 'rbd-vm-golden']} height={82} title="Candidate snapshot" tone="storage" width={240} x={320} y={95} />
-      <DiagramNode icon={ArchiveRestore} detail={['cluster-scoped', 'same handle, Retain']} height={82} title="Mirror content" width={250} x={630} y={95} />
-      <DiagramNode tile icon={ArchiveRestore} detail={['kdc-vm-ssh-source-*', 'in the catalog']} height={106} title="Mirror snapshot" tone="accent" width={230} x={630} y={295} />
+      <DiagramNode icon={ArchiveRestore} detail={['cluster-scoped', 'same handle, Retain']} height={82} title="Mirror content" width={250} x={670} y={95} />
+      <DiagramNode tile icon={ArchiveRestore} detail={['kdc-vm-ssh-source-*', 'in the catalog']} height={106} title="Mirror snapshot" tone="accent" width={230} x={670} y={295} />
       <DiagramNode tile icon={BlockStorage} detail={['kdc-vm-ssh-root-*', 'clone of snapshot']} height={106} title="Root disk" tone="storage" width={230} x={335} y={295} />
       <DiagramNode tile detail={['enrolls with', 'the backend']} height={106} icon={VirtualMachine} title="Managed VM" width={230} x={40} y={295} />
-      <DiagramCallout detail="Deleting a candidate or a mirror never affects a VM that is running." height={64} title="Ceph keeps a snapshot's blocks while any clone of it exists" width={860} x={20} y={454} />
+      <DiagramCallout detail="Deleting a candidate or a mirror never affects a VM that is running." height={64} title="Ceph keeps a snapshot's blocks while any clone of it exists" width={900} x={20} y={454} />
     </ExplainerDiagram>
   );
 }

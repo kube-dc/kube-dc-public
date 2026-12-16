@@ -46,7 +46,7 @@ export function OvnLogicalNetworkDiagram(): React.JSX.Element {
       <DiagramEdge points={[[580, 273.9], [620, 273.9], [620, 247], [670, 247]]} kind="data" />
       <DiagramEdge points={[[580, 300.1], [620, 300.1], [620, 377], [670, 377]]} kind="asynchronous" />
       <DiagramBoundary height={326.8} kind="network" label="PROJECT VPC · ISOLATED WORKLOAD NETWORK" labelWidth={350} width={580} x={20} y={147.2} />
-      <DiagramBoundary height={444} label="MANAGEMENT VPC" labelWidth={180} width={230} x={650} y={50} />
+      <DiagramBoundary height={458} label="MANAGEMENT VPC" labelWidth={180} width={230} x={650} y={36} />
       <DiagramNode tile detail="Pods + VMs" height={88} icon={Container} title="Workloads" width={160} x={40} y={243} />
       <DiagramNode tile icon={Network} detail="spec.cidrBlock" height={88} title="Project subnet" width={150} x={220} y={243} />
       <DiagramNode tile icon={Route} detail="controlled routing" height={88} title="Logical router" width={190} x={390} y={243} />

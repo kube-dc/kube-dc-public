@@ -20,7 +20,7 @@ export default function ManagementPlaneDiagram(): React.JSX.Element {
       viewBox="0 0 840 730"
     >
       <DiagramEdge d="M250 96 H300" />
-      <DiagramEdge points={[[455, 132], [455, 175], [395, 175], [395, 230]]} />
+      <DiagramEdge points={[[455, 132], [455, 156], [395, 156], [395, 230]]} />
       <DiagramEdge d="M530 266 H560" />
 
       <DiagramEdge
@@ -39,7 +39,7 @@ export default function ManagementPlaneDiagram(): React.JSX.Element {
         d="M115 432 V505"
         kind="control"
         label="desired state"
-        labelWidth={108}
+        labelWidth={100}
         labelX={177}
         labelY={466}
       />

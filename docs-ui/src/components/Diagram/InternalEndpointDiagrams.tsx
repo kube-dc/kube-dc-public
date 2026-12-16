@@ -106,17 +106,17 @@ export function InternalEndpointDiagram(): React.JSX.Element {
     >
       <DiagramEdge bidirectional d="M580 133 H660" kind="data" label="DNS" labelWidth={44} labelX={620} labelY={117} />
       <DiagramEdge d="M450 174 V206" kind="data" />
-      <DiagramEdge d="M450 288 V380" kind="data" label="to VIP" labelWidth={70} labelX={502} labelY={320} />
-      <DiagramEdge d="M290 421 H320" kind="control" />
-      <DiagramEdge d="M450 462 V500" kind="data" />
+      <DiagramEdge d="M450 288 V390" kind="data" label="to VIP" labelWidth={70} labelX={502} labelY={325} />
+      <DiagramEdge d="M290 431 H320" kind="control" />
+      <DiagramEdge d="M450 472 V500" kind="data" />
       <DiagramEdge d="M450 582 V620" kind="data" />
       <DiagramBoundary height={250} kind="network" label="PROJECT VPC" labelWidth={150} width={860} x={20} y={48} />
       <DiagramNode detail={['login.<domain>', 'kube-api.<domain>']} height={82} icon={Container} title="Project Pod" width={260} x={320} y={92} />
       <DiagramNode icon={Globe} detail={['hosts block', 'name to VIP']} height={82} title="vpc-dns" width={200} x={660} y={92} />
       <DiagramNode detail={['allowlist 32000/29500', 'SNAT to ext-cloud']} height={82} icon={Route} title="Project router" width={260} x={320} y={206} />
-      <DiagramBoundary height={400} kind="network" label="ANNOUNCING GATEWAY NODE" labelWidth={260} width={860} x={20} y={330} />
-      <DiagramNode icon={ArrowLeftRight} detail={['host IP on bridge', 'GARP source']} height={82} title="Anchor IP" tone="muted" width={250} x={40} y={380} />
-      <DiagramNode detail={['MetalLB speaker', 'on br-ext-cloud']} height={82} icon={ArrowLeftRight} title="Internal VIP" tone="accent" width={260} x={320} y={380} />
+      <DiagramBoundary height={388} kind="network" label="ANNOUNCING GATEWAY NODE" labelWidth={260} width={860} x={20} y={342} />
+      <DiagramNode icon={ArrowLeftRight} detail={['host IP on bridge', 'GARP source']} height={82} title="Anchor IP" tone="muted" width={250} x={40} y={390} />
+      <DiagramNode detail={['MetalLB speaker', 'on br-ext-cloud']} height={82} icon={ArrowLeftRight} title="Internal VIP" tone="accent" width={260} x={320} y={390} />
       <DiagramNode detail={['policy: Local', 'DNAT on this node']} height={82} icon={Network} title="kube-proxy" width={260} x={320} y={500} />
       <DiagramCallout detail="Traffic stays on this node." height={64} title="externalTrafficPolicy: Local" width={270} x={600} y={509} />
       <DiagramNode detail={['Envoy :443', 'or apiserver :6443']} height={82} icon={Settings2} title="Local backend" width={260} x={320} y={620} />

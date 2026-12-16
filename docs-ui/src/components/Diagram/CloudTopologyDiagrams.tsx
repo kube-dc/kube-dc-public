@@ -62,18 +62,18 @@ export function ProjectPrivateNetworkDiagram(): React.JSX.Element {
       diagramId="project-private-network-explainer"
       minWidth={840}
       title="Project VPC and default gateway"
-      viewBox="0 0 840 516"
+      viewBox="0 0 840 458"
     >
-      <DiagramEdge points={[[200, 238], [230, 238], [230, 346], [280, 346]]} />
-      <DiagramEdge d="M420 282 V310" />
-      <DiagramEdge points={[[640, 238], [610, 238], [610, 346], [560, 346]]} />
-      <DiagramEdge d="M420 412 V434" kind="data" />
-      <DiagramBoundary height={416} kind="network" label="PROJECT PRODUCTION · VPC 10.0.0.0/24" labelWidth={390} width={800} x={20} y={50} />
-      <DiagramNode tile detail="10.0.0.10" height={88} icon={VirtualMachine} title="VM: ubuntu" width={180} x={20} y={194} />
-      <DiagramNode tile detail="10.0.0.11" height={88} icon={VirtualMachine} title="VM: debian" width={180} x={330} y={194} />
-      <DiagramNode tile detail="10.0.0.20" height={88} icon={Container} title="Pod: nginx" width={180} x={640} y={194} />
-      <DiagramNode detail="SNAT · Project routing" height={102} icon={Route} title="VPC router" tone="accent" width={280} x={280} y={310} />
-      <DiagramNode detail="cloud or public" height={72} icon={Route} title="Default gateway EIP" width={280} x={280} y={434} />
+      <DiagramEdge points={[[228, 124], [252, 124], [252, 259], [280, 259]]} />
+      <DiagramEdge d="M420 168 V208" />
+      <DiagramEdge points={[[612, 124], [588, 124], [588, 259], [560, 259]]} />
+      <DiagramEdge d="M420 310 V366" kind="data" />
+      <DiagramBoundary height={318} kind="network" label="PROJECT PRODUCTION · VPC 10.0.0.0/24" labelWidth={310} width={800} x={20} y={20} />
+      <DiagramNode tile detail="10.0.0.10" height={88} icon={VirtualMachine} title="VM: ubuntu" width={180} x={48} y={80} />
+      <DiagramNode tile detail="10.0.0.11" height={88} icon={VirtualMachine} title="VM: debian" width={180} x={330} y={80} />
+      <DiagramNode tile detail="10.0.0.20" height={88} icon={Container} title="Pod: nginx" width={180} x={612} y={80} />
+      <DiagramNode detail="SNAT · Project routing" height={102} icon={Route} title="VPC router" tone="accent" width={280} x={280} y={208} />
+      <DiagramNode detail="cloud or public" height={72} icon={Route} title="Default gateway EIP" width={280} x={280} y={366} />
     </ExplainerDiagram>
   );
 }

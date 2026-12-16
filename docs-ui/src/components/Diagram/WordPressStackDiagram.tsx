@@ -20,7 +20,7 @@ export default function WordPressStackDiagram(): React.JSX.Element {
     >
       <DiagramEdge d="M190 113 H350" label="HTTPS + certificate" labelWidth={142} labelX={270} labelY={97} />
       <DiagramEdge d="M580 113 H610" />
-      <DiagramEdge points={[[710, 166], [710, 198], [420, 198], [420, 238]]} />
+      <DiagramEdge points={[[710, 166], [710, 185], [420, 185], [420, 238]]} />
       <DiagramEdge d="M420 320 V424" directed={false} kind="data" />
       <DiagramEdge points={[[480, 320], [480, 378], [680, 378], [680, 424]]} label="credentials" labelWidth={92} labelX={600} labelY={361} />
       <DiagramEdge d="M170 477 H310" directed={false} kind="data" label="reads volume" labelWidth={98} labelX={240} labelY={444} />
