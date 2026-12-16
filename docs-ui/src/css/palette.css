@@ -1,0 +1,145 @@
+/* Public docs use the stock console colors and workspace dimensions. */
+:root {
+  --bg: #f5f5f7;
+  --bg2: #fafafc;
+  --surface: #ffffff;
+  --fill2: #ededf0;
+  --fill3: #f0f0f3;
+  --ink: #1d1d1f;
+  --ink2: #4b4b50;
+  --muted: #6e6e73;
+  --faint: #c7c7cc;
+  --hair: rgba(0, 0, 0, 0.05);
+  --hair2: rgba(0, 0, 0, 0.07);
+  --hair3: rgba(0, 0, 0, 0.09);
+  --hair5: rgba(0, 0, 0, 0.13);
+  --accent: #0071e3;
+  --accent-soft: #eaf3fe;
+  --accent-border: #b6d8f8;
+  --accent-ink: #0a2c4e;
+  --accent-text: #0058b9;
+  --action: #0071e3;
+  --on-action: #ffffff;
+  --ok-soft: #e3f7e8;
+  --ok-ink: #1e7b34;
+  --ok-border: #b9dbc7;
+  --warn-soft: #fff6e5;
+  --warn-ink: #9a5b00;
+  --warn-border: #e6cca1;
+  --bad-soft: #fff4f3;
+  --bad-ink: #c9251c;
+  --bad-border: #ffd3d0;
+  --violet: #8653af;
+  --violet-soft: #f1eefc;
+  --teal: #247b70;
+  --teal-soft: #eaf7f5;
+  --chrome2: rgba(250, 250, 252, 0.9);
+  --scrim: rgba(20, 20, 24, 0.28);
+  --term: #1d1d1f;
+  --term-ink: #dce8f7;
+  --term-muted: #aebac9;
+  --code-key: #81b5f5;
+  --code-string: #a5d6a7;
+  --code-number: #d9b3ff;
+  --focus-ring: color-mix(in srgb, var(--accent) 34%, transparent);
+  --shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.07), 0 1px 2px rgba(0, 0, 0, 0.04),
+    0 10px 28px -14px rgba(0, 0, 0, 0.16);
+  --shadow-pop: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 14px 34px -14px rgba(0, 0, 0, 0.3);
+}
+[data-theme='dark'] {
+  --bg: #000000;
+  --bg2: #0c0c0e;
+  --surface: #1c1c1e;
+  --fill2: #2c2c2e;
+  --fill3: #26262a;
+  --ink: #f5f5f7;
+  --ink2: #d1d1d6;
+  --muted: #aeaeb2;
+  --faint: #48484a;
+  --hair: rgba(255, 255, 255, 0.07);
+  --hair2: rgba(255, 255, 255, 0.09);
+  --hair3: rgba(255, 255, 255, 0.12);
+  --hair5: rgba(255, 255, 255, 0.18);
+  --accent: #0a84ff;
+  --accent-soft: #0a2540;
+  --accent-border: #14456f;
+  --accent-ink: #cfe6ff;
+  --accent-text: #6fb4ff;
+  --ok-soft: #0c2a16;
+  --ok-ink: #5de07c;
+  --ok-border: #205732;
+  --warn-soft: #2b2000;
+  --warn-ink: #f2c65c;
+  --warn-border: #665121;
+  --bad-soft: #2c0f0c;
+  --bad-ink: #ff8a80;
+  --bad-border: #71352f;
+  --violet: #d3b4ff;
+  --violet-soft: #281c3b;
+  --teal: #7ddcce;
+  --teal-soft: #0d2c29;
+  --chrome2: rgba(12, 12, 14, 0.9);
+  --scrim: rgba(0, 0, 0, 0.52);
+  --term: #0a0a0b;
+  --shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.07), 0 10px 28px -14px rgba(0, 0, 0, 0.7);
+  --shadow-pop: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 20px 44px -12px rgba(0, 0, 0, 0.85);
+}
+:root {
+  --ui-font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --ui-font-mono: 'Geist Mono', Menlo, monospace;
+  --nav-font-size: 13px;
+  --nav-item-height: 38px;
+  --resource-radius: 17px;
+}
+:root {
+  --brand-panel-background: #02162d;
+  --brand-panel-lighting:
+    radial-gradient(ellipse 55% 48% at 50% 14%, #397fc34d 0%, #2162a01f 48%, transparent 85%),
+    radial-gradient(ellipse 59% 42% at 50% 40%, #174b72 0%, #0c3153 36%, #051e39 71%, #02162d 100%);
+  --brand-panel-foreground: #ffffff;
+  --brand-panel-muted: #bed0e3;
+  --brand-panel-line: #335477;
+  --brand-mask-opaque: #000;
+}
+:root {
+  --radius-button: 8px;
+  --radius-input: 10px;
+  --radius-card: 14px;
+}
+:root {
+  --workspace-rail-width: 54px;
+  --workspace-sidebar-width: 254px;
+  --workspace-header-surface: var(--chrome2);
+  --workspace-nav-surface: var(--bg2);
+  --workspace-brand-size: 14px;
+  --workspace-brand-weight: 650;
+  --workspace-brand-tracking: 0.025em;
+  --workspace-mark-size: 31px;
+  --workspace-nav-active: var(--action);
+  --workspace-nav-active-text: var(--on-action);
+  --workspace-nav-hover: var(--fill3);
+  --workspace-nav-radius: 9px;
+  --workspace-nav-active-weight: 550;
+  --workspace-nav-active-shadow: 0 3px 5px color-mix(in srgb, var(--accent) 12%, transparent);
+  --workspace-content-padding-top: 18px;
+  --workspace-content-padding-x: 28px;
+}
+@media (min-width: 1700px) {
+  :root {
+    --workspace-content-padding-top: 22px;
+    --workspace-content-padding-x: 42px;
+  }
+}
+@media (max-width: 1250px) {
+  :root {
+    --workspace-rail-width: 50px;
+    --workspace-sidebar-width: 230px;
+    --workspace-content-padding-x: 20px;
+  }
+}
+@media (max-width: 600px) {
+  :root {
+    --workspace-content-padding-x: 15px;
+  }
+}

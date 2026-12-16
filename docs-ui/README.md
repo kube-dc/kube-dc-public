@@ -47,6 +47,19 @@ To inspect the production build locally:
 npm run serve
 ```
 
+With the production server running, check navigation, search, article links,
+and mobile layouts in another terminal from `docs-ui/`. Install the Playwright
+browser once if it is missing.
+
+```bash
+npx playwright install chromium
+node scripts/check-theme.cjs http://localhost:3000
+```
+
+The theme uses the console colors and sizing in `src/css/palette.css`.
+When the console theme changes, review both palettes and the workspace
+dimensions together. Fonts and brand images are served with the site.
+
 ## Project Structure
 
 ```text

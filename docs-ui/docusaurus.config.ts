@@ -58,6 +58,7 @@ const config: Config = {
         docsDir: ['../docs/cloud', '../docs/platform', '../docs/datasheet'],
         docsRouteBasePath: ['/cloud', '/platform', '/datasheet'],
         searchResultLimits: 8,
+        searchBarShortcut: false,
         searchResultContextMaxLength: 50,
       },
     ],
@@ -327,7 +328,7 @@ const config: Config = {
     ],
     colorMode: {
       defaultMode: 'light',
-      respectPrefersColorScheme: false,
+      respectPrefersColorScheme: true,
     },
     navbar: {
       title: 'Kube-DC',
@@ -442,7 +443,7 @@ const config: Config = {
       copyright: `Copyright © ${new Date().getFullYear()} Kube-DC Project.`,
     },
     prism: {
-      theme: prismThemes.github,
+      theme: prismThemes.dracula,
       darkTheme: prismThemes.dracula,
       additionalLanguages: ['bash', 'yaml', 'json', 'typescript', 'go'],
     },

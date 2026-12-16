@@ -31,7 +31,7 @@ In your message, say that you agree to what the cluster creates. Without that,
 the agent asks you first. Send a message like this one:
 
 ```text
-Create a managed Kubernetes cluster called reels-cluster with the defaults and one worker (I agree to what that creates, go ahead), wait until it is ready, then tell me in three short lines what I got.
+Create a Managed Cluster called reels-cluster with the defaults and one worker (I agree to what that creates, go ahead), wait until it is ready, then tell me in three short lines what I got.
 ```
 
 The agent calls `create_cluster`. Kube-DC starts the control plane and the

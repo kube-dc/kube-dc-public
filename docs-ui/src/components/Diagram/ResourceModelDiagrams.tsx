@@ -4,7 +4,6 @@ import ComputeIcon from '../../../../docs/diagrams/icons/compute.svg';
 import ControllerIcon from '../../../../docs/diagrams/icons/controller.svg';
 import DataIcon from '../../../../docs/diagrams/icons/data-service.svg';
 import KeycloakIcon from '../../../../docs/diagrams/icons/keycloak.svg';
-import NetworkIcon from '../../../../docs/diagrams/icons/network-service.svg';
 import UsersIcon from '../../../../docs/diagrams/icons/users.svg';
 import {
   DiagramBoundary,
@@ -14,33 +13,7 @@ import {
   ExplainerDiagram,
 } from './index';
 
-export function CloudResourceModelDiagram(): React.JSX.Element {
-  return (
-    <ExplainerDiagram
-      caption="An Organization supplies the identity, membership, billing, and shared-quota boundary; each Project is a separate working boundary containing namespaced workloads and optional Managed Clusters."
-      description="An Organization contains Projects. A Project maps to a backing namespace and can contain applications and namespaced Kubernetes resources, virtual machines, networking, storage, managed services, and Managed Clusters with a separate Kubernetes API."
-      diagramId="cloud-resource-model-explainer"
-      minWidth={840}
-      title="Kube-DC cloud resource model"
-      viewBox="0 0 840 410"
-    >
-      <DiagramEdge d="M420 126 V174" />
-      <DiagramEdge d="M420 256 C420 278 120 278 120 306 V318" />
-      <DiagramEdge d="M420 256 C420 278 320 278 320 306 V318" />
-      <DiagramEdge d="M420 256 C420 278 540 278 540 306 V318" />
-      <DiagramEdge d="M420 256 C420 278 740 278 740 306 V318" />
-
-      <DiagramSectionLabel label="GOVERNANCE" lineTo={812} x={28} y={28} />
-      <DiagramNode detail={["identity · membership", "billing · shared quota"]} height={86} title="Organization" tone="accent" width={300} x={270} y={40} />
-      <DiagramNode detail="working boundary · backing namespace" height={82} title="Project" tone="accent" width={360} x={240} y={174} />
-      <DiagramSectionLabel label="PROJECT CAPABILITIES" lineTo={812} x={28} y={294} />
-      <DiagramNode detail={['namespaced', 'resources']} height={72} icon={ApplicationIcon} title="Applications" width={180} x={30} y={318} />
-      <DiagramNode detail="KubeVirt" height={72} title="Virtual machines" width={180} x={230} y={318} />
-      <DiagramNode detail={['network · storage', 'managed services']} height={72} title="Platform services" width={200} x={430} y={318} />
-      <DiagramNode detail="separate API" height={72} title="Managed Clusters" width={180} x={650} y={318} />
-    </ExplainerDiagram>
-  );
-}
+export {CloudResourceModelDiagram} from '../Workspace/ResourceModel';
 
 export function IdentityTenancyDiagram(): React.JSX.Element {
   return (

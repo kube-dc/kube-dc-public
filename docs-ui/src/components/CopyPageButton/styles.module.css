@@ -1,13 +1,7 @@
 .copyPageContainer {
   position: relative;
-  z-index: 100;
+  z-index: 6;
   flex-shrink: 0;
-}
-
-@media (max-width: 996px) {
-  .copyPageContainer {
-    display: none;
-  }
 }
 
 .copyPageButton {
@@ -17,7 +11,7 @@
   padding: 8px 16px;
   background: var(--ifm-background-surface-color);
   border: 1px solid var(--ifm-color-emphasis-300);
-  border-radius: 6px;
+  border-radius: var(--radius-button);
   color: var(--ifm-font-color-base);
   cursor: pointer;
   font-size: 14px;
@@ -77,7 +71,7 @@
   padding: 10px 12px;
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-button);
   color: var(--ifm-font-color-base);
   cursor: pointer;
   text-align: left;
@@ -122,7 +116,7 @@
   padding: 12px 20px;
   background: var(--ifm-color-success);
   color: white;
-  border-radius: 6px;
+  border-radius: var(--radius-button);
   font-size: 14px;
   font-weight: 500;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
@@ -142,14 +136,16 @@
   }
 }
 
-@media (max-width: 996px) {
-  .copyPageButton {
-    padding: 6px 12px;
-    font-size: 13px;
+@media (max-width: 690px) {
+  .copyPageContainer .copyPageButton {
+    padding: 9px;
   }
-
-  .dropdown {
-    min-width: 260px;
+  .copyPageButton span,
+  .chevron {
+    display: none;
+  }
+  .copyPageContainer .dropdown {
+    min-width: min(280px, 90vw);
   }
 }
 

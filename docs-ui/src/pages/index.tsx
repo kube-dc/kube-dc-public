@@ -1,104 +1,97 @@
-import type {ReactNode} from 'react';
-import clsx from 'clsx';
-import Link from '@docusaurus/Link';
-import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import Layout from '@theme/Layout';
-import Heading from '@theme/Heading';
+import Link from '@docusaurus/Link';
+import {ArrowRight, ChevronRight, Cloud, FileChartColumn, Server, Sparkles} from 'lucide-react';
+import {GuideCard} from '../components/Workspace/catalog';
+import {SearchTrigger} from '../theme/Navbar';
 
-import styles from './index.module.css';
+const paths = [
+  {
+    url: '/cloud',
+    icon: Cloud,
+    tone: 'blue',
+    title: 'Cloud Guide',
+    description: 'Create a Project and run workloads in your Organization.',
+    links: [
+      ['Create your first Project', '/cloud/first-project'],
+      ['Deploy an application', '/cloud/deploy-first-app'],
+      ['Connect with kubectl', '/cloud/cli-kubeconfig'],
+    ],
+  },
+  {
+    url: '/platform',
+    icon: Server,
+    tone: 'violet',
+    title: 'Platform Docs',
+    description: 'Install and operate Kube-DC on your own infrastructure.',
+    links: [
+      ['Plan an installation', '/platform/installation-overview'],
+      ['Install on three servers', '/platform/quickstart'],
+      ['Review the security model', '/platform/security-model'],
+    ],
+  },
+  {
+    url: '/datasheet',
+    icon: FileChartColumn,
+    tone: 'teal',
+    title: 'Platform Datasheet',
+    description: 'Evaluate platform capabilities, architecture, and service boundaries.',
+    links: [
+      ['Platform capabilities', '/cloud/core-features'],
+      ['Managed Kubernetes', '/datasheet/managed-kubernetes'],
+      ['Virtual machines', '/datasheet/virtual-machines'],
+    ],
+  },
+] as const;
 
-function HomepageHeader() {
-  const {siteConfig} = useDocusaurusContext();
-  return (
-    <header className={clsx('hero hero--primary', styles.heroBanner)}>
-      <div className="container">
-        <Heading as="h1" className={clsx('hero__title', styles.heroTitle)}>
-          {siteConfig.title}
-        </Heading>
-        <p className="hero__subtitle">{siteConfig.tagline}</p>
-      </div>
-    </header>
-  );
-}
-
-type CardProps = {
-  title: string;
-  description: string;
-  link: string;
-  buttonLabel: string;
-  items: string[];
-};
-
-function DocCard({title, description, link, buttonLabel, items}: CardProps) {
-  return (
-    <div className={clsx('col col--4', styles.cardColumn)}>
-      <div className={styles.card}>
-        <Heading as="h2">{title}</Heading>
-        <p>{description}</p>
-        <ul className={styles.cardList}>
-          {items.map((item, idx) => (
-            <li key={idx}>{item}</li>
-          ))}
-        </ul>
-        <Link className="button button--primary button--lg" to={link}>
-          {buttonLabel}
-        </Link>
-      </div>
-    </div>
-  );
-}
-
-export default function Home(): ReactNode {
+export default function Home() {
   return (
     <Layout
       title="Home"
-      description="Kube-DC — Kubernetes Data Center Platform documentation">
-      <HomepageHeader />
-      <main className="container margin-vert--xl">
-        <div className="row">
-          <DocCard
-            title="Cloud Guide"
-            description="Create Projects, deploy workloads, and manage cloud resources in your Organization."
-            link="/cloud"
-            buttonLabel="Open Cloud Guide"
-            items={[
-              'Organizations and Projects',
-              'Applications and Virtual Machines',
-              'Managed Clusters',
-              'Networking, Storage, and Data Services',
-              'Access, Usage, and Billing',
-            ]}
-          />
-          <DocCard
-            title="Platform Docs"
-            description="Install, secure, and operate the Kube-DC platform on your infrastructure."
-            link="/platform"
-            buttonLabel="Open Platform Docs"
-            items={[
-              'Installation and Upgrades',
-              'Architecture and Security',
-              'Networking and Storage',
-              'Observability and Day-2 Operations',
-              'Operator CLI and Reference',
-            ]}
-          />
-          <DocCard
-            title="Platform Datasheet"
-            description="Evaluate Kube-DC capabilities, architecture, service boundaries, and operating responsibilities."
-            link="/datasheet"
-            buttonLabel="Open Datasheet"
-            items={[
-              'Platform and Tenancy Model',
-              'Managed Clusters and Virtual Machines',
-              'Managed Services, Networking, and Storage',
-              'Security and Observability',
-              'GPU Service Models',
-            ]}
-          />
+      description="Kube-DC documentation for users, operators, and teams evaluating the platform."
+    >
+      <main className="landing">
+        <div className="docs-hero">
+          <div className="intro">
+            <h1>Kube-DC documentation</h1>
+            <p>Build applications, operate your cloud, or explore the platform.</p>
+            <SearchTrigger />
+          </div>
+          <div className="art" aria-hidden="true">
+            <div className="visual-network">
+              <div className="visual-network-wall" />
+              <div className="visual-network-floor" />
+              <div className="visual-network-horizon" />
+            </div>
+            <div className="floating-cube" />
+          </div>
         </div>
-        <p className={styles.secondaryLink}>
-          Automating Kube-DC? <Link to="/cloud/ai-ide-integration">Set up AI agent skills</Link>.
-        </p>
+        <div className="pathways">
+          {paths.map((item) => (
+            <section key={item.url}>
+              <GuideCard to={item.url} icon={item.icon} title={item.title} tone={item.tone}>
+                {item.description}
+              </GuideCard>
+              <div className="route-links">
+                {item.links.map(([text, url]) => (
+                  <Link key={url} to={url}>
+                    {text}
+                    <ChevronRight size={15} />
+                  </Link>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+        <section className="agent-help">
+          <Sparkles size={22} />
+          <div>
+            <h2>Work with an AI agent</h2>Connect your editor or coding assistant to a Kube-DC
+            Project.
+          </div>
+          <Link className="btn" to="/cloud/ai-ide-integration">
+            Set up agent skills <ArrowRight size={15} />
+          </Link>
+        </section>
       </main>
     </Layout>
   );

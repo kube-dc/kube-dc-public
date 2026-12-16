@@ -1,0 +1,225 @@
+.diagram {
+  margin: 21px 0 20px;
+  box-shadow: var(--shadow);
+  border: var(--border);
+  border-radius: var(--resource-radius);
+  overflow: hidden;
+  background: var(--surface);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.plot {
+  --line: color-mix(in srgb, var(--accent) 78%, var(--surface));
+  background:
+    radial-gradient(circle, var(--hair2) 0.85px, transparent 1px) center / 17px 17px,
+    color-mix(in srgb, var(--bg2) 76%, var(--surface));
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  padding: 26px 22px;
+}
+.node {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
+  padding: 12px 18px;
+  border: 1px solid var(--hair3);
+  background: var(--surface);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  width: 338px;
+  max-width: 100%;
+  position: relative;
+}
+.node span:not(.pic) {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.node strong {
+  display: block;
+  color: var(--ink);
+  font-weight: 600;
+  letter-spacing: -0.15px;
+  font-size: 14.5px;
+}
+.node.org {
+  border-color: var(--accent-border);
+}
+.node.proj {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.node.proj .pic {
+  background: var(--surface);
+}
+.node.proj span:not(.pic) {
+  color: var(--accent-ink);
+}
+.stem {
+  position: relative;
+  width: 1.5px;
+  height: 31px;
+  background: var(--line);
+}
+.stem:after,
+.fork i:after {
+  content: '';
+  position: absolute;
+  bottom: -3px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line);
+  transform: translateX(-50%);
+  z-index: 1;
+}
+.fork {
+  position: relative;
+  width: calc(75% + 9px);
+  height: 46px;
+  display: flex;
+  justify-content: space-between;
+}
+.fork:before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 50%;
+  width: 1.5px;
+  background: var(--line);
+}
+.fork:after {
+  content: '';
+  position: absolute;
+  inset: calc(50% - 0.5px) 0 0;
+  border: 1.5px solid var(--line);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+}
+.fork i {
+  height: 50%;
+  width: 1.5px;
+  background: var(--line);
+  position: relative;
+  align-self: end;
+}
+.fork i:first-child,
+.fork i:last-child {
+  background: none;
+}
+.kids {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.kid {
+  width: 100%;
+  padding: 15px 3px;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0;
+  text-align: center;
+}
+.kid > svg {
+  color: var(--sym);
+  margin-bottom: 8px;
+}
+.kid strong {
+  font-size: 14px;
+}
+.kid span {
+  line-height: 1.4;
+  text-wrap: balance;
+}
+.zoom {
+  max-width: min(1120px, 96vw);
+  width: 96vw;
+}
+.zoom .diagram {
+  border: 0;
+  margin: 0;
+}
+.zoom .plot {
+  padding-block: 48px;
+}
+@media (min-width: 1441px) {
+  .kid strong {
+    font-size: 14.5px;
+  }
+  .node span:not(.pic) {
+    font-size: 12.5px;
+  }
+  .node {
+    padding-block: 13px;
+  }
+  .kid {
+    padding-block: 16px;
+  }
+}
+@media (max-width: 690px) {
+  .plot {
+    padding: 17px 14px;
+    align-items: stretch;
+  }
+  .node:not(.kid) {
+    padding: 11px 12px;
+    gap: 10px;
+    width: 100%;
+  }
+  .node:not(.kid) .pic {
+    height: 33px;
+    width: 33px;
+  }
+  .node span:not(.pic) {
+    font-size: 11.5px;
+  }
+  .stem {
+    align-self: center;
+    height: 22px;
+  }
+  .fork {
+    display: none;
+  }
+  .kids {
+    display: flex;
+    flex-flow: column;
+    gap: 9px;
+    padding: 14px 0 0 26px;
+  }
+  .kid {
+    display: grid;
+    grid-template-columns: 27px 1fr;
+    column-gap: 9px;
+    text-align: left;
+    padding: 9px 11px;
+  }
+  .kid svg {
+    grid-row: span 2;
+    margin-bottom: 0;
+  }
+  .kid strong {
+    font-size: 13px;
+  }
+  .kid:before {
+    content: '';
+    position: absolute;
+    left: -15px;
+    bottom: 50%;
+    height: calc(100% + 13px);
+    width: 15px;
+    border-bottom-left-radius: 7px;
+    border: 1px solid var(--line);
+    border-right: 0;
+    border-top: 0;
+  }
+  .kid:first-child:before {
+    height: calc(50% + 15px);
+  }
+}

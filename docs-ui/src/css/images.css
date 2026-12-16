@@ -1,0 +1,23 @@
+article img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 1.25rem 0;
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+/* Opt-in: hold a small decorative image back from filling the column. */
+article img.screenshot-narrow {
+  max-width: min(100%, 480px);
+}
+
+/* Opt-in: let an exceptionally wide capture use every available pixel. */
+article img.screenshot-full {
+  max-width: none;
+  width: 100%;
+}
+
+.tutorial-page article img {
+  max-width: min(100%, 320px);
+}
