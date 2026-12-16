@@ -251,7 +251,40 @@ kubectl apply -f ubuntu-vm.yaml
 ```
 
 :::tip SSH key injection
-The `accessCredentials` section injects your SSH public key from the `authorized-keys-default` secret into the VM through the QEMU guest agent. The `users` field must match the default user for the OS image (`ubuntu` for Ubuntu, `debian` for Debian).
+The `accessCredentials` section injects your SSH public key from the `authorized-keys-default` secret into the VM through the QEMU guest agent. Each name in `users` must be an account that exists in the image, usually its default user: `ubuntu` for Ubuntu, `debian` for Debian, `almalinux` for AlmaLinux, `cloud-user` for RHEL. A name the image does not have stops the key from being written.
+:::
+
+:::caution AlmaLinux, Rocky Linux, RHEL and CentOS: let the guest agent write SSH keys
+On SELinux-enforcing Enterprise Linux guests the guest agent cannot write SSH keys until SELinux allows it. The console's AlmaLinux and CentOS Stream images do this at first boot. For an image of your own:
+
+- **Version 9 and later:** turn on the `virt_qemu_ga_manage_ssh` boolean, which is off by default. In cloud-init:
+
+  ```yaml
+  runcmd:
+    - setsebool -P virt_qemu_ga_manage_ssh 1
+    - systemctl enable --now qemu-guest-agent
+  ```
+
+- **Version 8:** the policy has no such boolean, and `setsebool` fails. Load a small module with the rules the boolean enables on version 9. In cloud-init:
+
+  ```yaml
+  write_files:
+    - path: /etc/selinux/kube-dc-qga-ssh.cil
+      content: |
+        (allow virt_qemu_ga_t home_root_t (dir (getattr open search)))
+        (allow virt_qemu_ga_t home_root_t (lnk_file (read getattr)))
+        (allow virt_qemu_ga_t user_home_dir_t (dir (ioctl read write getattr lock open add_name remove_name search)))
+        (allow virt_qemu_ga_t user_home_dir_t (lnk_file (read getattr)))
+        (typetransition virt_qemu_ga_t user_home_dir_t dir ".ssh" ssh_home_t)
+        (allow virt_qemu_ga_t ssh_home_t (dir (ioctl read write create getattr setattr lock open add_name remove_name search)))
+        (allow virt_qemu_ga_t ssh_home_t (file (ioctl read write create getattr setattr lock append unlink link rename open)))
+        (allow virt_qemu_ga_t self (capability (chown dac_override dac_read_search fowner fsetid)))
+  runcmd:
+    - semodule -i /etc/selinux/kube-dc-qga-ssh.cil
+    - systemctl enable --now qemu-guest-agent
+  ```
+
+On a VM that is already running, run the same command (`setsebool -P …` on version 9, or write the file and run `semodule -i` on version 8) as root once. The key arrives within a few minutes without a restart. The VM's SSH terminal and Access tab show the right command for the guest's version.
 :::
 
 ### Access a VM with SSH
@@ -745,12 +778,17 @@ For more options, including HTTPS routes and dedicated EIPs, see [Service exposu
 | VM stuck in provisioning | Run `kubectl get dv` to check the DataVolume download progress |
 | VM running but not Ready | Run `kubectl get vmi` to verify that the guest agent is connected |
 | No IP assigned | Check `networkName` matches your project's default network |
-| SSH key not injected | Verify `authorized-keys-default` secret exists and guest agent is running |
+| SSH key not injected | Verify the `authorized-keys-default` secret exists and the guest agent is running, then read the VMI's `AccessCredentialsSynchronized` condition (below). The console shows the same reason on the VM's SSH terminal and Access tab |
+| `AccessCredentialsSynchronized` is `False`: `failed to lookup user` | The user in `accessCredentials` does not exist in the guest. Set `users` to an account the image has, then restart the VM |
+| `AccessCredentialsSynchronized` is `False`: `Permission denied` on an AlmaLinux, Rocky, RHEL or CentOS guest | SELinux blocks the guest agent. As root in the VM, run `setsebool -P virt_qemu_ga_manage_ssh 1` on version 9 or later, or load the module from the caution above on version 8. No restart is needed |
 | Docker in the VM: `git clone` / `docker pull` / `apt-get` hangs then fails, but `curl` works | Docker's default MTU (1500) is larger than the Project network's MTU (1400 by default). Set `{"mtu": 1400}`, or the value `ip link show` reports, in `/etc/docker/daemon.json`, then restart Docker. See [Network MTU](networking-overview.md#network-mtu) |
 
 ```bash
 # Check events for errors
 kubectl get events --sort-by=.lastTimestamp
+
+# Why the SSH key did not reach the guest
+kubectl get vmi ubuntu -o jsonpath='{.status.conditions[?(@.type=="AccessCredentialsSynchronized")]}'
 
 # Access VM console directly
 virtctl console ubuntu
