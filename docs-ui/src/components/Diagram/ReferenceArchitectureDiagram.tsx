@@ -47,7 +47,7 @@ export default function ReferenceArchitectureDiagram(): React.JSX.Element {
       <DiagramSectionLabel label="OPERATIONS AND DESIRED STATE" lineTo={812} x={28} y={28} />
       <DiagramBoundary
         height={660}
-        label="KUBERNETES MANAGEMENT CLUSTER · ILLUSTRATIVE PRODUCTION PROFILE"
+        label="KUBERNETES MANAGEMENT CLUSTER · PRODUCTION EXAMPLE"
         labelWidth={550}
         width={600}
         x={220}

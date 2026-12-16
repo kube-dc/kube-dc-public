@@ -1,5 +1,6 @@
 .doc-workspace > main {
-  padding: var(--workspace-content-padding-top) var(--workspace-content-padding-x) 0;
+  padding: var(--workspace-content-padding-top) var(--workspace-content-padding-x)
+    clamp(36px, 4vw, 64px);
   min-width: 0;
 }
 article,
@@ -383,4 +384,50 @@ article,
 }
 .pagination-nav__label {
   font-weight: 500;
+}
+
+.doc-workspace .pagination-nav {
+  margin-block: 32px 0;
+  gap: 12px;
+}
+.pagination-nav .pagination-nav__link {
+  margin: 0;
+  background: var(--surface);
+  color: var(--ink);
+  transition:
+    background-color 140ms,
+    border-color 140ms;
+  overflow-wrap: anywhere;
+}
+.pagination-nav .pagination-nav__link:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.pagination-nav .pagination-nav__sublabel {
+  color: var(--muted);
+  font-size: 12px;
+}
+.pagination-nav .pagination-nav__label {
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 550;
+}
+.pagination-nav .pagination-nav__label::before,
+.pagination-nav .pagination-nav__label::after {
+  content: none;
+}
+.pagination-nav__link--prev .pagination-nav__sublabel::before {
+  content: '← ';
+  color: var(--accent-text);
+}
+.pagination-nav__link--next .pagination-nav__sublabel::after {
+  content: ' →';
+  color: var(--accent-text);
+}
+@media (max-width: 550px) {
+  .doc-workspace .pagination-nav {
+    display: flex;
+    flex-direction: column;
+  }
 }

@@ -10,22 +10,22 @@ export function AlertNotificationArchitecture(): React.JSX.Element {
       caption="Repeat this configuration per installation. Fleet owns policy; console destination settings persist in the separate runtime Secret."
       viewBox="0 0 900 650"
     >
-      <DiagramSectionLabel label="POLICY AND DESTINATION CONFIGURATION" lineTo={872} x={28} y={28} />
       <DiagramEdge d="M260 100 H330" kind="control" />
       <DiagramEdge d="M570 100 H640" kind="control" />
       <DiagramEdge d="M760 140 V245 H575" kind="control" />
       <DiagramEdge d="M260 245 H325" kind="control" />
-      <DiagramEdge d="M450 290 V325 H760 V360" kind="control" />
+      <DiagramEdge d="M450 290 V309 H760 V360" kind="control" />
+      <DiagramEdge d="M260 400 H330" />
+      <DiagramEdge d="M640 400 H570" kind="control" />
+      <DiagramEdge d="M414 440 V475 H295 V510" />
+      <DiagramEdge d="M486 440 V475 H605 V510" />
+      <DiagramSectionLabel label="POLICY AND DESTINATION CONFIGURATION" lineTo={872} x={28} y={28} />
       <DiagramNode title="Fleet repository" detail="rules and routing policy" tone="source" x={20} y={60} width={240} height={80} />
       <DiagramNode title="Flux" detail="local reconciliation" x={330} y={60} width={240} height={80} />
       <DiagramNode title="Baseline Secret" detail="Fleet managed" tone="storage" x={640} y={60} width={240} height={80} />
       <DiagramNode title="Admin Console" detail={["destination credentials", "enable or disable delivery"]} x={20} y={200} width={240} height={90} />
       <DiagramNode title="Backend reconciler" detail={["merge and validate", "preserve last valid config"]} tone="accent" x={325} y={200} width={250} height={90} />
       <DiagramSectionLabel label="LOCAL ALERT EVALUATION AND DELIVERY" lineTo={620} x={28} y={340} />
-      <DiagramEdge d="M260 400 H330" />
-      <DiagramEdge d="M640 400 H570" kind="control" />
-      <DiagramEdge d="M450 440 V475 H295 V510" />
-      <DiagramEdge d="M450 475 H605 V510" />
       <DiagramNode title="Prometheus" detail="classified alerts" x={20} y={360} width={240} height={80} />
       <DiagramNode title="Alertmanager" detail="group and route" tone="accent" x={330} y={360} width={240} height={80} />
       <DiagramNode title="Runtime Secret" detail="backend managed" tone="storage" x={640} y={360} width={240} height={80} />

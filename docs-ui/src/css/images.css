@@ -21,3 +21,79 @@ article img.screenshot-full {
 .tutorial-page article img {
   max-width: min(100%, 320px);
 }
+
+.screen-preview {
+  position: relative;
+  display: block;
+  background: none;
+  padding: 0;
+  border: 0;
+  max-width: 100%;
+  margin: 20px 0;
+  cursor: zoom-in;
+  border-radius: var(--radius-card);
+}
+.screen-preview img {
+  display: block;
+  margin: 0;
+  border: var(--border);
+  box-shadow: var(--shadow);
+  border-radius: inherit;
+}
+.screen-preview > span {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 8px;
+  border: var(--border);
+  box-shadow: var(--shadow);
+  border-radius: 8px;
+  opacity: 0;
+}
+.screen-preview:is(:hover, :focus-visible) > span {
+  opacity: 1;
+}
+dialog.screen-viewer {
+  margin: auto;
+  padding: 0;
+  max-width: 96vw;
+  max-height: 94dvh;
+}
+.screen-viewer .figtitle {
+  padding-block: 4px;
+  max-width: 96vw;
+}
+.screen-viewer .figtitle span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.screen-viewer .tap + .tap {
+  margin-left: 0;
+}
+.screen-scroll {
+  overflow: auto;
+  max-height: calc(94dvh - 56px);
+  overscroll-behavior: contain;
+}
+.screen-scroll img {
+  display: block;
+  margin: auto;
+  max-height: calc(94dvh - 56px);
+  max-width: 100%;
+}
+.screen-scroll .actual-size {
+  max-width: none;
+  max-height: none;
+}
+@media print {
+  .screen-preview > span,
+  .screen-viewer {
+    display: none;
+  }
+  .screen-preview {
+    margin: 0;
+  }
+}

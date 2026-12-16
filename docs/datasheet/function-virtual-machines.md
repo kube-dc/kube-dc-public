@@ -46,8 +46,8 @@ created in the console):
   break-glass access.
 
 <DatasheetFigure
-  alt="Create VM form showing Project subnet, root disk size, local and shared RBD storage profiles, prepared-image provisioning and live-migration eligibility"
-  caption="VM creation makes storage durability and mobility trade-offs explicit before provisioning, including prepared-image cloning and the shared-storage requirement for live migration."
+  alt="Storage and login step with a shared RBD root disk, disk capacity, live migration and SSH access"
+  caption="Choose the root disk’s storage class and capacity before creating the VM. Live migration requires a compatible shared storage class."
   src={require('./img/S-07.png').default}
 />
 

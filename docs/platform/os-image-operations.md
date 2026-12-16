@@ -3,6 +3,8 @@ title: OS-image operations
 description: How OS images and golden images are mirrored, produced, distributed, gated, and promoted, for Linux and for Windows.
 ---
 
+import {OsImageOperationsDiagram} from '@site/src/components/Diagram/PlatformTopologyDiagrams';
+
 # OS-image operations: canonical operator guide
 
 This is the operator-facing guide to how a tenant gets a working VM disk. It covers
@@ -24,6 +26,20 @@ until the guest starts writing.
 
 You need both. The mirror alone still leaves every VM creation waiting on a multi-GiB
 disk write. The goldens alone leave you depending on the internet to rebuild them.
+
+<details data-github-only>
+<summary>Image preparation and promotion</summary>
+
+```text
+Linux cloud image → CDI import → block conversion ─────────┐
+                                                          ├→ Ready snapshot
+Windows ISO → Setup and Sysprep → verify → export → import ┘
+Ready snapshot → test a clone → promote → Project snapshot → VM root disk
+```
+
+</details>
+
+<OsImageOperationsDiagram />
 
 ## The golden contract: the one thing that must not drift
 

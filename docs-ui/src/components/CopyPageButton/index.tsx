@@ -42,6 +42,16 @@ function CopyPageButtonContent(): React.JSX.Element {
       let markdown = `# ${doc.metadata.title}\n\n`;
       const clonedArticle = article.cloneNode(true) as HTMLElement;
 
+      // Include one accessible description, regardless of which layout is visible.
+      clonedArticle.querySelectorAll('figure[data-diagram-id]').forEach((figure) => {
+        const description = figure.querySelector('desc')?.textContent ||
+          figure.querySelector('[role="img"]')?.getAttribute('aria-label');
+        const caption = figure.querySelector('figcaption')?.textContent;
+        figure.replaceWith('\n' + [description, caption].filter(Boolean).join('\n') + '\n');
+      });
+      clonedArticle.querySelectorAll('.screen-preview img').forEach((image) => {
+        image.closest('button')?.replaceWith(`![${image.getAttribute('alt')}](${image.getAttribute('src')})`);
+      });
       clonedArticle
         .querySelectorAll(
           'button,dialog,header,.overview,.theme-doc-toc-mobile,.bar,.hash-link,nav, .theme-doc-version-badge, .theme-doc-breadcrumbs, .pagination-nav, .theme-doc-footer',

@@ -117,14 +117,14 @@ and retention policy.
   configured drain timeout.
 
 <DatasheetFigure
-  alt="Managed Kubernetes cluster summary showing Ready status, API endpoint, kubeconfig download, control-plane replicas, worker count and encryption-at-rest status"
-  caption="The cluster summary brings endpoint access, control-plane readiness, worker capacity and security status into one tenant-facing view."
+  alt="Cluster overview with readiness, API endpoint, kubeconfig download, infrastructure and control-plane usage"
+  caption="Use the cluster overview to check readiness and control-plane usage or download the cluster kubeconfig."
   src={require('./img/S-03.png').default}
 />
 
 <DatasheetFigure
-  alt="Two Managed Kubernetes worker pools with replica controls and autoscaling enabled between one and four nodes"
-  caption="Worker-pool autoscaling is configured independently per pool, including minimum and maximum replicas and whether idle nodes may be removed."
+  alt="Two worker pools with replica counts, resource requests and per-pool autoscaling controls"
+  caption="The Workers tab shows node readiness, usage and scaling controls for each pool."
   src={require('./img/S-04.png').default}
 />
 

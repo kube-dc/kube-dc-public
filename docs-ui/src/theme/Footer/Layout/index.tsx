@@ -1,27 +1,29 @@
-import React, { type ReactNode } from 'react';
+import React, {type ReactNode} from 'react';
+import Link from '@docusaurus/Link';
 import clsx from 'clsx';
-import { ThemeClassNames } from '@docusaurus/theme-common';
-import type { Props } from '@theme/Footer/Layout';
+import {ThemeClassNames} from '@docusaurus/theme-common';
+import type {Props} from '@theme/Footer/Layout';
 import styles from '../styles.module.css';
 
-export default function FooterLayout({
-  style,
-  links,
-  logo,
-  copyright,
-}: Props): ReactNode {
+export default function FooterLayout({style, links, logo, copyright}: Props): ReactNode {
   return (
     <footer
       className={clsx(ThemeClassNames.layout.footer.container, styles.footer, {
         'footer--dark': style === 'dark',
-      })}>
+      })}
+    >
       <div className={clsx('container', styles.footerContainer)}>
-        {logo && (
-          <div className={styles.footerLogo}>
+        <div className={styles.directory}>
+          <div className={styles.identity}>
+            <Link to="/" className="brand" aria-label="Kube-DC documentation home">
+              <span className="brand-mark" aria-hidden="true" />
+              KUBE-DC
+            </Link>
+            <span>Documentation</span>
             {logo}
           </div>
-        )}
-        {links}
+          {links}
+        </div>
         {copyright && (
           <div className={styles.footerBottom}>
             <div className={styles.copyright}>{copyright}</div>

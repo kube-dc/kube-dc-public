@@ -23,23 +23,38 @@
 .viewport {
   overflow-x: auto;
   overscroll-behavior-inline: contain;
-  scrollbar-gutter: stable;
-  background: var(--diagram-surface);
-  border: 1px solid var(--diagram-rule);
-  border-radius: var(--radius-card);
-  padding: 1.25rem 1rem 0.875rem;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+  background:
+    radial-gradient(circle, var(--hair2) 0.85px, transparent 1px) center / 17px 17px,
+    color-mix(in srgb, var(--bg2) 76%, var(--surface));
+  padding: 16px 12px;
+}
+.figure :global(.diagram) {
+  margin: 0;
+}
+.figure :global(.figtitle) {
+  padding-block: 5px;
+  font-weight: 550;
+}
+.figure :global(.zoom) {
+  max-width: min(1350px, 96vw);
+}
+.figure :global(.zoom) .viewport {
+  max-height: 78dvh;
+  overflow: auto;
+}
+.figure :global(.zoom) .canvas {
+  min-width: var(--diagram-min-width);
 }
 
 .viewport:focus-visible {
   outline: 2px solid var(--diagram-signal);
-  outline-offset: 3px;
+  outline-offset: -3px;
 }
 
 .canvas {
   display: block;
   width: 100%;
-  min-width: 0;
+  min-width: min(788px, calc(var(--diagram-min-width) * 0.81));
   height: auto;
   margin: 0 auto;
   overflow: visible;
@@ -73,8 +88,8 @@
 
 .nodeAccent rect {
   fill: var(--diagram-signal-soft);
-  stroke: var(--diagram-signal);
-  stroke-width: 1.75;
+  stroke: var(--accent-border);
+  stroke-width: 1.5;
 }
 
 .nodeMuted rect {
@@ -102,12 +117,13 @@
   fill: var(--diagram-ink);
   font-family: var(--ifm-font-family-base), sans-serif;
   font-size: var(--diagram-title-size, 17px);
-  font-weight: 650;
+  font-weight: 600;
+  letter-spacing: -0.25px;
 }
 
 .nodeDetail {
-  fill: var(--diagram-muted);
-  font-family: var(--ifm-font-family-monospace), monospace;
+  fill: var(--diagram-ink-secondary);
+  font-family: var(--ifm-font-family-base), sans-serif;
   font-size: var(--diagram-detail-size, 13.5px);
   font-weight: 400;
 }
@@ -117,11 +133,11 @@
   overflow: visible;
 }
 
-.nodeIcon path,
-.nodeIcon circle,
-.nodeIcon rect,
-.nodeIcon polygon,
-.nodeIcon polyline {
+.nodeIcon:not([stroke='currentColor']) path,
+.nodeIcon:not([stroke='currentColor']) circle,
+.nodeIcon:not([stroke='currentColor']) rect,
+.nodeIcon:not([stroke='currentColor']) polygon,
+.nodeIcon:not([stroke='currentColor']) polyline {
   fill: currentColor;
 }
 
@@ -140,9 +156,10 @@
 
 .nodeBadge {
   fill: var(--diagram-signal);
-  font-family: var(--ifm-font-family-monospace), monospace;
+  font-family: var(--ifm-font-family-base), sans-serif;
   font-size: var(--diagram-detail-size, 13.5px);
-  font-weight: 650;
+  font-weight: 600;
+  letter-spacing: -0.25px;
 }
 
 .edge path {
@@ -216,7 +233,7 @@
 
 .edgeLabel text {
   fill: var(--diagram-muted);
-  font-family: var(--ifm-font-family-monospace), monospace;
+  font-family: var(--ifm-font-family-base), sans-serif;
   font-size: var(--diagram-detail-size, 13.5px);
 }
 
@@ -232,7 +249,7 @@
   font-family: var(--ifm-font-family-base), sans-serif;
   font-size: var(--diagram-detail-size, 13.5px);
   font-weight: 650;
-  letter-spacing: 1.4px;
+  letter-spacing: 0.55px;
 }
 
 .boundary .boundaryLabelBackground {
@@ -257,7 +274,7 @@
   font-family: var(--ifm-font-family-base), sans-serif;
   font-size: var(--diagram-detail-size, 13.5px);
   font-weight: 650;
-  letter-spacing: 2.2px;
+  letter-spacing: 1.4px;
 }
 
 .sectionLabel line {
@@ -266,17 +283,18 @@
 }
 
 .callout rect {
-  fill: transparent;
-  stroke: var(--diagram-signal);
-  stroke-width: 1.4;
-  stroke-dasharray: 6 4;
+  fill: var(--diagram-signal-soft);
+  stroke: var(--accent-border);
+  stroke-width: 1.2;
 }
 
 .calloutWarning rect {
+  fill: var(--warn-soft);
   stroke: var(--diagram-warning);
 }
 
 .calloutDanger rect {
+  fill: var(--bad-soft);
   stroke: var(--diagram-danger);
 }
 
@@ -284,7 +302,8 @@
   fill: var(--diagram-signal);
   font-family: var(--ifm-font-family-base), sans-serif;
   font-size: var(--diagram-callout-title-size, 14px);
-  font-weight: 650;
+  font-weight: 600;
+  letter-spacing: -0.25px;
 }
 
 .calloutWarning .calloutTitle {
@@ -296,8 +315,8 @@
 }
 
 .calloutDetail {
-  fill: var(--diagram-muted);
-  font-family: var(--ifm-font-family-monospace), monospace;
+  fill: var(--diagram-ink-secondary);
+  font-family: var(--ifm-font-family-base), sans-serif;
   font-size: var(--diagram-detail-size, 13.5px);
 }
 
@@ -336,7 +355,16 @@
     --diagram-danger: #a4143c;
   }
 
+  .figure :global(.figtitle),
+  .figure :global(.zoom) {
+    display: none;
+  }
+  .figure :global(.diagram) {
+    box-shadow: none;
+    overflow: visible;
+  }
   .viewport {
+    background: white;
     overflow: visible;
     padding: 8px;
     border-color: var(--diagram-rule);
@@ -352,5 +380,72 @@
 @media (prefers-reduced-motion: reduce) {
   .viewport {
     scroll-behavior: auto;
+  }
+}
+
+.adaptive {
+  container-type: inline-size;
+}
+.stack {
+  display: none;
+}
+@media screen {
+  @container (max-width: 700px) {
+    .adaptive .viewport {
+      display: none;
+    }
+    .stack {
+      display: block;
+      padding: 16px;
+      background:
+        radial-gradient(circle, var(--hair3) 0.8px, transparent 1px) center / 17px 17px,
+        var(--bg2);
+    }
+    .stack > strong {
+      display: block;
+      color: var(--muted);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      margin-bottom: 12px;
+    }
+    .step {
+      background: var(--surface);
+      border: var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      box-shadow: var(--shadow);
+      overflow-wrap: anywhere;
+    }
+    .step[data-tone='accent'] {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
+    .step[data-tone='source'] {
+      background: var(--ok-soft);
+      border-color: var(--ok-border);
+    }
+    .step svg {
+      flex: none;
+      color: var(--accent-text);
+    }
+    .step span {
+      display: block;
+      font-size: 13px;
+      color: var(--ink2);
+    }
+    .connection {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--accent-text);
+      font-size: 12px;
+      padding: 6px 18px;
+    }
+    .connection :global(.lucide-minus) {
+      transform: rotate(90deg);
+    }
   }
 }

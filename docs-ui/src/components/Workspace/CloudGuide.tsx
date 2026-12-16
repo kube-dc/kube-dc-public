@@ -1,3 +1,4 @@
+import {ServiceGrid, VirtualMachine, ManagedCluster} from './product';
 import Link from '@docusaurus/Link';
 import {
   AppWindow,
@@ -5,12 +6,9 @@ import {
   ChevronRight,
   Database,
   FolderPlus,
-  Grid2X2,
   KeyRound,
   Layers,
-  Monitor,
   Network,
-  ShipWheel,
   Sparkles,
   Terminal,
 } from 'lucide-react';
@@ -49,15 +47,15 @@ const topics = [
   ],
   [AppWindow, 'violet', 'Applications', 'Images, GitHub builds and releases', 'deploy-options'],
   [
-    Grid2X2,
+    ServiceGrid,
     'teal',
     'Managed services',
     'Databases, caches and message brokers',
     'managed-services',
   ],
-  [Monitor, 'blue', 'Virtual machines', 'Linux, Windows and console access', 'creating-vm'],
+  [VirtualMachine, 'blue', 'Virtual machines', 'Linux, Windows and console access', 'creating-vm'],
   [
-    ShipWheel,
+    ManagedCluster,
     'violet',
     'Managed Clusters',
     'Kubernetes control planes and workers',

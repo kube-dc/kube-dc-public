@@ -1,3 +1,4 @@
+import Screenshot from '../Screenshot';
 import React from 'react';
 import styles from './styles.module.css';
 
@@ -16,7 +17,7 @@ export default function DatasheetFigure({
 }: DatasheetFigureProps): React.JSX.Element {
   return (
     <figure className={`${styles.figure} ${narrow ? styles.narrow : ''}`}>
-      <img alt={alt} className={styles.image} loading="lazy" src={src} />
+      <Screenshot alt={alt} className={styles.image} loading="lazy" src={src} />
       <figcaption className={styles.caption}>{caption}</figcaption>
     </figure>
   );

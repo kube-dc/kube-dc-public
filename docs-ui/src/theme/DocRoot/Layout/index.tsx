@@ -12,7 +12,6 @@ import type {Props} from '@theme/DocRoot/Layout';
 import BackToTopButton from '@theme/BackToTopButton';
 import {
   ArrowUpRight,
-  ChartNoAxesColumn,
   ChevronRight,
   CircleHelp,
   Folder,
@@ -22,6 +21,14 @@ import {
 } from 'lucide-react';
 import {sections, pageIcon, guideFor} from '../../../components/Workspace/catalog';
 
+import {Overview} from '../../../components/Workspace/product';
+
+type SectionState = {
+  current?: string;
+  expanded: Record<string, boolean>;
+  toggle: (label: string, open: boolean) => void;
+};
+type TreeOptions = {section?: string; navigation?: SectionState};
 type Entry = Exclude<PropSidebarItem, {type: 'html'}>;
 function matches(entry: PropSidebarItem, q: string): boolean {
   return (
@@ -35,7 +42,9 @@ function Item({
   path,
   query,
   level = 0,
-}: {
+  section,
+  navigation,
+}: TreeOptions & {
   entry: Entry;
   path: string;
   query: string;
@@ -44,7 +53,7 @@ function Item({
   const active = isActiveSidebarItem(entry, path);
   if (entry.type === 'link') {
     const root = entry.href.replace(/\/$/, '') === guideFor(path).path;
-    const Icon = root ? ChartNoAxesColumn : pageIcon(entry.href);
+    const Icon = root ? Overview : pageIcon(entry.href, section);
     return (
       <Link
         to={entry.href}
@@ -59,12 +68,21 @@ function Item({
   const Icon = sections[entry.label] ?? Folder;
   const subquery = entry.label.toLowerCase().includes(query) ? '' : query;
   const selected = entry.href?.replace(/\/$/, '') === path.replace(/\/$/, '');
-  const open =
-    active || !!query || (!entry.collapsed && guideFor(path).path === path.replace(/\/$/, ''));
+  const defaultOpen =
+    active || (!entry.collapsed && guideFor(path).path === path.replace(/\/$/, ''));
+  const open = !!query || (navigation?.expanded[entry.label] ?? defaultOpen);
+  const chosen = navigation?.current === entry.label && open;
   return (
-    <details className="group" open={open}>
+    <details className={chosen ? 'group browsing' : 'group'} open={open}>
       {/* The search index reads category names from the active Docusaurus menu classes. */}
-      <summary className="menu__list-item-collapsible">
+      <summary
+        className="menu__list-item-collapsible"
+        onClick={(event) => {
+          if (!navigation || query) return;
+          event.preventDefault();
+          navigation.toggle(entry.label, !open);
+        }}
+      >
         <ChevronRight size={13} />
         <Icon size={16} />
         <span className={active ? 'menu__link--active' : undefined}>{entry.label}</span>
@@ -80,7 +98,13 @@ function Item({
             Overview
           </Link>
         )}
-        <Tree items={entry.items} path={path} query={subquery} level={level + 1} />
+        <Tree
+          items={entry.items}
+          path={path}
+          query={subquery}
+          level={level + 1}
+          section={entry.label}
+        />
       </div>
     </details>
   );
@@ -90,7 +114,9 @@ function Tree({
   path,
   query,
   level = 0,
-}: {
+  section,
+  navigation,
+}: TreeOptions & {
   items: PropSidebar;
   path: string;
   query: string;
@@ -108,6 +134,8 @@ function Tree({
           path={path}
           query={query}
           level={level}
+          section={section}
+          navigation={navigation}
         />
       ))}
       {!entries.length && !level && (
@@ -120,12 +148,30 @@ function Tree({
 }
 function Navigation({items, path}: {items: PropSidebar; path: string}) {
   const [query, filter] = useState('');
+  // Browsing a section does not change the article or its aria-current link.
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [browsing, setBrowsing] = useState<string>();
   const tree = useRef<HTMLElement>(null);
   const drawer = useRef<HTMLDialogElement>(null);
   const location = useLocation();
   const mobile = useWindowSize() === 'mobile';
   const scope = guideFor(path);
-  const categories = items.filter((i) => i.type === 'category');
+  const categories = items
+    .filter((i) => i.type === 'category')
+    .filter((i) => isVisibleSidebarItem(i, path));
+  const articleSection =
+    categories.find((i) => isActiveSidebarItem(i, path))?.label ??
+    (scope.path === path.replace(/\/$/, '') ? categories[0]?.label : undefined);
+  const current =
+    browsing ?? (articleSection && expanded[articleSection] !== false ? articleSection : undefined);
+  function toggle(label: string, open: boolean) {
+    setExpanded((previous) => ({...previous, [label]: open}));
+    setBrowsing((previous) => (open ? label : previous === label ? undefined : previous));
+  }
+  useEffect(() => {
+    setExpanded({});
+    setBrowsing(undefined);
+  }, [path]);
   useEffect(() => {
     drawer.current?.close();
     filter('');
@@ -136,15 +182,16 @@ function Navigation({items, path}: {items: PropSidebar; path: string}) {
       tree.current.scrollTop = Math.max(0, target.offsetTop - tree.current.clientHeight / 2);
   }
   useEffect(() => {
-    if (!query) reveal();
-  }, [path, mobile, query]);
-  function jump(n: number) {
+    if (!query && !browsing) reveal();
+  }, [path, mobile, query, browsing]);
+  function jump(n: number, label: string) {
+    toggle(label, true);
     filter('');
     requestAnimationFrame(() => {
       const group = tree.current?.querySelectorAll<HTMLDetailsElement>(':scope > details')[n];
       if (!group || !tree.current) return;
-      group.open = true;
-      tree.current.scrollTop = group.offsetTop;
+
+      tree.current.scrollTop = group.offsetTop - 5;
       group.querySelector('summary')?.focus({preventScroll: true});
     });
   }
@@ -185,7 +232,13 @@ function Navigation({items, path}: {items: PropSidebar; path: string}) {
           if ((e.target as Element).closest('a')) drawer.current?.close();
         }}
       >
-        <Tree items={items} path={path} query={query.trim().toLowerCase()} />
+        <Tree
+          key={path}
+          items={items}
+          path={path}
+          query={query.trim().toLowerCase()}
+          navigation={{current, expanded, toggle}}
+        />
       </nav>
       <Link className="side-end" to="/cloud/community-support">
         <MessagesSquare size={16} />
@@ -214,21 +267,15 @@ function Navigation({items, path}: {items: PropSidebar; path: string}) {
     <aside className="theme-doc-sidebar-container">
       <nav className="rail" aria-label="Jump to a section">
         {categories.map((entry, i) => {
-          const Icon =
-            entry.label === 'Getting Started'
-              ? ChartNoAxesColumn
-              : (sections[entry.label] ?? Folder);
+          const Icon = sections[entry.label] ?? Folder;
           return (
             <button
               key={entry.label}
               title={entry.label}
               aria-label={entry.label}
-              className={
-                isActiveSidebarItem(entry, path) || (!i && scope.path === path.replace(/\/$/, ''))
-                  ? 'active'
-                  : ''
-              }
-              onClick={() => jump(i)}
+              aria-pressed={current === entry.label}
+              className={current === entry.label ? 'active' : ''}
+              onClick={() => jump(i, entry.label)}
             >
               <Icon size={20} />
             </button>

@@ -8,7 +8,7 @@ import GitRepositoryIcon from '../../../../docs/diagrams/icons/git-repository.sv
 import KeycloakIcon from '../../../../docs/diagrams/icons/keycloak.svg';
 import NetworkServiceIcon from '../../../../docs/diagrams/icons/network-service.svg';
 import ObservabilityIcon from '../../../../docs/diagrams/icons/observability.svg';
-import SecurityIcon from '../../../../docs/diagrams/icons/security.svg';
+import {ShieldCheck as SecurityIcon} from 'lucide-react';
 import UsersIcon from '../../../../docs/diagrams/icons/users.svg';
 import {
   DiagramBoundary,

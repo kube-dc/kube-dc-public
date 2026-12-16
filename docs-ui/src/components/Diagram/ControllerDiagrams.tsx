@@ -7,7 +7,7 @@ import GitIcon from '../../../../docs/diagrams/icons/git-repository.svg';
 import KeycloakIcon from '../../../../docs/diagrams/icons/keycloak.svg';
 import NetworkIcon from '../../../../docs/diagrams/icons/network-service.svg';
 import ObservabilityIcon from '../../../../docs/diagrams/icons/observability.svg';
-import SecurityIcon from '../../../../docs/diagrams/icons/security.svg';
+import {ShieldCheck as SecurityIcon} from 'lucide-react';
 import UsersIcon from '../../../../docs/diagrams/icons/users.svg';
 import {
   DiagramBoundary,
@@ -259,7 +259,7 @@ export function PlatformEndpointFlowDiagram(): React.JSX.Element {
       <DiagramEdge d="M690 436 H630 V376 H270 V336 H250" />
 
       <DiagramBoundary height={440} label="FLEET DESIRED STATE" labelWidth={215} width={250} x={20} y={90} />
-      <DiagramBoundary height={440} label="PLATFORM ENDPOINT RECONCILER" labelWidth={300} width={300} x={320} y={90} />
+      <DiagramBoundary height={440} label="ENDPOINT RECONCILER" labelWidth={300} width={300} x={320} y={90} />
       <DiagramBoundary height={440} label="PROJECT VPC PATH" labelWidth={190} width={330} x={650} y={90} />
 
       <DiagramNode detail="pool + advertisement" height={72} title="MetalLB addresses" tone="source" width={220} x={30} y={164} />

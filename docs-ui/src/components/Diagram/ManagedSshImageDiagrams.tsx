@@ -4,7 +4,7 @@ import ControllerIcon from '../../../../docs/diagrams/icons/controller.svg';
 import DataIcon from '../../../../docs/diagrams/icons/data-service.svg';
 import LayersIcon from '../../../../docs/diagrams/icons/layers.svg';
 import StorageIcon from '../../../../docs/diagrams/icons/storage.svg';
-import VirtualMachineIcon from '../../../../docs/diagrams/icons/virtual-machine.svg';
+import {VirtualMachine as VirtualMachineIcon} from '../Workspace/product';
 import {LinearFlowDiagram} from './FlowDiagram';
 import {
   DiagramBoundary,

@@ -2,11 +2,13 @@ import React, {
   createContext,
   useContext,
   useId,
+  useState,
   type ComponentType,
   type CSSProperties,
   type ReactNode,
   type SVGProps,
 } from 'react';
+import {Maximize2, Workflow, X} from 'lucide-react';
 import clsx from 'clsx';
 
 import styles from './styles.module.css';
@@ -39,6 +41,7 @@ export interface ExplainerDiagramProps {
   viewBox: string;
   children: ReactNode;
   className?: string;
+  compact?: ReactNode;
   minWidth?: number;
   textScale?: number;
 }
@@ -58,11 +61,86 @@ export function ExplainerDiagram({
   viewBox,
   children,
   className,
+  compact,
   minWidth = 900,
   textScale = 1,
 }: ExplainerDiagramProps): React.JSX.Element {
+  const [expanded, setExpanded] = useState(false);
+  const plot = (
+    <DiagramCanvas {...{title, description, viewBox, minWidth, textScale}}>
+      {children}
+    </DiagramCanvas>
+  );
+  return (
+    <figure
+      className={clsx(styles.figure, className)}
+      data-diagram-explainer="true"
+      data-diagram-id={diagramId}
+    >
+      <div className="diagram">
+        <div className="figtitle">
+          <Workflow size={17} />
+          {title}
+          <button
+            type="button"
+            className="tap"
+            onClick={() => setExpanded(true)}
+            aria-label="Expand diagram"
+          >
+            <Maximize2 size={16} />
+          </button>
+        </div>
+        <div className={compact ? styles.adaptive : undefined}>
+          {compact}
+          {plot}
+        </div>
+        {expanded && (
+          <dialog
+            className="zoom"
+            aria-label={title}
+            ref={(el) => {
+              if (el && !el.open) el.showModal();
+            }}
+            onClose={() => setExpanded(false)}
+            onClick={(event) => {
+              if (event.target === event.currentTarget) event.currentTarget.close();
+            }}
+          >
+            <div className="figtitle">
+              {title}
+              <button
+                type="button"
+                className="tap"
+                onClick={(e) => e.currentTarget.closest('dialog')?.close()}
+                aria-label="Close diagram"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            {plot}
+          </dialog>
+        )}
+      </div>
+      <figcaption className={styles.caption}>{caption}</figcaption>
+    </figure>
+  );
+}
+
+// Each surface needs its own SVG marker and description IDs, including in the dialog.
+function DiagramCanvas({
+  title,
+  description,
+  viewBox,
+  minWidth,
+  textScale,
+  children,
+}: Required<
+  Pick<
+    ExplainerDiagramProps,
+    'title' | 'description' | 'viewBox' | 'minWidth' | 'textScale' | 'children'
+  >
+>) {
   const reactId = useId().replace(/:/g, '');
-  const titleId = `${reactId}-title`;
   const descriptionId = `${reactId}-description`;
   const markerIds: DiagramContextValue['markerIds'] = {
     default: `${reactId}-arrow-default`,
@@ -74,58 +152,49 @@ export function ExplainerDiagram({
   };
   const viewportStyle = {
     '--diagram-min-width': `${minWidth}px`,
-    '--diagram-title-size': `${17 * textScale}px`,
+    '--diagram-title-size': `${16.25 * textScale}px`,
     '--diagram-detail-size': `${13.5 * textScale}px`,
     '--diagram-callout-title-size': `${14 * textScale}px`,
   } as CSSProperties;
 
   return (
-    <figure
-      className={clsx(styles.figure, className)}
-      data-diagram-explainer="true"
-      data-diagram-id={diagramId}
+    <div
+      className={styles.viewport}
+      data-diagram-scroll="true"
+      style={viewportStyle}
+      tabIndex={0}
+      aria-label={`Scrollable diagram: ${title}`}
     >
-      <div
-        className={styles.viewport}
-        data-diagram-scroll="true"
-        style={viewportStyle}
-        tabIndex={0}
-        aria-label={`Scrollable diagram: ${title}`}
+      <svg
+        className={styles.canvas}
+        viewBox={viewBox}
+        role="img"
+        aria-label={title}
+        aria-describedby={descriptionId}
+        preserveAspectRatio="xMidYMid meet"
       >
-        <svg
-          className={styles.canvas}
-          viewBox={viewBox}
-          role="img"
-          aria-labelledby={`${titleId} ${descriptionId}`}
-          preserveAspectRatio="xMidYMid meet"
-        >
-          <title id={titleId}>{title}</title>
-          <desc id={descriptionId}>{description}</desc>
-          <defs>
-            {Object.entries(markerIds).map(([tone, id]) => (
-              <marker
-                id={id}
-                key={id}
-                className={styles[`marker${tone[0].toUpperCase()}${tone.slice(1)}`]}
-                viewBox="0 0 10 10"
-                refX="10"
-                refY="5"
-                markerWidth="7"
-                markerHeight="7"
-                orient="auto-start-reverse"
-                markerUnits="strokeWidth"
-              >
-                <path d="M 0 0 L 10 5 L 0 10 z" />
-              </marker>
-            ))}
-          </defs>
-          <DiagramContext.Provider value={{markerIds, textScale}}>
-            {children}
-          </DiagramContext.Provider>
-        </svg>
-      </div>
-      <figcaption className={styles.caption}>{caption}</figcaption>
-    </figure>
+        <desc id={descriptionId}>{description}</desc>
+        <defs>
+          {Object.entries(markerIds).map(([tone, id]) => (
+            <marker
+              id={id}
+              key={id}
+              className={styles[`marker${tone[0].toUpperCase()}${tone.slice(1)}`]}
+              viewBox="0 0 10 10"
+              refX="10"
+              refY="5"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto-start-reverse"
+              markerUnits="strokeWidth"
+            >
+              <path d="M 0 0 L 10 5 L 0 10 z" />
+            </marker>
+          ))}
+        </defs>
+        <DiagramContext.Provider value={{markerIds, textScale}}>{children}</DiagramContext.Provider>
+      </svg>
+    </div>
   );
 }
 
@@ -153,17 +222,18 @@ export function DiagramNode({
   badge,
 }: DiagramNodeProps): React.JSX.Element {
   const {textScale} = useDiagram();
-  const detailLines = detail
-    ? Array.isArray(detail) ? detail : [detail]
-    : [];
+  const detailLines = detail ? (Array.isArray(detail) ? detail : [detail]) : [];
   const textX = x + (Icon ? 58 : 18);
+  const compact = detailLines.length > 1 && height < 80;
+  const titleY = y + (detailLines.length ? (compact ? 22 : 27) : height / 2 + 6);
+  const detailY = titleY + (compact ? 21 : 23);
 
   return (
     <g
       className={clsx(styles.node, styles[`node${tone[0].toUpperCase()}${tone.slice(1)}`])}
       data-diagram-node="true"
     >
-      <rect x={x} y={y} width={width} height={height} rx="5" />
+      <rect x={x} y={y} width={width} height={height} rx="11" />
       {Icon && (
         <Icon
           aria-hidden="true"
@@ -175,11 +245,11 @@ export function DiagramNode({
           y={y + (height - 28) / 2}
         />
       )}
-      <text className={styles.nodeTitle} x={textX} y={y + (detailLines.length ? 27 : height / 2 + 6)}>
+      <text className={styles.nodeTitle} x={textX} y={titleY}>
         {title}
       </text>
       {detailLines.length > 0 && (
-        <text className={styles.nodeDetail} x={textX} y={y + 50}>
+        <text className={styles.nodeDetail} x={textX} y={detailY}>
           {detailLines.map((line, index) => (
             <tspan key={line} x={textX} dy={index === 0 ? 0 : 17 * textScale}>
               {line}
@@ -226,11 +296,12 @@ export function DiagramEdge({
   allowDetachedEnd = false,
 }: DiagramEdgeProps): React.JSX.Element {
   const {markerIds, textScale} = useDiagram();
-  const labelLeft = labelAnchor === 'middle'
-    ? labelX - labelWidth / 2
-    : labelAnchor === 'end'
-      ? labelX - labelWidth
-      : labelX;
+  const labelLeft =
+    labelAnchor === 'middle'
+      ? labelX - labelWidth / 2
+      : labelAnchor === 'end'
+        ? labelX - labelWidth
+        : labelX;
   const labelHeight = 22 * textScale;
 
   return (
@@ -252,7 +323,13 @@ export function DiagramEdge({
       />
       {label && (
         <g className={styles.edgeLabel}>
-          <rect x={labelLeft} y={labelY - 15 * textScale} width={labelWidth} height={labelHeight} rx="3" />
+          <rect
+            x={labelLeft}
+            y={labelY - 15 * textScale}
+            width={labelWidth}
+            height={labelHeight}
+            rx="3"
+          />
           <text x={labelX} y={labelY} textAnchor={labelAnchor}>
             {label}
           </text>
@@ -286,16 +363,18 @@ export function DiagramBoundary({
       className={clsx(styles.boundary, kind === 'network' && styles.boundaryNetwork)}
       data-diagram-boundary="true"
     >
-      <rect x={x} y={y} width={width} height={height} rx="6" />
+      <rect x={x} y={y} width={width} height={height} rx="13" />
       <rect
         className={styles.boundaryLabelBackground}
         x={x + 12}
         y={y + 9}
-        width={labelWidth}
+        width={Math.min(labelWidth, width - 24)}
         height="26"
         rx="3"
       />
-      <text data-diagram-boundary-label="true" x={x + 18} y={y + 27}>{label}</text>
+      <text data-diagram-boundary-label="true" x={x + 18} y={y + 27}>
+        {label}
+      </text>
     </g>
   );
 }
@@ -315,7 +394,9 @@ export function DiagramSectionLabel({
 }: DiagramSectionLabelProps): React.JSX.Element {
   return (
     <g className={styles.sectionLabel} data-diagram-section-label="true">
-      <text x={x} y={y}>{label}</text>
+      <text x={x} y={y}>
+        {label}
+      </text>
       {lineTo && <line x1={x} y1={y + 12} x2={lineTo} y2={y + 12} />}
     </g>
   );
@@ -345,9 +426,15 @@ export function DiagramCallout({
       className={clsx(styles.callout, styles[`callout${tone[0].toUpperCase()}${tone.slice(1)}`])}
       data-diagram-callout="true"
     >
-      <rect x={x} y={y} width={width} height={height} rx="5" />
-      <text className={styles.calloutTitle} x={x + 18} y={y + 27}>{title}</text>
-      {detail && <text className={styles.calloutDetail} x={x + 18} y={y + 50}>{detail}</text>}
+      <rect x={x} y={y} width={width} height={height} rx="11" />
+      <text className={styles.calloutTitle} x={x + 18} y={y + 27}>
+        {title}
+      </text>
+      {detail && (
+        <text className={styles.calloutDetail} x={x + 18} y={y + 50}>
+          {detail}
+        </text>
+      )}
     </g>
   );
 }

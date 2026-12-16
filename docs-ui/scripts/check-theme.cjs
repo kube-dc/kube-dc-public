@@ -47,6 +47,43 @@ async function main() {
     await page.locator('#docs-search input').waitFor();
     await page.keyboard.press('Escape');
 
+    await visit('/cloud/networking-overview/');
+    const rail = page.locator('.rail');
+    const tree = page.locator('.navigation-tree');
+    for (const label of ['Security & Identity', 'Storage & Data']) {
+      await rail.getByRole('button', {name: label, exact: true}).click();
+      assert.equal(await rail.locator('[aria-pressed=true]').getAttribute('title'), label);
+      assert.equal(await tree.locator('.browsing[open] > summary').innerText(), label);
+      assert.equal(await tree.locator('[aria-current=page]').innerText(), 'How networking works');
+    }
+    await tree
+      .locator('summary')
+      .filter({hasText: /^Applications$/})
+      .click();
+    assert.equal(await rail.locator('.active').getAttribute('title'), 'Applications');
+    const diagram = page.locator('[data-diagram-id="fip-to-vm-explainer"]');
+    await diagram.getByRole('button', {name: 'Expand diagram'}).click();
+    await diagram.locator('dialog[open] [data-diagram-scroll]').waitFor();
+    await page.keyboard.press('Escape');
+    await diagram.locator('dialog').waitFor({state: 'detached'});
+    await tree.locator('a[href="/cloud/kms"]').click();
+    await page.waitForURL(/\/cloud\/kms\/?$/);
+    await rail.locator('[title="Security & Identity"][aria-pressed=true]').waitFor();
+    assert.match(await tree.locator('a.selected').innerText(), /KMS/);
+    const gap = await page.evaluate(
+      () =>
+        document.querySelector('.theme-layout-footer').getBoundingClientRect().top -
+        document.querySelector('.pagination-nav').getBoundingClientRect().bottom,
+    );
+    assert.ok(gap >= 32, 'Pagination must clear the footer');
+
+    await visit('/cloud/dashboard-overview/');
+    await page.locator('.screen-preview').first().click();
+    await page.getByRole('button', {name: 'Actual size'}).click();
+    await page.locator('.screen-viewer img.actual-size').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.screen-viewer').waitFor({state: 'detached'});
+
     await visit('/cloud/deploy-first-app/#1-create-the-application');
     await page.locator('[id="1-create-the-application"]').waitFor();
     await page.locator('.snippet .code-tools button').first().waitFor();
@@ -64,6 +101,8 @@ async function main() {
     await page.getByRole('button', {name: 'Open navigation'}).click();
     await page.locator('#guide-nav a[aria-current="page"]').waitFor();
     await page.getByRole('button', {name: 'Close navigation'}).click();
+    await visit('/cloud/networking-overview/');
+    await page.locator('[data-diagram-id="fip-to-vm-explainer"] [data-diagram-stack]').waitFor();
     assert.deepEqual(errors, []);
     console.log(
       'Passed theme checks for navigation, search, diagrams, articles and mobile layout.',

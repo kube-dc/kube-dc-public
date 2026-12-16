@@ -5,7 +5,7 @@ import ApplicationIcon from '../../../../docs/diagrams/icons/application-web.svg
 import DataIcon from '../../../../docs/diagrams/icons/data-service.svg';
 import KeycloakIcon from '../../../../docs/diagrams/icons/keycloak.svg';
 import KubernetesIcon from '../../../../docs/diagrams/icons/kubernetes.svg';
-import SecurityIcon from '../../../../docs/diagrams/icons/security.svg';
+import {ShieldCheck as SecurityIcon} from 'lucide-react';
 import {
   DiagramCallout,
   DiagramEdge,

@@ -10,7 +10,7 @@ import KeycloakIcon from '../../../../docs/diagrams/icons/keycloak.svg';
 import KubernetesIcon from '../../../../docs/diagrams/icons/kubernetes.svg';
 import NetworkIcon from '../../../../docs/diagrams/icons/network-service.svg';
 import PublicIcon from '../../../../docs/diagrams/icons/network-public.svg';
-import SecurityIcon from '../../../../docs/diagrams/icons/security.svg';
+import {ShieldCheck as SecurityIcon} from 'lucide-react';
 import UsersIcon from '../../../../docs/diagrams/icons/users.svg';
 import {
   DiagramBoundary,
@@ -207,34 +207,34 @@ export function ImageCatalogDiagram(): React.JSX.Element {
 export function OsImageOperationsDiagram(): React.JSX.Element {
   return (
     <ExplainerDiagram
-      caption="One verified mirror feeds three tenant image modes: containerdisks, filesystem goldens, and converted block goldens; the manager seeds per-Project clones for fast creation and migration-capable profiles."
-      description="The weekly cdi-os-mirror downloads upstream cloud images into the cdi-os-images S3 bucket. From the same verified sources, it builds digest-pinned containerdisk images in the in-cluster zot depot and feeds filesystem golden DataImportCrons or one-shot DataVolumes. Filesystem goldens produce snapshots. An in-cluster converter imports, converts, and snapshots block-format goldens. The manager's periodic Project seeder copies the applicable golden snapshots into Projects, enabling instant clone and, for block goldens, live migration."
+      caption="Linux starts with an installed cloud image. Windows starts with an installer ISO. Both paths produce a snapshot that operators test before making it available to Projects."
+      description="CDI imports a Linux image for conversion to a block disk. A Windows build runs Setup and Sysprep, verifies the seal, then exports a qcow2 disk for import. Operators test a snapshot clone, promote the golden image and publish it to Projects for VM root disks."
       diagramId="os-image-operations-explainer"
-      minWidth={900}
-      textScale={1.04}
-      title="Operating-system image supply pipeline"
-      viewBox="0 0 900 760"
+      title="From OS images to Project VM disks"
+      viewBox="0 0 900 604"
     >
-      <DiagramEdge d="M230 110 H300" kind="data" />
-      <DiagramEdge d="M600 110 H670" kind="data" />
-      <DiagramEdge d="M450 146 C450 188 150 188 150 216 V228" kind="data" />
-      <DiagramEdge d="M450 146 V228" kind="data" />
-      <DiagramEdge d="M450 146 C450 188 750 188 750 216 V228" kind="data" />
-      <DiagramEdge d="M450 320 V370" kind="data" />
-      <DiagramEdge d="M750 320 C750 344 540 344 540 358 V370" kind="control" />
-      <DiagramEdge d="M450 452 V510" kind="control" />
-      <DiagramEdge d="M360 320 C250 350 250 474 360 498 V510" kind="control" />
-      <DiagramEdge d="M450 592 V650" />
-      <DiagramSectionLabel label="VERIFIED IMAGE SOURCES TO PROJECT-READY ARTIFACTS" lineTo={872} x={28} y={28} />
-      <DiagramNode detail="cloud images" height={72} icon={CloudIcon} title="Upstream" tone="external" width={200} x={30} y={74} />
-      <DiagramNode detail="weekly verify + mirror" height={72} icon={ControllerIcon} title="cdi-os-mirror" tone="accent" width={300} x={300} y={74} />
-      <DiagramNode detail="cdi-os-images" height={72} icon={DataIcon} title="S3 mirror" tone="storage" width={200} x={670} y={74} />
-      <DiagramNode detail={['zot depot', 'digest-pinned images']} height={92} title="Containerdisks" width={240} x={30} y={228} />
-      <DiagramNode detail={['DataImportCron / DV', 'filesystem snapshots']} height={92} icon={DataIcon} title="FS goldens" width={280} x={310} y={228} />
-      <DiagramNode detail={['import · convert', 'snapshot']} height={92} icon={ControllerIcon} title="Converter" width={240} x={630} y={228} />
-      <DiagramNode detail="RWX Block snapshots" height={82} icon={DataIcon} title="Block goldens" width={300} x={300} y={370} />
-      <DiagramNode detail="manager · 15m resync" height={82} icon={ControllerIcon} title="Per-Project seeder" tone="accent" width={320} x={290} y={510} />
-      <DiagramNode detail={['instant clone', 'live migration where eligible']} height={82} icon={ComputeIcon} title="Project VM images" width={360} x={270} y={650} />
+      <DiagramEdge d="M202 112 H266" />
+      <DiagramEdge d="M202 244 H266" />
+      <DiagramEdge d="M438 112 H502" />
+      <DiagramEdge d="M438 244 H502" />
+      <DiagramEdge d="M674 244 H706" />
+      <DiagramEdge d="M674 112 H876 V412 H574" kind="data" />
+      <DiagramEdge d="M782 288 V332 H450 V372" kind="data" />
+      <DiagramEdge d="M326 412 H118 V500" />
+      <DiagramEdge d="M574 542 H646" />
+      <DiagramEdge d="M214 542 H326" kind="control" label="approve" labelWidth={72} labelX={270} labelY={527} />
+      <DiagramSectionLabel label="PREPARE THE SOURCE DISKS" lineTo={878} x={22} y={28} />
+      <DiagramNode x={22} y={68} width={180} height={88} title="Linux" detail="Cloud image" icon={CloudIcon} tone="external" />
+      <DiagramNode x={266} y={68} width={172} height={88} title="CDI import" detail="Pinned image" />
+      <DiagramNode x={502} y={68} width={172} height={88} title="Convert disk" detail="Block PVC" />
+      <DiagramNode x={22} y={200} width={180} height={88} title="Windows" detail="Installer ISO" icon={ComputeIcon} tone="external" />
+      <DiagramNode x={266} y={200} width={172} height={88} title="Build VM" detail="Setup and Sysprep" />
+      <DiagramNode x={502} y={200} width={172} height={88} title="Verify seal" detail="Export qcow2" />
+      <DiagramNode x={706} y={200} width={152} height={88} title="CDI import" detail="Image bucket" />
+      <DiagramNode x={326} y={372} width={248} height={80} title="Ready snapshot" detail="VolumeSnapshot" icon={DataIcon} tone="accent" />
+      <DiagramNode x={22} y={500} width={192} height={84} title="Validation" detail="Test a clone" icon={SecurityIcon} />
+      <DiagramNode x={326} y={500} width={248} height={84} title="Promote image" detail="GoldenImageSelection" icon={ControllerIcon} tone="accent" />
+      <DiagramNode x={646} y={500} width={238} height={84} title="Project snapshot" detail="Clone to VM root disk" icon={ComputeIcon} tone="source" />
     </ExplainerDiagram>
   );
 }

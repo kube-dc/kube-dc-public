@@ -1,22 +1,13 @@
+import {ServiceGrid, VirtualMachine, ManagedCluster} from './product';
 import {useRef} from 'react';
-import {
-  AppWindow,
-  Building2,
-  Folder,
-  Grid2X2,
-  Maximize2,
-  Monitor,
-  ShipWheel,
-  Workflow,
-  X,
-} from 'lucide-react';
+import {AppWindow, Building2, Folder, Maximize2, Workflow, X} from 'lucide-react';
 import {TileIcon} from './catalog';
 
 const resources = [
   [AppWindow, 'Applications', 'Containers', 'blue'],
-  [Monitor, 'Virtual machines', 'KubeVirt', 'violet'],
-  [Grid2X2, 'Platform services', 'Network, storage, databases', 'teal'],
-  [ShipWheel, 'Managed Clusters', 'Separate Kubernetes API', 'blue'],
+  [VirtualMachine, 'Virtual machines', 'KubeVirt', 'violet'],
+  [ServiceGrid, 'Platform services', 'Network, storage, databases', 'teal'],
+  [ManagedCluster, 'Managed Clusters', 'Separate Kubernetes API', 'blue'],
 ] as const;
 
 function Plot() {
