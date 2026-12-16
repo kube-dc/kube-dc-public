@@ -1,10 +1,5 @@
-import ApplicationIcon from '../../../../docs/diagrams/icons/application-web.svg';
-import ComputeIcon from '../../../../docs/diagrams/icons/compute.svg';
-import ControllerIcon from '../../../../docs/diagrams/icons/controller.svg';
-import DataIcon from '../../../../docs/diagrams/icons/data-service.svg';
-import KubernetesIcon from '../../../../docs/diagrams/icons/kubernetes.svg';
-import ObservabilityIcon from '../../../../docs/diagrams/icons/observability.svg';
-import StorageIcon from '../../../../docs/diagrams/icons/storage.svg';
+import {BlockStorage, Bucket, ManagedCluster, ServiceGrid, VirtualMachine} from '../Workspace/product';
+import {AppWindow, ArchiveRestore, Building2, ChartNoAxesCombined, CircleCheck, Container, CreditCard, FileText, ListChecks, Network, Server, Settings2, Users} from 'lucide-react';
 import {
   DiagramBoundary,
   DiagramCallout,
@@ -26,13 +21,13 @@ export function ManagedKubernetesSizingDiagram(): React.JSX.Element {
       viewBox="0 0 820 330"
     >
       <DiagramEdge d="M220 157 H270" kind="data" />
-      <DiagramEdge d="M550 137 C560 137 560 98 570 98" kind="control" />
-      <DiagramEdge d="M550 177 C560 177 560 238 570 238" kind="control" />
+      <DiagramEdge points={[[550, 137], [560, 137], [560, 98], [570, 98]]} kind="control" />
+      <DiagramEdge points={[[550, 177], [560, 177], [560, 238], [570, 238]]} kind="control" />
       <DiagramSectionLabel label="BOUNDED AUTOMATIC RIGHT-SIZING" lineTo={792} x={28} y={28} />
-      <DiagramNode detail="observed load" height={82} icon={ObservabilityIcon} title="Usage metrics" tone="source" width={190} x={30} y={116} />
-      <DiagramNode detail={['configured floors', 'targets · ceilings']} height={102} icon={ControllerIcon} title="Vertical autoscaler" tone="accent" width={280} x={270} y={106} />
-      <DiagramNode detail="in-place resize" height={82} icon={KubernetesIcon} title="Control-plane Pods" width={230} x={570} y={57} />
-      <DiagramNode detail="quorum-aware" height={82} icon={DataIcon} title="etcd members" tone="storage" width={230} x={570} y={197} />
+      <DiagramNode detail="observed load" height={82} icon={ChartNoAxesCombined} title="Usage metrics" tone="source" width={190} x={30} y={116} />
+      <DiagramNode detail={['configured floors', 'targets · ceilings']} height={102} icon={Settings2} title="Vertical autoscaler" tone="accent" width={280} x={270} y={106} />
+      <DiagramNode detail="in-place resize" height={82} icon={Container} title="Control-plane Pods" width={230} x={570} y={57} />
+      <DiagramNode detail="quorum-aware" height={82} icon={Users} title="etcd members" tone="storage" width={230} x={570} y={197} />
     </ExplainerDiagram>
   );
 }
@@ -45,10 +40,10 @@ export function ManagedKubernetesUpgradeDiagram(): React.JSX.Element {
       diagramId="datasheet-managed-kubernetes-upgrade"
       sectionLabel="STAGED · TENANT-CONTROLLED UPGRADE"
       steps={[
-        {title: 'Select version', detail: 'supported target', tone: 'source'},
-        {title: 'Control plane', detail: 'upgrades first', icon: KubernetesIcon, tone: 'accent'},
-        {title: 'Worker pools', detail: ['join · drain', 'leave in steps'], icon: ComputeIcon},
-        {title: 'Validate', detail: 'pause or continue'},
+        {title: 'Select version', detail: 'supported target', tone: 'source', icon: ListChecks},
+        {title: 'Control plane', detail: 'upgrades first', icon: CreditCard, tone: 'accent'},
+        {title: 'Worker pools', detail: ['join · drain', 'leave in steps'], icon: Server},
+        {title: 'Validate', detail: 'pause or continue', icon: CircleCheck},
       ]}
       title="Managed Kubernetes upgrade sequence"
     />
@@ -71,13 +66,13 @@ export function DataProtectionDiagram(): React.JSX.Element {
       <DiagramEdge d="M280 521 H340" kind="data" />
       <DiagramSectionLabel label="BACKUP SCOPE FOLLOWS THE DATA OWNER" lineTo={872} x={28} y={28} />
       <DiagramBoundary height={370} label="PROJECT S3 · SERVICE BACKUPS" labelWidth={260} width={300} x={320} y={70} />
-      <DiagramNode detail="service owner" height={82} icon={DataIcon} title="Managed services" width={250} x={30} y={125} />
-      <DiagramNode detail="service owner" height={82} icon={KubernetesIcon} title="Managed Clusters" width={250} x={30} y={265} />
-      <DiagramNode detail={['plan-defined backups', 'test recovery']} height={82} icon={StorageIcon} title="Service backups" tone="storage" width={250} x={340} y={125} />
-      <DiagramNode detail={['scheduled snapshots', 'restore by topology']} height={82} icon={StorageIcon} title="etcd snapshots" tone="storage" width={250} x={340} y={265} />
-      <DiagramNode detail={['off-site copy', 'separate domain']} height={102} icon={StorageIcon} title="Enterprise backup" tone="external" width={220} x={650} y={204} />
-      <DiagramNode detail="point-in-time copies" height={82} icon={ComputeIcon} title="VMs + volumes" width={250} x={30} y={480} />
-      <DiagramNode detail="snapshot storage" height={82} icon={StorageIcon} title="Storage pool" tone="storage" width={280} x={340} y={480} />
+      <DiagramNode detail="service owner" height={82} icon={ServiceGrid} title="Managed services" width={250} x={30} y={125} />
+      <DiagramNode detail="service owner" height={82} icon={ManagedCluster} title="Managed Clusters" width={250} x={30} y={265} />
+      <DiagramNode detail={['plan-defined backups', 'test recovery']} height={82} icon={Network} title="Service backups" tone="storage" width={250} x={340} y={125} />
+      <DiagramNode detail={['scheduled snapshots', 'restore by topology']} height={82} icon={ArchiveRestore} title="etcd snapshots" tone="storage" width={250} x={340} y={265} />
+      <DiagramNode detail={['off-site copy', 'separate domain']} height={102} icon={ArchiveRestore} title="Enterprise backup" tone="external" width={220} x={650} y={204} />
+      <DiagramNode detail="point-in-time copies" height={82} icon={VirtualMachine} title="VMs + volumes" width={250} x={30} y={480} />
+      <DiagramNode detail="snapshot storage" height={82} icon={BlockStorage} title="Storage pool" tone="storage" width={280} x={340} y={480} />
       <DiagramCallout detail="Desired state is not a backup of service or workload data." height={72} title="Git configuration" width={600} x={150} y={590} />
     </ExplainerDiagram>
   );
@@ -96,18 +91,18 @@ export function ObservabilityPipelineDiagram(): React.JSX.Element {
       <DiagramEdge d="M220 112 H280" kind="control" />
       <DiagramEdge d="M620 112 H680" kind="control" />
       <DiagramEdge d="M230 322 H280" kind="data" />
-      <DiagramEdge d="M250 442 C265 442 265 362 280 362" kind="data" />
+      <DiagramEdge points={[[250, 442], [265, 442], [265, 362], [280, 362]]} kind="data" />
       <DiagramEdge d="M620 342 H680" kind="data" />
       <DiagramEdge d="M770 302 V153" />
       <DiagramSectionLabel label="PROVISION · COLLECT · ISOLATE · PRESENT" lineTo={872} x={28} y={28} />
-      <DiagramNode detail="tenant lifecycle" height={82} title="Organization" tone="source" width={190} x={30} y={71} />
-      <DiagramNode detail="automatic reconciliation" height={82} icon={ControllerIcon} title="Kube-DC controllers" tone="accent" width={340} x={280} y={71} />
-      <DiagramNode detail={['Grafana org', 'dashboards']} height={82} icon={ObservabilityIcon} title="Tenant view" width={190} x={680} y={71} />
-      <DiagramNode detail={['apps · VMs', 'databases']} height={82} icon={ApplicationIcon} title="Project workloads" width={210} x={20} y={281} />
-      <DiagramNode detail={['API servers', 'controllers']} height={82} icon={KubernetesIcon} title="Control planes" width={230} x={20} y={401} />
+      <DiagramNode icon={Building2} detail="tenant lifecycle" height={82} title="Organization" tone="source" width={190} x={30} y={71} />
+      <DiagramNode detail="automatic reconciliation" height={82} icon={Settings2} title="Kube-DC controllers" tone="accent" width={340} x={280} y={71} />
+      <DiagramNode detail={['Grafana org', 'dashboards']} height={82} icon={ChartNoAxesCombined} title="Tenant view" width={190} x={680} y={71} />
+      <DiagramNode detail={['apps · VMs', 'databases']} height={82} icon={Container} title="Project workloads" width={210} x={20} y={281} />
+      <DiagramNode detail={['API servers', 'controllers']} height={82} icon={CreditCard} title="Control planes" width={230} x={20} y={401} />
       <DiagramBoundary height={190} label="SHARED STACK · TENANT-SCOPED DATA" labelWidth={330} width={380} x={260} y={250} />
-      <DiagramNode detail={['Mimir metrics', 'Loki logs']} height={92} icon={ObservabilityIcon} title="Telemetry store" tone="storage" width={340} x={280} y={302} />
-      <DiagramNode detail="organization SSO" height={82} title="Tenant members" width={190} x={680} y={302} />
+      <DiagramNode detail={['Mimir metrics', 'Loki logs']} height={92} icon={ChartNoAxesCombined} title="Telemetry store" tone="storage" width={340} x={280} y={302} />
+      <DiagramNode icon={Users} detail="organization SSO" height={82} title="Tenant members" width={190} x={680} y={302} />
       <DiagramCallout detail="Retention and coverage remain operator-defined." height={64} title="Deployment policy" width={560} x={170} y={490} />
     </ExplainerDiagram>
   );
@@ -123,18 +118,18 @@ export function GpuServiceModelDiagram(): React.JSX.Element {
       title="Governed shared and dedicated GPU services"
       viewBox="0 0 900 530"
     >
-      <DiagramEdge d="M450 150 C450 184 230 184 230 222" />
-      <DiagramEdge d="M450 150 C450 184 670 184 670 222" />
+      <DiagramEdge points={[[450, 150], [450, 184], [230, 184], [230, 222]]} />
+      <DiagramEdge points={[[450, 150], [450, 184], [670, 184], [670, 222]]} />
       <DiagramEdge d="M230 304 V356" />
       <DiagramEdge d="M670 304 V356" />
-      <DiagramEdge d="M170 456 C100 456 50 430 50 380 V180 C50 140 120 109 180 109 H290" kind="control" />
-      <DiagramEdge d="M730 456 C800 456 850 430 850 380 V180 C850 140 780 109 720 109 H610" kind="control" />
+      <DiagramEdge points={[[170, 456], [50, 456], [50, 109], [290, 109]]} kind="control" />
+      <DiagramEdge points={[[730, 456], [850, 456], [850, 109], [610, 109]]} kind="control" />
       <DiagramSectionLabel label="CATALOG · ENTITLEMENT · CAPACITY" lineTo={872} x={28} y={28} />
-      <DiagramNode detail="qualified products" height={82} icon={ComputeIcon} title="Accelerator catalog" tone="accent" width={320} x={290} y={68} />
-      <DiagramNode detail="fixed memory slice" height={82} icon={ComputeIcon} title="Shared GPU" width={300} x={80} y={222} />
-      <DiagramNode detail="whole device" height={82} icon={ComputeIcon} title="Dedicated GPU VM" width={300} x={520} y={222} />
-      <DiagramNode detail={['container workloads', 'cooperative compute']} height={82} icon={ApplicationIcon} title="Density path" width={300} x={80} y={356} />
-      <DiagramNode detail={['stronger guest boundary', 'not live-migratable']} height={82} icon={ComputeIcon} title="Isolation path" width={300} x={520} y={356} />
+      <DiagramNode detail="qualified products" height={82} icon={FileText} title="Accelerator catalog" tone="accent" width={320} x={290} y={68} />
+      <DiagramNode detail="fixed memory slice" height={82} icon={VirtualMachine} title="Shared GPU" width={300} x={80} y={222} />
+      <DiagramNode detail="whole device" height={82} icon={VirtualMachine} title="Dedicated GPU VM" width={300} x={520} y={222} />
+      <DiagramNode detail={['container workloads', 'cooperative compute']} height={82} icon={AppWindow} title="Density path" width={300} x={80} y={356} />
+      <DiagramNode detail={['stronger guest boundary', 'not live-migratable']} height={82} icon={VirtualMachine} title="Isolation path" width={300} x={520} y={356} />
       <DiagramCallout detail="bounds concurrent use" height={64} title="Per-model entitlement" width={300} x={20} y={456} />
       <DiagramCallout detail="holds healthy devices" height={64} title="Organization reservation" width={300} x={580} y={456} />
     </ExplainerDiagram>
@@ -152,15 +147,15 @@ export function StorageServiceDiagram(): React.JSX.Element {
       viewBox="0 0 900 500"
     >
       <DiagramEdge d="M450 146 V196" kind="data" />
-      <DiagramEdge d="M450 288 C450 320 160 320 160 350" kind="data" />
+      <DiagramEdge points={[[450, 288], [450, 320], [160, 320], [160, 350]]} kind="data" />
       <DiagramEdge d="M450 288 V350" kind="data" />
-      <DiagramEdge d="M450 288 C450 320 740 320 740 350" kind="data" />
+      <DiagramEdge points={[[450, 288], [450, 320], [740, 320], [740, 350]]} kind="data" />
       <DiagramSectionLabel label="PHYSICAL CAPACITY · STANDARD CONSUMPTION" lineTo={872} x={28} y={28} />
-      <DiagramNode detail="SSD · NVMe · HDD" height={78} icon={StorageIcon} title="Your disks" tone="external" width={300} x={300} y={68} />
-      <DiagramNode detail="topology + replication" height={92} icon={StorageIcon} title="Ceph storage layer" tone="accent" width={380} x={260} y={196} />
-      <DiagramNode detail="PVCs · VM disks" height={92} icon={DataIcon} title="Block volumes" width={250} x={35} y={350} />
-      <DiagramNode detail={['shared filesystems', 'migratable VM disks']} height={92} icon={StorageIcon} title="RWX storage" width={250} x={325} y={350} />
-      <DiagramNode detail={['Project buckets', 'apps · backups']} height={92} icon={StorageIcon} title="S3 object storage" tone="storage" width={250} x={615} y={350} />
+      <DiagramNode detail="SSD · NVMe · HDD" height={78} icon={BlockStorage} title="Your disks" tone="external" width={300} x={300} y={68} />
+      <DiagramNode detail="topology + replication" height={92} icon={BlockStorage} title="Ceph storage layer" tone="accent" width={380} x={260} y={196} />
+      <DiagramNode detail="PVCs · VM disks" height={92} icon={BlockStorage} title="Block volumes" width={250} x={35} y={350} />
+      <DiagramNode detail={['shared filesystems', 'migratable VM disks']} height={92} icon={BlockStorage} title="RWX storage" width={250} x={325} y={350} />
+      <DiagramNode detail={['Project buckets', 'apps · backups']} height={92} icon={Bucket} title="S3 object storage" tone="storage" width={250} x={615} y={350} />
     </ExplainerDiagram>
   );
 }

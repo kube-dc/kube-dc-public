@@ -9,6 +9,8 @@ import React, {
   type SVGProps,
 } from 'react';
 import {Maximize2, Workflow, X} from 'lucide-react';
+import {VirtualMachine} from '../Workspace/product';
+import {connector} from './route';
 import clsx from 'clsx';
 
 import styles from './styles.module.css';
@@ -21,6 +23,7 @@ type CalloutTone = 'info' | 'warning' | 'danger';
 interface DiagramContextValue {
   markerIds: Record<EdgeTone, string>;
   textScale: number;
+  dotId: string;
 }
 
 const DiagramContext = createContext<DiagramContextValue | null>(null);
@@ -49,9 +52,7 @@ export interface ExplainerDiagramProps {
 /**
  * Responsive, print-safe frame for art-directed documentation diagrams.
  *
- * Geometry remains explicit in the child primitives. This is intentional:
- * explainer diagrams use composition to communicate hierarchy and emphasis,
- * while D2 remains the default when automatic topology layout is preferable.
+ * Cards and routing points share an SVG coordinate system on screen and in print.
  */
 export function ExplainerDiagram({
   diagramId,
@@ -67,9 +68,7 @@ export function ExplainerDiagram({
 }: ExplainerDiagramProps): React.JSX.Element {
   const [expanded, setExpanded] = useState(false);
   const plot = (
-    <DiagramCanvas {...{title, description, viewBox, minWidth, textScale}}>
-      {children}
-    </DiagramCanvas>
+    <DiagramCanvas {...{title, description, viewBox, minWidth, textScale}}>{children}</DiagramCanvas>
   );
   return (
     <figure
@@ -141,6 +140,7 @@ function DiagramCanvas({
   >
 >) {
   const reactId = useId().replace(/:/g, '');
+  const dotId = reactId + '-dot';
   const descriptionId = `${reactId}-description`;
   const markerIds: DiagramContextValue['markerIds'] = {
     default: `${reactId}-arrow-default`,
@@ -152,8 +152,8 @@ function DiagramCanvas({
   };
   const viewportStyle = {
     '--diagram-min-width': `${minWidth}px`,
-    '--diagram-title-size': `${16.25 * textScale}px`,
-    '--diagram-detail-size': `${13.5 * textScale}px`,
+    '--diagram-title-size': `${15.25 * textScale}px`,
+    '--diagram-detail-size': `${13.4 * textScale}px`,
     '--diagram-callout-title-size': `${14 * textScale}px`,
   } as CSSProperties;
 
@@ -175,6 +175,18 @@ function DiagramCanvas({
       >
         <desc id={descriptionId}>{description}</desc>
         <defs>
+          <marker
+            id={dotId}
+            markerUnits="userSpaceOnUse"
+            markerWidth="8"
+            markerHeight="8"
+            refX="5"
+            refY="4"
+            orient="auto"
+            viewBox="0 0 8 8"
+          >
+            <circle className={styles.pin} cx="4" cy="4" r="3.3" />
+          </marker>
           {Object.entries(markerIds).map(([tone, id]) => (
             <marker
               id={id}
@@ -192,7 +204,9 @@ function DiagramCanvas({
             </marker>
           ))}
         </defs>
-        <DiagramContext.Provider value={{markerIds, textScale}}>{children}</DiagramContext.Provider>
+        <DiagramContext.Provider value={{markerIds, textScale, dotId}}>
+          {children}
+        </DiagramContext.Provider>
       </svg>
     </div>
   );
@@ -207,6 +221,7 @@ export interface DiagramNodeProps {
   detail?: string | string[];
   icon?: ComponentType<SVGProps<SVGSVGElement>>;
   tone?: NodeTone;
+  tile?: boolean;
   badge?: string;
 }
 
@@ -219,39 +234,61 @@ export function DiagramNode({
   detail,
   icon: Icon,
   tone = 'default',
+  tile = false,
   badge,
 }: DiagramNodeProps): React.JSX.Element {
   const {textScale} = useDiagram();
   const detailLines = detail ? (Array.isArray(detail) ? detail : [detail]) : [];
-  const textX = x + (Icon ? 58 : 18);
-  const compact = detailLines.length > 1 && height < 80;
-  const titleY = y + (detailLines.length ? (compact ? 22 : 27) : height / 2 + 6);
-  const detailY = titleY + (compact ? 21 : 23);
+  // Keep the title and its detail lines centered as a unit, including on tall cards.
+  const inset = Math.min(16, 12 * textScale);
+  const iconSize = tile ? 21 : 20;
+  const tileSize = 34;
+  const center = x + width / 2;
+  const middle = y + height / 2;
+  const iconX = tile ? center : x + inset + tileSize / 2;
+  const textX = tile ? center : x + inset + (Icon ? tileSize + 10 : 0);
+  const gap = (detailLines.length > 1 ? 19 : 21) * textScale;
+  const leading = 17 * textScale;
+  const textHeight = detailLines.length ? gap + (detailLines.length - 1) * leading : 0;
+  // Sibling tiles keep a common icon and title baseline across one- and two-line details.
+  const iconY = tile ? y + height * 0.22 : middle;
+  const titleY = tile ? iconY + 28 * textScale : middle - textHeight / 2 + 5 * textScale;
+  const align = tile ? 'middle' : 'start';
 
   return (
     <g
       className={clsx(styles.node, styles[`node${tone[0].toUpperCase()}${tone.slice(1)}`])}
       data-diagram-node="true"
     >
-      <rect x={x} y={y} width={width} height={height} rx="11" />
+      <rect className={styles.card} x={x} y={y} width={width} height={height} rx="12" />
       {Icon && (
-        <Icon
-          aria-hidden="true"
-          className={styles.nodeIcon}
-          focusable="false"
-          height="28"
-          width="28"
-          x={x + 16}
-          y={y + (height - 28) / 2}
-        />
+        <g className={styles.glyph} aria-hidden="true">
+          {!tile && (
+            <rect
+              x={iconX - tileSize / 2}
+              y={middle - tileSize / 2}
+              width={tileSize}
+              height={tileSize}
+              rx="9"
+            />
+          )}
+          <Icon
+            focusable="false"
+            className={clsx(styles.nodeIcon, Icon === VirtualMachine && styles.vm)}
+            height={iconSize}
+            width={iconSize}
+            x={iconX - iconSize / 2}
+            y={iconY - iconSize / 2}
+          />
+        </g>
       )}
-      <text className={styles.nodeTitle} x={textX} y={titleY}>
+      <text className={styles.nodeTitle} x={textX} y={titleY} textAnchor={align}>
         {title}
       </text>
       {detailLines.length > 0 && (
-        <text className={styles.nodeDetail} x={textX} y={detailY}>
+        <text className={styles.nodeDetail} x={textX} y={titleY + gap} textAnchor={align}>
           {detailLines.map((line, index) => (
-            <tspan key={line} x={textX} dy={index === 0 ? 0 : 17 * textScale}>
+            <tspan key={index} x={textX} dy={index === 0 ? 0 : leading}>
               {line}
             </tspan>
           ))}
@@ -266,8 +303,9 @@ export function DiagramNode({
   );
 }
 
-export interface DiagramEdgeProps {
-  d: string;
+type Geometry = {d: string; points?: never} | {points: Parameters<typeof connector>[0]; d?: never};
+
+export type DiagramEdgeProps = Geometry & {
   kind?: RelationshipKind;
   directed?: boolean;
   bidirectional?: boolean;
@@ -279,10 +317,11 @@ export interface DiagramEdgeProps {
   tone?: EdgeTone;
   allowDetachedStart?: boolean;
   allowDetachedEnd?: boolean;
-}
+};
 
 export function DiagramEdge({
   d,
+  points,
   kind = 'primary',
   directed = true,
   bidirectional = false,
@@ -295,7 +334,8 @@ export function DiagramEdge({
   allowDetachedStart = false,
   allowDetachedEnd = false,
 }: DiagramEdgeProps): React.JSX.Element {
-  const {markerIds, textScale} = useDiagram();
+  const {markerIds, textScale, dotId} = useDiagram();
+  const end = bidirectional || tone !== 'default' || kind !== 'primary' ? markerIds[tone] : dotId;
   const labelLeft =
     labelAnchor === 'middle'
       ? labelX - labelWidth / 2
@@ -317,9 +357,9 @@ export function DiagramEdge({
     >
       <path
         data-diagram-edge-path="true"
-        d={d}
+        d={points ? connector(points) : d}
         markerStart={bidirectional ? `url(#${markerIds[tone]})` : undefined}
-        markerEnd={directed ? `url(#${markerIds[tone]})` : undefined}
+        markerEnd={directed ? `url(#${end})` : undefined}
       />
       {label && (
         <g className={styles.edgeLabel}>
@@ -328,7 +368,7 @@ export function DiagramEdge({
             y={labelY - 15 * textScale}
             width={labelWidth}
             height={labelHeight}
-            rx="3"
+            rx="6"
           />
           <text x={labelX} y={labelY} textAnchor={labelAnchor}>
             {label}
@@ -370,7 +410,7 @@ export function DiagramBoundary({
         y={y + 9}
         width={Math.min(labelWidth, width - 24)}
         height="26"
-        rx="3"
+        rx="6"
       />
       <text data-diagram-boundary-label="true" x={x + 18} y={y + 27}>
         {label}

@@ -1,10 +1,6 @@
-import ApiIcon from '../../../../docs/diagrams/icons/api.svg';
-import ApplicationIcon from '../../../../docs/diagrams/icons/application-web.svg';
-import ComputeIcon from '../../../../docs/diagrams/icons/compute.svg';
-import ControllerIcon from '../../../../docs/diagrams/icons/controller.svg';
-import DataIcon from '../../../../docs/diagrams/icons/data-service.svg';
 import KeycloakIcon from '../../../../docs/diagrams/icons/keycloak.svg';
-import UsersIcon from '../../../../docs/diagrams/icons/users.svg';
+import {BlockStorage, VirtualMachine} from '../Workspace/product';
+import {Layers, Boxes, Building2, Cloud, Container, Folder, Network, Settings2, Users, Webhook} from 'lucide-react';
 import {
   DiagramBoundary,
   DiagramEdge,
@@ -13,41 +9,37 @@ import {
   ExplainerDiagram,
 } from './index';
 
-export {CloudResourceModelDiagram} from '../Workspace/ResourceModel';
-
 export function IdentityTenancyDiagram(): React.JSX.Element {
   return (
     <ExplainerDiagram
-      caption="Identity claims establish API access, while Organization Groups map roles independently into each Project; workloads and Managed Clusters remain governed by their authorized Project."
-      description="A user signs in through Keycloak and presents group claims to the Kubernetes API. An Organization contains an Organization Group and production and development Projects. The group maps a role into each Project, and each Project contains virtual machines, Pods, managed services, and Managed Clusters."
+      caption="Acme owns both Projects. The dashed lines show how one group grants developers read access in production and deployment access in development."
+      description="An Organization member signs in through Keycloak. The Kubernetes API checks the user's group claims and role bindings. Acme's engineering group has the user role in production and the developer role in development. Each Project has its own backing namespace and workloads."
       diagramId="identity-tenancy-explainer"
       minWidth={840}
-      title="Kube-DC identity and tenancy model"
-      viewBox="0 0 840 635"
+      title="Identity and Project access"
+      viewBox="0 0 840 642"
     >
-      <DiagramEdge d="M220 94 H330" label="signs in" labelWidth={78} labelX={275} labelY={72} />
-      <DiagramEdge d="M510 94 H610" label="group claims" labelWidth={104} labelX={560} labelY={72} />
+      <DiagramEdge d="M248 88 H306" kind="data" />
+      <DiagramEdge d="M534 88 H592" kind="data" />
+      <DiagramEdge points={[[420, 256], [420, 278], [118, 278], [118, 428]]} />
+      <DiagramEdge points={[[420, 256], [420, 278], [722, 278], [722, 428]]} />
+      <DiagramEdge d="M420 256 V300" />
+      <DiagramEdge points={[[420, 370], [420, 399], [302, 399], [302, 428]]} kind="control" />
+      <DiagramEdge points={[[420, 370], [420, 399], [538, 399], [538, 428]]} kind="control" />
+      <DiagramEdge d="M210 498 V538" />
+      <DiagramEdge d="M630 498 V538" />
 
-      <DiagramEdge d="M340 281 C300 295 285 295 285 315 V405 C285 425 100 425 100 445" />
-      <DiagramEdge d="M420 281 V315" />
-      <DiagramEdge d="M500 281 C540 295 555 295 555 315 V405 C555 425 650 425 650 445" />
-      <DiagramEdge d="M360 387 C330 410 190 410 190 445" kind="control" label="role in production" labelWidth={132} labelX={240} labelY={414} />
-      <DiagramEdge d="M480 387 C510 410 740 410 740 445" kind="control" label="role in development" labelWidth={142} labelX={600} labelY={414} />
-      <DiagramEdge d="M145 517 V545" />
-      <DiagramEdge d="M695 517 V545" />
-
-      <DiagramSectionLabel label="IDENTITY PATH" lineTo={812} x={28} y={28} />
-      <DiagramNode detail={['organization', 'member']} height={82} icon={UsersIcon} title="User" tone="external" width={190} x={30} y={60} />
-      <DiagramNode detail="OIDC identity" height={68} icon={KeycloakIcon} title="Keycloak" width={180} x={330} y={60} />
-      <DiagramNode detail="authorization" height={68} icon={ApiIcon} title="Kubernetes API" width={200} x={610} y={60} />
-
-      <DiagramBoundary height={457} label="ORGANIZATION · GOVERNANCE BOUNDARY" labelWidth={330} width={800} x={20} y={170} />
-      <DiagramNode detail="contains Groups + Projects" height={66} title="Organization" tone="accent" width={260} x={290} y={215} />
-      <DiagramNode detail="membership mapping" height={72} title="Organization Group" width={240} x={300} y={315} />
-      <DiagramNode detail="backing namespace" height={72} title="Project: production" tone="accent" width={250} x={20} y={445} />
-      <DiagramNode detail="backing namespace" height={72} title="Project: development" width={250} x={570} y={445} />
-      <DiagramNode detail={['VMs · Pods · services', 'Managed Clusters']} height={72} icon={ApplicationIcon} title="Governed workloads" width={250} x={20} y={545} />
-      <DiagramNode detail={['VMs · Pods · services', 'Managed Clusters']} height={72} icon={ApplicationIcon} title="Governed workloads" width={250} x={570} y={545} />
+      <DiagramSectionLabel label="SIGN-IN" lineTo={820} x={20} y={22} />
+      <DiagramNode icon={Users} title="Member" detail="Signs in to Acme" tone="external" width={228} height={70} x={20} y={53} />
+      <DiagramNode icon={KeycloakIcon} title="Keycloak" detail="Issues group claims" width={228} height={70} x={306} y={53} />
+      <DiagramNode icon={Webhook} title="Kubernetes API" detail="Checks permissions" width={228} height={70} x={592} y={53} />
+      <DiagramSectionLabel label="PROJECT ACCESS" lineTo={820} x={20} y={156} />
+      <DiagramNode icon={Building2} title="Organization" detail="Acme · shared membership and quota" tone="external" width={340} height={70} x={250} y={186} />
+      <DiagramNode icon={Users} title="Organization Group" detail="Engineering · Project role assignments" tone="accent" width={340} height={70} x={250} y={300} />
+      <DiagramNode icon={Folder} title="Production Project" detail="User role · read workloads and logs" width={340} height={70} x={40} y={428} />
+      <DiagramNode icon={Folder} title="Development Project" detail="Developer role · deploy and update" width={340} height={70} x={460} y={428} />
+      <DiagramNode icon={Layers} title="Production workloads" detail="Namespace · acme-production" width={340} height={70} x={40} y={538} />
+      <DiagramNode icon={Layers} title="Development workloads" detail="Namespace · acme-development" width={340} height={70} x={460} y={538} />
     </ExplainerDiagram>
   );
 }
@@ -60,36 +52,36 @@ export function VirtualizationResourceDiagram(): React.JSX.Element {
       diagramId="virtualization-resource-explainer"
       minWidth={840}
       title="Kube-DC virtual machine resource flow"
-      viewBox="0 0 840 620"
+      viewBox="0 0 840 654"
     >
       <DiagramEdge d="M250 94 H300" />
       <DiagramEdge d="M540 94 H590" kind="control" />
-      <DiagramEdge d="M700 128 C700 158 440 160 440 188 V200" kind="control" />
-      <DiagramEdge d="M440 272 C440 294 140 294 140 338 V350" />
+      <DiagramEdge points={[[700, 128], [700, 158], [440, 158], [440, 200]]} kind="control" />
+      <DiagramEdge points={[[440, 272], [440, 294], [140, 294], [140, 350]]} />
       <DiagramEdge d="M440 272 V350" />
-      <DiagramEdge d="M440 272 C440 294 700 294 700 338 V350" />
-      <DiagramEdge d="M140 422 V445" />
-      <DiagramEdge d="M140 517 V540" />
-      <DiagramEdge d="M440 422 V445" />
-      <DiagramEdge d="M700 422 V445" />
-      <DiagramEdge d="M255 481 H325" kind="control" />
+      <DiagramEdge points={[[440, 272], [440, 294], [700, 294], [700, 350]]} />
+      <DiagramEdge d="M140 438 V461" />
+      <DiagramEdge d="M140 549 V572" />
+      <DiagramEdge d="M440 438 V461" />
+      <DiagramEdge d="M700 438 V461" />
+      <DiagramEdge d="M255 505 H325" kind="control" />
 
       <DiagramSectionLabel label="RESOURCE ENTRY" lineTo={812} x={28} y={28} />
-      <DiagramNode detail={['console · kubectl', 'virtctl']} height={82} icon={UsersIcon} title="User" tone="external" width={220} x={30} y={60} />
-      <DiagramNode detail="runtime reconciler" height={68} icon={ControllerIcon} title="KubeVirt controllers" width={240} x={300} y={60} />
-      <DiagramNode detail="disk provisioner" height={68} icon={DataIcon} title="CDI" width={220} x={590} y={60} />
-      <DiagramNode detail="Project VM specification" height={72} icon={ComputeIcon} title="VirtualMachine" tone="accent" width={280} x={300} y={200} />
+      <DiagramNode detail="console or CLI" height={68} icon={Users} title="User" tone="external" width={220} x={30} y={60} />
+      <DiagramNode detail="runtime reconciler" height={68} icon={Settings2} title="KubeVirt controllers" width={240} x={300} y={60} />
+      <DiagramNode detail="disk provisioner" height={68} icon={Settings2} title="CDI" width={220} x={590} y={60} />
+      <DiagramNode detail="Project VM specification" height={72} icon={VirtualMachine} title="VirtualMachine" tone="accent" width={280} x={300} y={200} />
 
-      <DiagramBoundary height={305} label="RUNTIME" labelWidth={110} width={240} x={20} y={305} />
-      <DiagramBoundary height={305} label="STORAGE" labelWidth={110} width={240} x={320} y={305} />
-      <DiagramBoundary height={305} kind="network" label="NETWORK" labelWidth={110} width={240} x={580} y={305} />
-      <DiagramNode detail="KubeVirt runtime" height={72} title="VirtualMachineInstance" width={230} x={25} y={350} />
-      <DiagramNode detail="VM process Pod" height={72} title="virt-launcher Pod" width={230} x={25} y={445} />
-      <DiagramNode detail="QEMU + guest OS" height={58} title="Guest runtime" width={230} x={25} y={540} />
-      <DiagramNode detail="CDI source" height={72} title="DataVolume" width={230} x={325} y={350} />
-      <DiagramNode detail="persistent disk" height={72} title="PersistentVolumeClaim" width={230} x={325} y={445} />
-      <DiagramNode detail="NAD" height={72} title="Project default network" width={230} x={585} y={350} />
-      <DiagramNode detail="isolated routing" height={72} title="Project VPC" width={230} x={585} y={445} />
+      <DiagramBoundary height={339} label="RUNTIME" labelWidth={110} width={240} x={20} y={305} />
+      <DiagramBoundary height={339} label="STORAGE" labelWidth={110} width={240} x={320} y={305} />
+      <DiagramBoundary height={339} kind="network" label="NETWORK" labelWidth={110} width={240} x={580} y={305} />
+      <DiagramNode tile icon={VirtualMachine} detail="KubeVirt runtime" height={88} title="VirtualMachineInstance" width={230} x={25} y={350} />
+      <DiagramNode tile icon={Container} detail="VM process Pod" height={88} title="virt-launcher Pod" width={230} x={25} y={461} />
+      <DiagramNode icon={VirtualMachine} detail="QEMU + guest OS" height={60} title="Guest runtime" width={230} x={25} y={572} />
+      <DiagramNode tile icon={BlockStorage} detail="CDI source" height={88} title="DataVolume" width={230} x={325} y={350} />
+      <DiagramNode tile icon={BlockStorage} detail="persistent disk" height={88} title="PersistentVolumeClaim" width={230} x={325} y={461} />
+      <DiagramNode tile icon={Network} detail="NAD" height={88} title="Project default network" width={230} x={585} y={350} />
+      <DiagramNode tile icon={Network} detail="isolated routing" height={88} title="Project VPC" width={230} x={585} y={461} />
     </ExplainerDiagram>
   );
 }
@@ -102,18 +94,18 @@ export function InstallationNetworkDiagram(): React.JSX.Element {
       diagramId="installation-network-explainer"
       minWidth={840}
       title="Kube-DC installation network model"
-      viewBox="0 0 840 350"
+      viewBox="0 0 840 374"
     >
-      <DiagramEdge d="M250 112 C285 112 285 175 330 175" kind="control" />
-      <DiagramEdge d="M250 238 C285 238 285 175 330 175" kind="data" />
-      <DiagramEdge d="M500 175 H520" />
-      <DiagramEdge d="M680 175 H700" />
+      <DiagramEdge points={[[250, 112], [285, 112], [285, 187], [330, 187]]} kind="control" />
+      <DiagramEdge points={[[250, 262], [285, 262], [285, 187], [330, 187]]} kind="data" />
+      <DiagramEdge d="M500 187 H520" />
+      <DiagramEdge d="M680 187 H700" />
       <DiagramSectionLabel label="INSTALLATION NETWORK PATHS" lineTo={812} x={28} y={28} />
-      <DiagramNode detail={['node · API · etcd', 'SSH traffic']} height={82} title="Management network" width={230} x={20} y={71} />
-      <DiagramNode detail={['ext-cloud · ext-public', 'optional']} height={82} title="Provider networks" tone="external" width={230} x={20} y={197} />
-      <DiagramNode detail="network control" height={82} title="Kube-OVN" tone="accent" width={170} x={330} y={134} />
-      <DiagramNode detail="VPC + subnet" height={82} title="Project network" width={160} x={520} y={134} />
-      <DiagramNode detail={['Pods · VMs', 'workers']} height={82} title="Workloads" width={120} x={700} y={134} />
+      <DiagramNode icon={Network} detail={['node · API · etcd', 'SSH traffic']} height={82} title="Management network" width={230} x={20} y={71} />
+      <DiagramNode icon={Cloud} detail={['ext-cloud · ext-public', 'optional']} height={82} title="Provider networks" tone="external" width={230} x={20} y={221} />
+      <DiagramNode tile icon={Boxes} detail="network control" height={106} title="Kube-OVN" tone="accent" width={170} x={330} y={134} />
+      <DiagramNode tile icon={Network} detail="VPC + subnet" height={106} title="Project network" width={160} x={520} y={134} />
+      <DiagramNode tile icon={Container} detail={['Pods · VMs', 'workers']} height={106} title="Workloads" width={120} x={700} y={134} />
     </ExplainerDiagram>
   );
 }

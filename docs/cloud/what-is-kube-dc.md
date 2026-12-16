@@ -1,101 +1,81 @@
-import {CloudResourceModelDiagram} from '@site/src/components/Diagram/ResourceModelDiagrams';
+import {FirstApplicationDiagram} from '@site/src/components/Workspace/ResourceModel';
 
 # What is Kube-DC?
 
-Kube-DC is a Kubernetes-native cloud platform. It delivers
-multi-tenant compute, networking, storage, and data services on shared
-infrastructure. An Organization gets one API and one web console for its
-Projects, virtual machines, Managed Clusters, databases, and the cloud
-resources around them.
-
-Your service provider operates the platform underneath. You manage your
-Organization, Projects, access, workloads, and services.
+Kube-DC is a cloud platform for running applications, virtual machines, and
+databases. Your provider operates the underlying Kubernetes infrastructure.
+Your team can deploy a web app straight into a **Project** and give it an HTTPS
+address without setting up a cluster.
 
 ## What you can run
 
-- **Projects**: the default way to deploy. Take your Project's kubeconfig and
-  run applications, jobs, services, VMs, and compatible Helm charts directly.
-  There is no cluster to provision first. See [Projects](kubernetes-projects.md).
-- **Virtual machines**: Linux and Windows guests with cloud-init, persistent
-  storage, a browser console, and SSH, on the same network as your containers.
-- **Managed Clusters**: a tenant-controlled cluster of your own, provisioned by
-  the platform, for software that needs operators, custom resource definitions,
-  or other cluster-scoped control.
-- **Managed services**: a provider catalog with service-specific operations and credential
-  rotation.
-- **Networking**: a private network (VPC) per Project, public and floating IPs,
-  load balancers, and HTTPS ingress with automatic certificates.
-- **Storage and data**: block volumes for pods and VMs, S3-compatible object
-  buckets, and backups.
-- **Security services**: managed secrets, certificates, database credentials,
-  and encryption keys.
-
-## The mental model
-
-Kube-DC organizes everything in two levels:
+Suppose you have a container image for a web server called `hello`. You want
+people to open it in a browser. In a Project with Applications enabled, you
+supply the image, the port the server listens on, and whether the app should
+be public.
 
 <details data-github-only>
 <summary>Diagram source for GitHub</summary>
 
 ```text
-Organization                 ← identity, members, billing
-└── Project                  ← workload boundary + RBAC + VPC + quota + kubeconfig
-    ├── Project workloads    ← apps, VMs, databases, storage, IPs
-    └── Managed Cluster      ← your own Kubernetes, when you need cluster scope
-        └── Cluster workloads
+Container image on port 8080
+└── Application named hello (public)
+    ├── Deployment runs the Pods
+    ├── Service directs traffic to ready Pods
+    ├── HTTPS address gives visitors a URL
+    └── Release history lets you roll back
 ```
 
 </details>
 
-<CloudResourceModelDiagram />
+<FirstApplicationDiagram />
 
-An **Organization** is the account boundary. It owns an organization-scoped
-identity realm (SSO), membership, and billing.
+When the app is ready, open its URL. The shared gateway handles HTTPS, so
+this example needs no dedicated public IP. To try it with the same image
+and port, follow [Deploy your first application](deploy-first-app.md).
 
-A **Project** is the working boundary for a team or an environment. It combines
-a Kubernetes backing namespace, Project RBAC, a private network, an optional
-quota, and a kubeconfig for direct API access. All of this is ready the moment
-the Project exists.
+Other workloads have different starting points.
 
-Within a Project you choose the execution boundary for each workload:
+- **Existing manifests or Helm charts** — Apply them with your
+  [Project kubeconfig](cli-kubeconfig.md). Check the
+  [Project restrictions](kubernetes-projects.md) first.
+- **Software that needs its own operating system** — Create a
+  [Linux or Windows virtual machine](creating-vm.md) with a persistent disk.
+- **A database or cache** — Choose a plan from the provider's
+  [managed services catalog](managed-services.md).
+- **Software that installs Kubernetes operators** — Provision a
+  [Managed Cluster](provisioning-cluster.md) with its own API.
 
-- Deploy **directly in the Project** for supported namespaced resources and
-  unprivileged workloads. This is the default path.
-- Create a **Managed Cluster** when the software needs control of Kubernetes at
-  cluster scope: operators, custom resource definitions, multiple namespaces,
-  or privileged access.
+## The mental model
 
-The two are separate deployment targets with separate API endpoints. Choose
-before you deploy. You cannot migrate a workload from one to the other later.
+Your **Organization** is the account your team shares. Each **Project** gives
+a team or environment its own workspace. For example, you can test the next
+version of `hello` in a development Project while customers use the version
+in production.
 
-In the console, an Organization Admin sees every Project of the Organization,
-its members, and its shared resource pool on one page:
+If you administer the Organization, open its overview to see the Projects,
+who belongs to the Organization, and how much of the shared capacity is in use.
 
-![Organization overview with Project, member, and running pod counts, the Organization resource pool, and the Project list](images/kube-dc-manage-org-view.png)
+![Organization overview with members, running Pods, shared capacity, and the Project list](images/kube-dc-manage-org-view.png)
 
 ## Kubernetes-native management
 
-Kube-DC exposes its cloud services through Kubernetes APIs that the platform
-installs and operates. Everything you can click in the console is a Kubernetes
-resource in your Project. The same state is therefore available to:
+The console and Kubernetes tools work with the same resources. If you create
+`hello` in the console, you can check its status and URL from a terminal
+connected to the same Project.
 
-- The Kube-DC web console
-- `kubectl` and the Kubernetes API
-- Compatible Helm charts, meaning charts whose rendered resources use the
-  Project's supported namespaced APIs
-- Terraform, through the Kubernetes provider
-- An externally managed GitOps controller such as Argo CD or Flux, pointed at
-  your Project kubeconfig
-- AI coding assistants, through [agent skills](ai-ide-integration.md)
+```bash
+kubectl get application hello
+```
 
-A Project does not let tenants install cluster-level extensions. For the exact
-capability boundary, see [Projects](kubernetes-projects.md).
+Look for **Ready** and the URL. If the certificate is still being issued,
+the URL can stay empty for a few minutes. The [deployment guide](deploy-first-app.md)
+explains how to follow the rollout. You can also use
+[an AI coding assistant](ai-ide-integration.md) with your Project permissions.
 
 ## Next steps
 
-- [Core concepts](core-concepts.md) describes the Organization and Project
-  model, isolation, and deployment modes.
-- [Projects](kubernetes-projects.md) shows how to deploy without provisioning a
-  cluster.
-- [Create your first Project](first-project.md) walks through the first working
-  boundary.
+- [Create your first Project](first-project.md) if you need a workspace.
+- Read [Core concepts](core-concepts.md) to plan access and separate environments.
+- Use [Platform capabilities](core-features.md) to choose compute, storage,
+  and networking for your workload.

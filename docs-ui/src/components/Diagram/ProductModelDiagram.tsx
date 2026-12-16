@@ -1,19 +1,14 @@
+import {ManagedCluster, ServiceGrid, VirtualMachine} from '../Workspace/product';
+import {Building2, Container, Folder} from 'lucide-react';
 import React from 'react';
 
 import {
-  DiagramBoundary,
   DiagramCallout,
   DiagramEdge,
   DiagramNode,
-  DiagramSectionLabel,
   ExplainerDiagram,
 } from './index';
 
-/**
- * Art-directed equivalent of the product hierarchy in
- * docs/platform/architecture-overview.md. Keep the relationships synchronized
- * with the legacy Mermaid diagram while the comparison is under review.
- */
 export default function ProductModelDiagram(): React.JSX.Element {
   return (
     <ExplainerDiagram
@@ -22,65 +17,41 @@ export default function ProductModelDiagram(): React.JSX.Element {
       description="A management cluster contains the acme and example Organizations. The acme Organization contains production and development Projects. The production Project contains virtual machines, container workloads, managed services and object storage, and a Managed Cluster."
       caption={
         <>
-          Kube-DC product hierarchy. Organizations are tenant boundaries;
-          Projects are governed workload boundaries inside an Organization.
+          Acme has two Projects. The production Project runs VMs, containers, data
+          services, and a Managed Cluster with its own API.
         </>
       }
-      viewBox="0 0 840 702"
+      viewBox="0 0 840 620"
       minWidth={840}
     >
-      {/* Relationship layer: keep every connector behind labels and cards. */}
-      <DiagramEdge d="M 420 104 V 116" directed={false} />
-      <DiagramEdge d="M 420 116 C 380 116, 205 126, 205 140 V 150" />
-      <DiagramEdge d="M 420 116 C 460 116, 635 126, 635 140 V 150" />
-      <DiagramEdge d="M 205 216 V 234" directed={false} />
-      <DiagramEdge d="M 205 234 C 205 250, 205 260, 205 272 V 282" />
-      <DiagramEdge d="M 205 234 C 260 234, 635 250, 635 272 V 282" />
-      <DiagramEdge
-        d="M 205 364 V 442"
-        directed={false}
-        label="contains"
-        labelX={205}
-        labelY={389}
-        labelWidth={76}
-      />
-      <DiagramEdge d="M 205 442 C 180 442, 126 460, 126 480 V 492" />
-      <DiagramEdge d="M 205 442 C 230 442, 324 460, 324 480 V 492" />
-      <DiagramEdge d="M 205 442 C 280 442, 522 460, 522 480 V 492" />
-      <DiagramEdge d="M 205 442 C 330 442, 720 460, 720 480 V 492" />
+      <DiagramEdge points={[[420, 104], [420, 127], [205, 127], [205, 150]]} />
+      <DiagramEdge points={[[420, 104], [420, 127], [635, 127], [635, 150]]} />
+      <DiagramEdge d="M205 216 V262" />
+      <DiagramEdge points={[[205, 216], [205, 239], [635, 239], [635, 262]]} />
+      <DiagramEdge d="M205 344 V369" directed={false} />
+      <DiagramEdge points={[[205, 369], [126, 369], [126, 394]]} />
+      <DiagramEdge points={[[205, 369], [324, 369], [324, 394]]} />
+      <DiagramEdge points={[[205, 369], [522, 369], [522, 394]]} />
+      <DiagramEdge points={[[205, 369], [720, 369], [720, 394]]} />
 
-      {/* Annotation layer: text masks relationships that pass behind it. */}
-      <DiagramBoundary
-        x={20}
-        y={404}
-        width={800}
-        height={200}
-        label="PROJECT: PRODUCTION · WORKLOAD CAPABILITIES"
-        labelWidth={430}
-      />
-      <DiagramSectionLabel x={28} y={24} label="PLATFORM" lineTo={812} />
-      <DiagramSectionLabel x={28} y={134} label="TENANCY" lineTo={812} />
-      <DiagramSectionLabel x={28} y={266} label="GOVERNED WORKLOAD BOUNDARIES" lineTo={812} />
-
-      {/* Card layer. */}
-      <DiagramNode
+      <DiagramNode height={66} icon={ManagedCluster}
         x={300}
         y={38}
         width={240}
         title="Management cluster"
         detail="contains Organizations"
-        tone="accent"
+        tone="external"
       />
 
-      <DiagramNode
+      <DiagramNode height={66} icon={Building2}
         x={60}
         y={150}
         width={290}
         title="Organization: acme"
         detail="identity · membership · quota"
-        tone="accent"
+        tone="external"
       />
-      <DiagramNode
+      <DiagramNode height={66} icon={Building2}
         x={490}
         y={150}
         width={290}
@@ -89,64 +60,64 @@ export default function ProductModelDiagram(): React.JSX.Element {
         tone="muted"
       />
 
-      <DiagramNode
+      <DiagramNode icon={Folder}
         x={60}
-        y={282}
+        y={262}
         width={290}
         height={82}
         title="Project: production"
         detail={['backing namespace', 'dedicated VPC']}
         tone="accent"
       />
-      <DiagramNode
+      <DiagramNode icon={Folder}
         x={490}
-        y={282}
+        y={262}
         width={290}
         height={82}
         title="Project: development"
         detail={['backing namespace', 'dedicated VPC']}
       />
 
-      <DiagramNode
+      <DiagramNode tile icon={VirtualMachine}
         x={34}
-        y={492}
+        y={394}
         width={184}
-        height={88}
+        height={106}
         title="Virtual machines"
-        detail="Project workload"
+        detail="KubeVirt guests"
       />
-      <DiagramNode
+      <DiagramNode tile icon={Container}
         x={232}
-        y={492}
+        y={394}
         width={184}
-        height={88}
+        height={106}
         title="Containers"
-        detail="Project workload"
+        detail="Application Pods"
       />
-      <DiagramNode
+      <DiagramNode tile icon={ServiceGrid}
         x={430}
-        y={492}
+        y={394}
         width={184}
-        height={88}
+        height={106}
         title="Data services"
         detail={['managed services', 'object storage']}
         tone="storage"
       />
-      <DiagramNode
+      <DiagramNode tile icon={ManagedCluster}
         x={628}
-        y={492}
+        y={394}
         width={184}
-        height={88}
+        height={106}
         title="Managed Cluster"
         detail={['separate', 'Kubernetes API']}
       />
 
       <DiagramCallout
         x={40}
-        y={616}
+        y={534}
         width={760}
         height={68}
-        title="Organization governance and Project isolation are different boundaries."
+        title="Each Project has its own namespace and private network."
         detail="A Managed Cluster retains its own API, authorization, and CNI boundaries."
       />
     </ExplainerDiagram>

@@ -1,6 +1,4 @@
-import ApplicationIcon from '../../../../docs/diagrams/icons/application-web.svg';
-import NetworkIcon from '../../../../docs/diagrams/icons/network-service.svg';
-import PublicIcon from '../../../../docs/diagrams/icons/network-public.svg';
+import {Container, Globe, Network, Route} from 'lucide-react';
 import {
   DiagramBoundary,
   DiagramCallout,
@@ -19,10 +17,10 @@ export default function RoutedNetworkDiagram(): React.JSX.Element {
       minWidth={900}
       textScale={0.92}
       title="Project VPC connected to an approved remote network with BGP"
-      viewBox="0 0 920 520"
+      viewBox="0 0 920 534"
     >
-      <DiagramEdge d="M200 164 H230" kind="data" />
-      <DiagramEdge d="M410 164 H465" kind="data" />
+      <DiagramEdge d="M200 171 H230" kind="data" />
+      <DiagramEdge d="M410 171 H465" kind="data" />
       <DiagramEdge
         bidirectional
         d="M645 140 H715"
@@ -32,35 +30,31 @@ export default function RoutedNetworkDiagram(): React.JSX.Element {
         labelX={680}
         labelY={112}
       />
-      <DiagramEdge d="M645 184 H715" kind="data" />
+      <DiagramEdge d="M645 198 H715" kind="data" />
       <DiagramEdge
-        d="M800 208 V280"
+        d="M800 222 V294"
         kind="data"
-        label="approved route"
-        labelWidth={108}
-        labelX={800}
-        labelY={252}
       />
-      <DiagramEdge d="M320 208 V280" kind="asynchronous" />
-      <DiagramEdge d="M410 324 H465" kind="data" />
+      <DiagramEdge d="M320 222 V294" kind="asynchronous" />
+      <DiagramEdge d="M410 338 H465" kind="data" />
       <DiagramSectionLabel label="PROJECT VPC TO AN APPROVED REMOTE NETWORK" lineTo={892} x={28} y={28} />
-      <DiagramBoundary height={190} kind="network" label="PROJECT PRODUCTION · VPC 10.0.0.0/24" labelWidth={340} width={410} x={20} y={60} />
-      <DiagramBoundary height={190} label="KUBE-DC ROUTING" labelWidth={145} width={215} x={450} y={60} />
-      <DiagramBoundary height={350} kind="network" label="ROUTED DOMAIN" labelWidth={105} width={200} x={700} y={60} />
-      <DiagramNode detail="Pods + VMs" height={88} icon={ApplicationIcon} title="Workloads" width={160} x={40} y={120} />
-      <DiagramNode detail={['approved routes', 'default separate']} height={88} icon={NetworkIcon} title="VPC router" tone="accent" width={180} x={230} y={120} />
-      <DiagramNode detail={['two replicas', 'active · standby']} height={88} icon={NetworkIcon} title="BGP pair" width={180} x={465} y={120} />
-      <DiagramNode detail={['router / FW', 'managed policy']} height={88} icon={NetworkIcon} title="Edge peer" tone="external" width={170} x={715} y={120} />
-      <DiagramNode detail="198.51.100.0/24" height={88} icon={NetworkIcon} title="Remote CIDR" tone="external" width={170} x={715} y={280} />
-      <DiagramNode detail="existing gateway" height={88} icon={PublicIcon} title="Default path" width={180} x={230} y={280} />
-      <DiagramNode detail="SNAT unchanged" height={88} icon={PublicIcon} title="Internet" tone="external" width={180} x={465} y={280} />
+      <DiagramBoundary height={204} kind="network" label="PROJECT PRODUCTION · VPC 10.0.0.0/24" labelWidth={340} width={410} x={20} y={60} />
+      <DiagramBoundary height={204} label="KUBE-DC ROUTING" labelWidth={145} width={215} x={450} y={60} />
+      <DiagramBoundary height={364} kind="network" label="ROUTED DOMAIN" labelWidth={105} width={200} x={700} y={60} />
+      <DiagramNode tile detail="Pods + VMs" height={102} icon={Container} title="Workloads" width={160} x={40} y={120} />
+      <DiagramNode tile detail={['approved routes', 'default separate']} height={102} icon={Route} title="VPC router" tone="accent" width={180} x={230} y={120} />
+      <DiagramNode tile detail={['two replicas', 'active · standby']} height={102} icon={Network} title="BGP pair" width={180} x={465} y={120} />
+      <DiagramNode tile detail={['router / FW', 'managed policy']} height={102} icon={Network} title="Edge peer" tone="external" width={170} x={715} y={120} />
+      <DiagramNode tile detail="198.51.100.0/24" height={88} icon={Network} title="Approved CIDR" tone="external" width={170} x={715} y={294} />
+      <DiagramNode tile detail="existing gateway" height={88} icon={Globe} title="Default path" width={180} x={230} y={294} />
+      <DiagramNode tile detail="SNAT unchanged" height={88} icon={Globe} title="Internet" tone="external" width={180} x={465} y={294} />
       <DiagramCallout
         detail="Approved remote destinations fail closed; other traffic keeps the default Internet path."
         height={64}
         title="Separate paths by destination"
         width={840}
         x={40}
-        y={430}
+        y={444}
       />
     </ExplainerDiagram>
   );

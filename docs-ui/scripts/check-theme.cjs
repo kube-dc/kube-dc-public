@@ -47,6 +47,18 @@ async function main() {
     await page.locator('#docs-search input').waitFor();
     await page.keyboard.press('Escape');
 
+    for (const [slug, id] of [
+      ['what-is-kube-dc', 'first-application-explainer'],
+      ['core-concepts', 'cloud-resource-model-explainer'],
+      ['core-features', 'access-options-explainer'],
+    ]) {
+      await visit('/cloud/' + slug + '/');
+      const model = page.locator('article figure[data-diagram-id]');
+      assert.equal(await model.count(), 1);
+      assert.equal(await model.getAttribute('data-diagram-id'), id);
+      assert.equal(await model.locator(':scope > .plot .node').count(), 6);
+    }
+
     await visit('/cloud/networking-overview/');
     const rail = page.locator('.rail');
     const tree = page.locator('.navigation-tree');

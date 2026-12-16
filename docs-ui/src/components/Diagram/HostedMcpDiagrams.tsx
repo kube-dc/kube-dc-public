@@ -1,11 +1,6 @@
+import {Bot, Building2, Database, Fingerprint, RefreshCw, Settings2, ShieldCheck, Webhook} from 'lucide-react';
 import React from 'react';
 
-import ApiIcon from '../../../../docs/diagrams/icons/api.svg';
-import ApplicationIcon from '../../../../docs/diagrams/icons/application-web.svg';
-import DataIcon from '../../../../docs/diagrams/icons/data-service.svg';
-import KeycloakIcon from '../../../../docs/diagrams/icons/keycloak.svg';
-import KubernetesIcon from '../../../../docs/diagrams/icons/kubernetes.svg';
-import {ShieldCheck as SecurityIcon} from 'lucide-react';
 import {
   DiagramCallout,
   DiagramEdge,
@@ -24,19 +19,19 @@ export function HostedMcpFlowDiagram(): React.JSX.Element {
       title="Hosted MCP sign-in and tool call"
       viewBox="0 0 900 600"
     >
-      <DiagramEdge bidirectional d="M270 101 H620" label="sign in, token" labelWidth={140} labelX={445} labelY={106} />
-      <DiagramEdge d="M150 142 C150 186 390 186 390 218 V230" label="tool call" labelWidth={96} labelX={250} labelY={190} />
-      <DiagramEdge bidirectional d="M510 230 V218 C510 186 745 186 745 154 V142" kind="control" label="token exchange" labelWidth={140} labelX={640} labelY={190} />
-      <DiagramEdge d="M450 312 C450 356 155 356 155 388 V400" kind="control" />
+      <DiagramEdge bidirectional d="M270 101 H620" label="sign in, token" labelWidth={140} labelX={445} labelY={86} />
+      <DiagramEdge points={[[150, 142], [150, 186], [390, 186], [390, 230]]} label="tool call" labelWidth={96} labelX={250} labelY={171} />
+      <DiagramEdge bidirectional points={[[510, 230], [510, 186], [745, 186], [745, 142]]} kind="control" label="token exchange" labelWidth={140} labelX={640} labelY={171} />
+      <DiagramEdge points={[[450, 312], [450, 356], [155, 356], [155, 400]]} kind="control" />
       <DiagramEdge d="M450 312 V400" kind="control" />
-      <DiagramEdge d="M450 312 C450 356 745 356 745 388 V400" kind="data" />
+      <DiagramEdge points={[[450, 312], [450, 356], [745, 356], [745, 400]]} kind="data" />
       <DiagramSectionLabel label="SIGN-IN · EXCHANGE · CALL · AUDIT" lineTo={872} x={28} y={28} />
-      <DiagramNode detail={['Claude, VS Code,', 'Cursor, ChatGPT']} height={82} icon={ApplicationIcon} title="AI app" tone="external" width={240} x={30} y={60} />
-      <DiagramNode detail={['audience + scope', 'client kube-dc-mcp']} height={82} icon={KeycloakIcon} title="Organization realm" width={250} x={620} y={60} />
-      <DiagramNode detail={['/mcp/<organization>', 'no RBAC of its own']} height={82} icon={ApiIcon} title="MCP endpoint" tone="accent" width={240} x={330} y={230} />
-      <DiagramNode detail={["the user's own RBAC", 'audit names person']} height={82} icon={KubernetesIcon} title="Kubernetes API" width={250} x={30} y={400} />
-      <DiagramNode detail={['VM logic, quotes,', 'managed services']} height={82} title="kube-dc backend" width={250} x={325} y={400} />
-      <DiagramNode detail={['service mcp', 'action = tool name']} height={82} icon={DataIcon} title="Audit store" tone="storage" width={250} x={620} y={400} />
+      <DiagramNode detail={['Claude, VS Code,', 'Cursor, ChatGPT']} height={82} icon={Bot} title="AI app" tone="external" width={240} x={30} y={60} />
+      <DiagramNode detail={['audience + scope', 'client kube-dc-mcp']} height={82} icon={Building2} title="Organization realm" width={250} x={620} y={60} />
+      <DiagramNode detail={['/mcp/<organization>', 'no RBAC of its own']} height={82} icon={Bot} title="MCP endpoint" tone="accent" width={240} x={330} y={230} />
+      <DiagramNode detail={["the user's own RBAC", 'audit names person']} height={82} icon={Webhook} title="Kubernetes API" width={250} x={30} y={400} />
+      <DiagramNode icon={Settings2} detail={['VM logic, quotes,', 'managed services']} height={82} title="kube-dc backend" width={250} x={325} y={400} />
+      <DiagramNode detail={['service mcp', 'action = tool name']} height={82} icon={Database} title="Audit store" tone="storage" width={250} x={620} y={400} />
       <DiagramCallout detail="Keycloak exchanges it for a token of the same user before any Kubernetes call." height={64} title="The app's token never reaches Kubernetes" width={840} x={30} y={510} />
     </ExplainerDiagram>
   );
@@ -52,14 +47,14 @@ export function McpAppRegistrationDiagram(): React.JSX.Element {
       title="How AI apps register in an Organization realm"
       viewBox="0 0 900 440"
     >
-      <DiagramEdge d="M165 142 C165 186 360 186 360 218 V230" kind="control" />
+      <DiagramEdge points={[[165, 142], [165, 186], [360, 186], [360, 230]]} kind="control" />
       <DiagramEdge d="M450 142 V230" kind="control" />
-      <DiagramEdge d="M735 142 C735 186 540 186 540 218 V230" kind="control" />
+      <DiagramEdge points={[[735, 142], [735, 186], [540, 186], [540, 230]]} kind="control" />
       <DiagramSectionLabel label="THREE WAYS TO REGISTER" lineTo={872} x={28} y={28} />
-      <DiagramNode detail={['metadata URL host', 'in cimdClientDomains']} height={82} title="Client ID metadata" width={270} x={30} y={60} />
-      <DiagramNode detail={['preregisteredApps', 'ChatGPT, Codex']} height={82} title="Pre-registered" width={270} x={315} y={60} />
-      <DiagramNode detail={['redirect host in', 'trustedRedirectHosts']} height={82} title="Dynamic registration" width={270} x={600} y={60} />
-      <DiagramNode detail={['at most 200 apps', 'no claim mappers']} height={82} icon={KeycloakIcon} title="Organization realm" tone="accent" width={300} x={300} y={230} />
+      <DiagramNode icon={Fingerprint} detail={['metadata URL host', 'in cimdClientDomains']} height={82} title="Client ID metadata" width={270} x={30} y={60} />
+      <DiagramNode icon={Fingerprint} detail={['preregisteredApps', 'ChatGPT, Codex']} height={82} title="Pre-registered" width={270} x={315} y={60} />
+      <DiagramNode icon={Fingerprint} detail={['redirect host in', 'trustedRedirectHosts']} height={82} title="Dynamic registration" width={270} x={600} y={60} />
+      <DiagramNode detail={['at most 200 apps', 'no claim mappers']} height={82} icon={Building2} title="Organization realm" tone="accent" width={300} x={300} y={230} />
       <DiagramCallout detail="A registered app's token is never a Kubernetes credential on its own." height={64} title="Only the platform's client adds the org claim" width={840} x={30} y={350} />
     </ExplainerDiagram>
   );
@@ -81,12 +76,12 @@ export function McpReadOnlyDiagram(): React.JSX.Element {
       <DiagramEdge d="M620 271 H575" kind="control" />
       <DiagramEdge d="M325 271 H280" kind="control" />
       <DiagramSectionLabel label="READ-ONLY IN THE SERVER AND IN KUBERNETES" lineTo={872} x={28} y={28} />
-      <DiagramNode detail={['/mcp/<org>/read_only', 'kube-dc:mcp:read']} height={82} title="Read-only URL" tone="external" width={250} x={30} y={60} />
-      <DiagramNode detail={['read tools only', 'fails closed']} height={82} icon={ApiIcon} title="MCP server" width={250} x={325} y={60} />
-      <DiagramNode detail={['aud kube-dc-mcp-read', 'kube_dc_access=read']} height={82} icon={KeycloakIcon} title="Token exchange" width={250} x={620} y={60} />
-      <DiagramNode detail={['OpenIDConnect', 'claim to user extra']} height={82} title="mcp-read.<org>" width={250} x={620} y={230} />
-      <DiagramNode detail={['kube-dc-mcp-read-only', 'denies writes, exec']} height={82} icon={SecurityIcon} title="Admission policy" tone="accent" width={250} x={325} y={230} />
-      <DiagramNode detail={['reads succeed', 'changes rejected']} height={82} icon={KubernetesIcon} title="Kubernetes API" width={250} x={30} y={230} />
+      <DiagramNode icon={ShieldCheck} detail={['/mcp/<org>/read_only', 'kube-dc:mcp:read']} height={82} title="Read-only URL" tone="external" width={250} x={30} y={60} />
+      <DiagramNode detail={['read tools only', 'fails closed']} height={82} icon={Bot} title="MCP server" width={250} x={325} y={60} />
+      <DiagramNode detail={['aud kube-dc-mcp-read', 'kube_dc_access=read']} height={82} icon={RefreshCw} title="Token exchange" width={250} x={620} y={60} />
+      <DiagramNode icon={Bot} detail={['OpenIDConnect', 'claim to user extra']} height={82} title="mcp-read.<org>" width={250} x={620} y={230} />
+      <DiagramNode detail={['kube-dc-mcp-read-only', 'denies writes, exec']} height={82} icon={ShieldCheck} title="Admission policy" tone="accent" width={250} x={325} y={230} />
+      <DiagramNode detail={['reads succeed', 'changes rejected']} height={82} icon={Webhook} title="Kubernetes API" width={250} x={30} y={230} />
       <DiagramCallout detail="Without the read token, the server refuses the session. It never falls back to a full token." height={64} title="Fails closed" tone="warning" width={840} x={30} y={350} />
     </ExplainerDiagram>
   );

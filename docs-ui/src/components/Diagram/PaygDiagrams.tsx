@@ -1,10 +1,7 @@
+import {BlockStorage, Bucket, ServiceGrid} from '../Workspace/product';
+import {AppWindow, ArchiveRestore, Boxes, ChartNoAxesCombined, CircleCheck, CircleX, Clock3, CreditCard, Database, FileBadge, Globe, Network, Search, Webhook} from 'lucide-react';
 import React from 'react';
 
-import ControllerIcon from '../../../../docs/diagrams/icons/controller.svg';
-import DataIcon from '../../../../docs/diagrams/icons/data-service.svg';
-import KubernetesIcon from '../../../../docs/diagrams/icons/kubernetes.svg';
-import ObservabilityIcon from '../../../../docs/diagrams/icons/observability.svg';
-import StorageIcon from '../../../../docs/diagrams/icons/storage.svg';
 import {
   DiagramBoundary,
   DiagramCallout,
@@ -23,35 +20,35 @@ export function PaygPipelineDiagram(): React.JSX.Element {
       diagramId="payg-pipeline"
       minWidth={900}
       title="From a resource to a paid invoice"
-      viewBox="0 0 900 820"
+      viewBox="0 0 900 844"
     >
-      <DiagramEdge d="M127 142 V200" kind="data" />
-      <DiagramEdge d="M342 142 V171 H500 V200" kind="data" />
-      <DiagramEdge d="M557 142 V200" kind="data" />
-      <DiagramEdge d="M772 142 V200" kind="data" />
-      <DiagramEdge d="M330 282 V330" kind="data" />
-      <DiagramEdge d="M570 282 V330" kind="data" />
-      <DiagramEdge d="M220 412 V470" kind="primary" />
-      <DiagramEdge d="M290 511 H320" kind="primary" />
-      <DiagramEdge d="M580 511 H610" kind="primary" />
-      <DiagramEdge d="M740 552 V610" kind="control" />
-      <DiagramEdge d="M610 651 H580" kind="primary" />
-      <DiagramEdge d="M320 651 H290" kind="primary" />
+      <DiagramEdge d="M127 166 V224" kind="data" />
+      <DiagramEdge points={[[342, 166], [342, 195], [500, 195], [500, 224]]} kind="data" />
+      <DiagramEdge d="M557 166 V224" kind="data" />
+      <DiagramEdge d="M772 166 V224" kind="data" />
+      <DiagramEdge d="M330 306 V354" kind="data" />
+      <DiagramEdge d="M570 306 V354" kind="data" />
+      <DiagramEdge d="M220 436 V494" kind="primary" />
+      <DiagramEdge d="M290 535 H320" kind="primary" />
+      <DiagramEdge d="M580 535 H610" kind="primary" />
+      <DiagramEdge d="M740 576 V634" kind="control" />
+      <DiagramEdge d="M610 675 H580" kind="primary" />
+      <DiagramEdge d="M320 675 H290" kind="primary" />
       <DiagramSectionLabel label="MEASURE · PROVE EACH HOUR · SEAL · RATE · INVOICE" lineTo={872} x={28} y={28} />
-      <DiagramNode detail={['CPU · memory · IPv4', 'local-path volumes']} height={82} title="Cluster inventory" width={195} x={30} y={60} />
-      <DiagramNode detail={['RBD block images', 'RGW and backups']} height={82} title="Ceph storage" width={195} x={245} y={60} />
-      <DiagramNode detail={['Loki chunk writes', 'Mimir series']} height={82} title="Logs and metrics" width={195} x={460} y={60} />
-      <DiagramNode detail={['service plan fees', 'Kubernetes fees']} height={82} title="Managed services" width={195} x={675} y={60} />
-      <DiagramNode detail={['kube-dc-metering · 1 min', 'hour segments · receipts']} height={82} icon={ControllerIcon} title="Minute collector" width={400} x={30} y={200} />
-      <DiagramNode detail={['five-minute captures', '13 boundaries per hour']} height={82} icon={ControllerIcon} title="Evidence workers" width={400} x={470} y={200} />
-      <DiagramNode detail={['journal · evidence · proofs', 'receipts · rollups · decisions']} height={82} icon={DataIcon} title="Metering database" tone="storage" width={600} x={150} y={330} />
-      <DiagramNode detail={['latest closed hour', 'during the month']} height={82} title="Hourly preparation" width={260} x={30} y={470} />
-      <DiagramNode detail={['after the cutoff', 'paid or free per hour']} height={82} title="Seal and rate" tone="accent" width={260} x={320} y={470} />
-      <DiagramNode detail={['frozen exact total', 'statement key']} height={82} title="Finalize" width={260} x={610} y={470} />
-      <DiagramNode detail={['invoice paid', 'payment hold cleared']} height={82} title="Payment" width={260} x={30} y={610} />
-      <DiagramNode detail={['cents at export', 'reconciled status']} height={82} title="Stripe invoice" tone="external" width={260} x={320} y={610} />
-      <DiagramNode detail={['finance, or automatic', 'for enrolled payers']} height={82} title="Approve" width={260} x={610} y={610} />
-      <DiagramCallout detail="A measurement gap frees the whole meter-hour; contradictory evidence stops the statement." height={64} title="Unknown is never zero" width={840} x={30} y={730} />
+      <DiagramNode tile icon={Boxes} detail={['CPU · memory · IPv4', 'local-path volumes']} height={106} title="Cluster inventory" width={195} x={30} y={60} />
+      <DiagramNode tile icon={BlockStorage} detail={['RBD block images', 'RGW and backups']} height={106} title="Ceph storage" width={195} x={245} y={60} />
+      <DiagramNode tile icon={ChartNoAxesCombined} detail={['Loki chunk writes', 'Mimir series']} height={106} title="Logs and metrics" width={195} x={460} y={60} />
+      <DiagramNode tile icon={ServiceGrid} detail={['service plan fees', 'Kubernetes fees']} height={106} title="Managed services" width={195} x={675} y={60} />
+      <DiagramNode detail={['kube-dc-metering · 1 min', 'hour segments · receipts']} height={82} icon={Clock3} title="Minute collector" width={400} x={30} y={224} />
+      <DiagramNode detail={['five-minute captures', '13 boundaries per hour']} height={82} icon={Database} title="Evidence workers" width={400} x={470} y={224} />
+      <DiagramNode detail={['journal · evidence · proofs', 'receipts · rollups · decisions']} height={82} icon={Database} title="Metering database" tone="storage" width={600} x={150} y={354} />
+      <DiagramNode icon={Globe} detail={['latest closed hour', 'during the month']} height={82} title="Hourly preparation" width={260} x={30} y={494} />
+      <DiagramNode icon={FileBadge} detail={['after the cutoff', 'paid or free per hour']} height={82} title="Seal and rate" tone="accent" width={260} x={320} y={494} />
+      <DiagramNode icon={Boxes} detail={['frozen exact total', 'statement key']} height={82} title="Finalize" width={260} x={610} y={494} />
+      <DiagramNode icon={CreditCard} detail={['invoice paid', 'payment hold cleared']} height={82} title="Payment" width={260} x={30} y={634} />
+      <DiagramNode icon={CreditCard} detail={['cents at export', 'reconciled status']} height={82} title="Stripe invoice" tone="external" width={260} x={320} y={634} />
+      <DiagramNode icon={AppWindow} detail={['finance, or automatic', 'for enrolled payers']} height={82} title="Approve" width={260} x={610} y={634} />
+      <DiagramCallout detail="A measurement gap frees the whole meter-hour; contradictory evidence stops the statement." height={64} title="Unknown is never zero" width={840} x={30} y={754} />
     </ExplainerDiagram>
   );
 }
@@ -67,23 +64,23 @@ export function PaygMinuteSegmentsDiagram(): React.JSX.Element {
       viewBox="0 0 900 690"
     >
       <DiagramEdge d="M250 151 H290" kind="data" />
-      <DiagramEdge d="M250 271 H330 V207" kind="data" />
+      <DiagramEdge points={[[250, 271], [330, 271], [330, 207]]} kind="data" />
       <DiagramEdge d="M560 166 H590" kind="primary" />
       <DiagramEdge d="M725 207 V250" kind="primary" />
-      <DiagramEdge d="M640 332 V385 H260 V465" kind="data" />
-      <DiagramEdge d="M725 332 V400 H450 V465" kind="data" />
+      <DiagramEdge points={[[640, 332], [640, 385], [260, 385], [260, 465]]} kind="data" />
+      <DiagramEdge points={[[725, 332], [725, 400], [450, 400], [450, 465]]} kind="data" />
       <DiagramEdge d="M810 332 V465" kind="data" />
       <DiagramSectionLabel label="EVERY MINUTE IN MEMORY · EVERY FIVE MINUTES IN ONE TRANSACTION" lineTo={872} x={28} y={28} />
       <DiagramBoundary height={290} label="KUBE-DC-METERING · ONE FENCED WRITER" labelWidth={350} width={610} x={270} y={70} />
       <DiagramBoundary height={170} label="METERING DATABASE" labelWidth={190} width={860} x={20} y={410} />
-      <DiagramNode detail={['orgs · projects', 'pods · VMs · PVCs']} height={82} icon={KubernetesIcon} title="Kubernetes API" width={220} x={30} y={110} />
-      <DiagramNode detail={['kube-state-metrics', 'requests · phase']} height={82} icon={ObservabilityIcon} title="Prometheus" width={220} x={30} y={230} />
-      <DiagramNode detail={['one minute per org', 'rate × 60 s per item']} height={82} title="Minute evaluation" width={270} x={290} y={125} />
-      <DiagramNode detail={['closes on change, gap', 'or the end of the hour']} height={82} title="Hour segments" width={270} x={590} y={125} />
-      <DiagramNode detail={['fence · segments', 'checkpoint · coverage']} height={82} title="Tick transaction" tone="accent" width={270} x={590} y={250} />
-      <DiagramNode detail={['immutable segment rows', 'one id per window']} height={82} title="Usage journal" tone="storage" width={260} x={40} y={465} />
-      <DiagramNode detail={['one row per org', 'open segments · cursor']} height={82} title="Checkpoint" tone="storage" width={260} x={320} y={465} />
-      <DiagramNode detail={['60-bit minute map', 'per family and hour']} height={82} title="Coverage hours" tone="storage" width={260} x={600} y={465} />
+      <DiagramNode detail={['orgs · projects', 'pods · VMs · PVCs']} height={82} icon={Webhook} title="Kubernetes API" width={220} x={30} y={110} />
+      <DiagramNode detail={['kube-state-metrics', 'requests · phase']} height={82} icon={ChartNoAxesCombined} title="Prometheus" width={220} x={30} y={230} />
+      <DiagramNode icon={Clock3} detail={['one minute per org', 'rate × 60 s per item']} height={82} title="Minute evaluation" width={270} x={290} y={125} />
+      <DiagramNode icon={Network} detail={['closes on change, gap', 'or the end of the hour']} height={82} title="Hour segments" width={270} x={590} y={125} />
+      <DiagramNode icon={Boxes} detail={['fence · segments', 'checkpoint · coverage']} height={82} title="Tick transaction" tone="accent" width={270} x={590} y={250} />
+      <DiagramNode icon={ChartNoAxesCombined} detail={['immutable segment rows', 'one id per window']} height={82} title="Usage journal" tone="storage" width={260} x={40} y={465} />
+      <DiagramNode icon={Search} detail={['one row per org', 'open segments · cursor']} height={82} title="Checkpoint" tone="storage" width={260} x={320} y={465} />
+      <DiagramNode icon={Clock3} detail={['60-bit minute map', 'per family and hour']} height={82} title="Coverage hours" tone="storage" width={260} x={600} y={465} />
       <DiagramCallout detail="A missed minute closes the segment and stays a coverage gap. Nothing is charged for it." height={64} title="An unobserved minute is never a zero" width={840} x={30} y={605} />
     </ExplainerDiagram>
   );
@@ -95,15 +92,15 @@ export function PaygSourceHourDiagram(): React.JSX.Element {
   return (
     <ExplainerDiagram
       caption="A storage, fee or telemetry hour is proven only from all thirteen five-minute boundaries. Each boundary is captured once, retained exactly, and shared with the neighbouring hour."
-      description="One UTC hour H has thirteen five-minute boundaries: H:00, H:05 and so on to H:55, plus the next hour's H:00. The first and last boundaries are shared with the neighbouring hours. A CronJob captures the source at each boundary and retains the exact capture with its ownership bindings. After the hour closes, a worker builds a source-hour proof that requires all thirteen boundaries and a reconciled payer for every quantity. A proven hour is projected into usage rows per organization and Project. Capacity is integrated with the trapezoid rule: each of the twelve intervals contributes the sum of its two samples times 150 seconds, so endpoints weigh 150 seconds and interior samples 300 seconds."
+      description="One UTC hour H has thirteen five-minute boundaries: H:00, H:05 and so on to H:55, plus the next hour's H:00. The first and last boundaries are shared with the neighbouring hours. A task in kube-dc-metering captures the source at each boundary and retains the exact capture with its ownership bindings. After the hour closes, a worker builds a source-hour proof that requires all thirteen boundaries and a reconciled payer for every quantity. A proven hour is projected into usage rows per organization and Project. Capacity is integrated with the trapezoid rule: each of the twelve intervals contributes the sum of its two samples times 150 seconds, so endpoints weigh 150 seconds and interior samples 300 seconds."
       diagramId="payg-source-hour"
       minWidth={900}
       title="One source hour, thirteen boundaries"
-      viewBox="0 0 900 480"
+      viewBox="0 0 900 504"
     >
-      <DiagramEdge d="M225 303 H245" kind="primary" />
-      <DiagramEdge d="M440 303 H460" kind="primary" />
-      <DiagramEdge d="M655 303 H675" kind="primary" />
+      <DiagramEdge d="M225 315 H245" kind="primary" />
+      <DiagramEdge d="M440 315 H460" kind="primary" />
+      <DiagramEdge d="M655 315 H675" kind="primary" />
       <DiagramSectionLabel label="ONE UTC HOUR · H:00 TO THE NEXT H:00" lineTo={872} x={28} y={28} />
       {BOUNDARY_LABELS.map((label, index) => (
         <DiagramNode
@@ -118,11 +115,11 @@ export function PaygSourceHourDiagram(): React.JSX.Element {
       ))}
       <DiagramCallout detail="Endpoints are shared with neighbouring hours. One missing boundary leaves the hour incomplete." height={64} title="Thirteen of thirteen, or the hour is not proven" width={840} x={30} y={130} />
       <DiagramSectionLabel label="CAPTURE · RETAIN · PROVE · PROJECT" lineTo={872} x={28} y={230} />
-      <DiagramNode detail={['CronJob, every 5 min', 'read-only access']} height={82} title="Capture" width={195} x={30} y={262} />
-      <DiagramNode detail={['exact and retained', 'owner bindings']} height={82} title="Original" tone="storage" width={195} x={245} y={262} />
-      <DiagramNode detail={['13 of 13 present', 'payer reconciled']} height={82} title="Hour proof" tone="accent" width={195} x={460} y={262} />
-      <DiagramNode detail={['usage rows per', 'org and Project']} height={82} title="Projection" width={195} x={675} y={262} />
-      <DiagramCallout detail="Byte-seconds = sum over 12 intervals of (left + right sample) × 150 s." height={64} title="Capacity is integrated, not averaged" width={840} x={30} y={385} />
+      <DiagramNode tile icon={Boxes} detail={['metering task, every 5 min', 'read-only access']} height={106} title="Capture" width={195} x={30} y={262} />
+      <DiagramNode tile icon={ArchiveRestore} detail={['exact and retained', 'owner bindings']} height={106} title="Original" tone="storage" width={195} x={245} y={262} />
+      <DiagramNode tile icon={CircleCheck} detail={['13 of 13 present', 'payer reconciled']} height={106} title="Hour proof" tone="accent" width={195} x={460} y={262} />
+      <DiagramNode tile icon={ChartNoAxesCombined} detail={['usage rows per', 'org and Project']} height={106} title="Projection" width={195} x={675} y={262} />
+      <DiagramCallout detail="Byte-seconds = sum over 12 intervals of (left + right sample) × 150 s." height={64} title="Capacity is integrated, not averaged" width={840} x={30} y={409} />
     </ExplainerDiagram>
   );
 }
@@ -137,20 +134,20 @@ export function PaygMeterHourDecisionDiagram(): React.JSX.Element {
       title="Paid, free or blocked: the meter-hour rule"
       viewBox="0 0 900 580"
     >
-      <DiagramEdge d="M420 142 C420 180 160 180 160 210 V230" kind="control" />
+      <DiagramEdge points={[[420, 142], [420, 180], [160, 180], [160, 230]]} kind="control" />
       <DiagramEdge d="M450 142 V230" kind="control" />
-      <DiagramEdge d="M480 142 C480 180 740 180 740 210 V230" kind="control" tone="danger" />
+      <DiagramEdge points={[[480, 142], [480, 180], [740, 180], [740, 230]]} kind="control" tone="danger" />
       <DiagramEdge d="M160 312 V380" kind="primary" />
       <DiagramEdge d="M450 312 V380" kind="primary" />
       <DiagramEdge d="M740 312 V380" kind="primary" tone="danger" />
       <DiagramSectionLabel label="ONE DECISION PER ORGANIZATION · METER · UTC HOUR" lineTo={872} x={28} y={28} />
-      <DiagramNode detail={['one organization', 'one meter · one hour']} height={82} title="Meter-hour" tone="accent" width={260} x={320} y={60} />
-      <DiagramNode detail={['every source complete', 'and reconciled']} height={82} title="Paid" width={260} x={30} y={230} />
-      <DiagramNode detail={['typed measurement gap', 'whole hour, disclosed']} height={82} title="Free" width={260} x={320} y={230} />
-      <DiagramNode detail={['conflict · corrupt data', 'unpriced · bad authority']} height={82} title="Blocked" tone="external" width={260} x={610} y={230} />
-      <DiagramNode detail={['exact price × quantity', 'cents at export']} height={82} title="Rated line" width={260} x={30} y={380} />
-      <DiagramNode detail={['listed with a reason', 'never charged later']} height={82} title="Free hour on statement" width={260} x={320} y={380} />
-      <DiagramNode detail={['period cannot finalize', 'operator resolves']} height={82} title="Statement waits" tone="external" width={260} x={610} y={380} />
+      <DiagramNode icon={ChartNoAxesCombined} detail={['one organization', 'one meter · one hour']} height={82} title="Meter-hour" tone="accent" width={260} x={320} y={60} />
+      <DiagramNode icon={CircleCheck} detail={['every source complete', 'and reconciled']} height={82} title="Paid" width={260} x={30} y={230} />
+      <DiagramNode icon={Boxes} detail={['typed measurement gap', 'whole hour, disclosed']} height={82} title="Free" width={260} x={320} y={230} />
+      <DiagramNode icon={CircleX} detail={['conflict · corrupt data', 'unpriced · bad authority']} height={82} title="Blocked" tone="external" width={260} x={610} y={230} />
+      <DiagramNode icon={Boxes} detail={['exact price × quantity', 'cents at export']} height={82} title="Rated line" width={260} x={30} y={380} />
+      <DiagramNode icon={Clock3} detail={['listed with a reason', 'never charged later']} height={82} title="Free hour on statement" width={260} x={320} y={380} />
+      <DiagramNode icon={Clock3} detail={['period cannot finalize', 'operator resolves']} height={82} title="Statement waits" tone="external" width={260} x={610} y={380} />
       <DiagramCallout detail="After the cutoff, late evidence cannot turn a free hour into a charge." height={64} title="Decisions are sealed once" width={840} x={30} y={490} />
     </ExplainerDiagram>
   );
@@ -164,11 +161,11 @@ export function PaygMonthCloseDiagram(): React.JSX.Element {
       diagramId="payg-month-close"
       sectionLabel="DURING THE MONTH · AFTER THE CUTOFF"
       steps={[
-        {title: 'Every hour', detail: ['receipts', 'proofs · rollups'], tone: 'source'},
-        {title: 'Prepare', detail: ['latest closed', 'hour, each pass']},
-        {title: 'Cutoff', detail: ['end of month', '+ cutoff'], tone: 'accent'},
-        {title: 'Seal', detail: ['2-hour slices', 'one index write']},
-        {title: 'Finalize', detail: ['rate paid hours', 'freeze total']},
+        {title: 'Every hour', detail: ['receipts', 'proofs · rollups'], tone: 'source', icon: Clock3},
+        {title: 'Prepare', detail: ['latest closed', 'hour, each pass'], icon: Boxes},
+        {title: 'Cutoff', detail: ['end of month', '+ cutoff'], tone: 'accent', icon: Clock3},
+        {title: 'Seal', detail: ['2-hour slices', 'one index write'], icon: FileBadge},
+        {title: 'Finalize', detail: ['rate paid hours', 'freeze total'], icon: Boxes},
       ]}
       title="Why the month closes quickly"
     />
@@ -184,11 +181,11 @@ export function PaygInvoiceLifecycleDiagram(): React.JSX.Element {
       relationships={[{kind: 'control'}, {kind: 'data'}, {kind: 'asynchronous'}, {kind: 'asynchronous'}]}
       sectionLabel="FINALIZE · APPROVE · EXPORT · RECONCILE"
       steps={[
-        {title: 'Finalized', detail: ['frozen total', 'statement key']},
-        {title: 'Approved', detail: ['finance or', 'automatic'], tone: 'accent'},
-        {title: 'Exported', detail: ['Stripe invoice', 'cents rounded'], tone: 'external'},
-        {title: 'Acknowledged', detail: ['invoice seen', 'open in Stripe']},
-        {title: 'Paid', detail: ['payment state', 'hold released'], tone: 'source'},
+        {title: 'Finalized', detail: ['frozen total', 'statement key'], icon: Boxes},
+        {title: 'Approved', detail: ['finance or', 'automatic'], tone: 'accent', icon: CircleCheck},
+        {title: 'Exported', detail: ['Stripe invoice', 'cents rounded'], tone: 'external', icon: Network},
+        {title: 'Acknowledged', detail: ['invoice seen', 'open in Stripe'], icon: CircleCheck},
+        {title: 'Paid', detail: ['payment state', 'hold released'], tone: 'source', icon: CircleCheck},
       ]}
       title="From a frozen statement to a paid invoice"
     />
@@ -198,8 +195,8 @@ export function PaygInvoiceLifecycleDiagram(): React.JSX.Element {
 export function PaygWorkloadsDiagram(): React.JSX.Element {
   return (
     <ExplainerDiagram
-      caption="Two long-running Deployments and a set of CronJobs make up PAYG. Every workload connects to the metering database with its own small pool and verified TLS."
-      description="In the monitoring namespace, the kube-dc-metering Deployment runs the minute collector, the producer and billing APIs, journal rollups and the Stripe exporter. The kube-dc-settlement-worker Deployment runs the monthly settlement schedule. Storage capture, fee census and stock telemetry CronJobs record evidence; the hour proof and payable projector CronJobs turn closed hours into proofs and usage rows; evidence upkeep CronJobs maintain the hot archive. All of them write to the PostgreSQL metering database. The exporter creates invoices in Stripe, and finished evidence moves to object-locked, KMS-encrypted object storage."
+      caption="Two long-running Deployments and a few CronJobs make up PAYG. Every workload connects to the metering database with its own small pool and verified TLS."
+      description="In the monitoring namespace, the kube-dc-metering Deployment runs the minute collector, the producer and billing APIs, journal rollups and the Stripe exporter. It also runs the five-minute storage captures and fee censuses. The kube-dc-settlement-worker Deployment runs the monthly settlement schedule and the hour proof and payable projector passes that turn closed hours into proofs and usage rows. Stock telemetry CronJobs record log and metric usage; evidence upkeep CronJobs maintain the hot archive. All of them write to the PostgreSQL metering database. The exporter creates invoices in Stripe, and finished evidence moves to object-locked, KMS-encrypted object storage."
       diagramId="payg-workloads"
       minWidth={900}
       title="What runs for PAYG"
@@ -210,17 +207,17 @@ export function PaygWorkloadsDiagram(): React.JSX.Element {
       <DiagramEdge d="M580 581 H600" kind="data" />
       <DiagramSectionLabel label="MONITORING NAMESPACE · ONE DATABASE" lineTo={872} x={28} y={28} />
       <DiagramBoundary height={432} label="DEPLOYMENTS AND CRONJOBS" labelWidth={260} width={860} x={20} y={50} />
-      <DiagramNode detail={['collector · producer API', 'billing API · exporter']} height={82} icon={ControllerIcon} title="kube-dc-metering" tone="accent" width={400} x={40} y={100} />
-      <DiagramNode detail={['/payg-statement schedule', 'open · prepare · seal']} height={82} icon={ControllerIcon} title="Settlement worker" tone="accent" width={400} x={460} y={100} />
-      <DiagramNode detail={['RBD · RGW censuses', 'every 5 minutes']} height={82} title="Storage captures" width={260} x={40} y={230} />
-      <DiagramNode detail={['services · Kubernetes', 'every 5 minutes']} height={82} title="Fee censuses" width={260} x={320} y={230} />
-      <DiagramNode detail={['stock Loki · Mimir', 'hourly at :05']} height={82} title="Telemetry" width={260} x={600} y={230} />
-      <DiagramNode detail={['selected-hour-proofs', 'every 5 minutes']} height={82} title="Hour proofs" width={260} x={40} y={360} />
-      <DiagramNode detail={['latest two hours', 'every 5 minutes']} height={82} title="Payable projector" width={260} x={320} y={360} />
-      <DiagramNode detail={['hot archive · GC', 'every 5 minutes']} height={82} title="Evidence upkeep" width={260} x={600} y={360} />
-      <DiagramNode detail={['invoices', 'signed webhooks']} height={82} title="Stripe" tone="external" width={260} x={40} y={540} />
-      <DiagramNode detail={['journal · evidence', 'verified TLS']} height={82} icon={DataIcon} title="PostgreSQL" tone="storage" width={260} x={320} y={540} />
-      <DiagramNode detail={['object-locked copies', 'KMS-encrypted']} height={82} icon={StorageIcon} title="Object storage" tone="storage" width={260} x={600} y={540} />
+      <DiagramNode detail={['collector · producer API', 'billing API · exporter']} height={82} icon={ChartNoAxesCombined} title="kube-dc-metering" tone="accent" width={400} x={40} y={100} />
+      <DiagramNode detail={['/payg-statement schedule', 'open · prepare · seal']} height={82} icon={ChartNoAxesCombined} title="Settlement worker" tone="accent" width={400} x={460} y={100} />
+      <DiagramNode icon={BlockStorage} detail={['RBD · RGW, in metering', 'every 5 minutes']} height={82} title="Storage captures" width={260} x={40} y={230} />
+      <DiagramNode icon={CreditCard} detail={['services · K8s, in metering', 'every 5 minutes']} height={82} title="Fee censuses" width={260} x={320} y={230} />
+      <DiagramNode icon={ChartNoAxesCombined} detail={['stock Loki · Mimir', 'hourly at :05']} height={82} title="Telemetry" width={260} x={600} y={230} />
+      <DiagramNode icon={CircleCheck} detail={['in settlement worker', 'every 5 minutes']} height={82} title="Hour proofs" width={260} x={40} y={360} />
+      <DiagramNode icon={ChartNoAxesCombined} detail={['in settlement worker', 'latest two hours']} height={82} title="Payable projector" width={260} x={320} y={360} />
+      <DiagramNode icon={Database} detail={['hot archive · GC', 'every 5 minutes']} height={82} title="Evidence upkeep" width={260} x={600} y={360} />
+      <DiagramNode icon={CreditCard} detail={['invoices', 'signed webhooks']} height={82} title="Stripe" tone="external" width={260} x={40} y={540} />
+      <DiagramNode detail={['journal · evidence', 'verified TLS']} height={82} icon={Database} title="PostgreSQL" tone="storage" width={260} x={320} y={540} />
+      <DiagramNode detail={['object-locked copies', 'KMS-encrypted']} height={82} icon={Bucket} title="Object storage" tone="storage" width={260} x={600} y={540} />
       <DiagramCallout detail="Customer workloads, logs and metrics never wait for PAYG, its database or Stripe." height={64} title="Billing stays outside the write path" width={840} x={30} y={665} />
     </ExplainerDiagram>
   );

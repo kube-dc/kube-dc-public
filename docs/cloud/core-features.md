@@ -1,170 +1,123 @@
-import {CloudResourceModelDiagram} from '@site/src/components/Diagram/ResourceModelDiagrams';
+import {AccessOptionsDiagram} from '@site/src/components/Workspace/ResourceModel';
 
 # Platform capabilities
 
-Kube-DC gives teams a governed place to run applications, virtual machines,
-databases, and Managed Clusters. It does this without exposing the platform
-cluster itself.
+Use this guide to choose the resources for a workload. A public web store,
+for example, might use an Application for its storefront, a managed database
+for orders, and an object bucket for product photos. Only the storefront
+needs a public address.
 
-The customer model is:
+The available plans, network pools, and optional services depend on your
+provider. [Core concepts](core-concepts.md) explains how access and quota
+apply to the resources you choose.
+
+## Projects
+
+Start with a [Project](kubernetes-projects.md) if your manifests fit in one
+namespace. You can run Deployments, StatefulSets, Jobs, and autoscalers,
+attach storage, and connect to managed services. For a Helm chart, check
+the resources it creates before installation. Project users cannot create
+namespaces, CRDs, ClusterRoles, StorageClasses, or NetworkPolicies.
+
+## Managed Clusters
+
+[Provision a Managed Cluster](provisioning-cluster.md) if you need to install
+operators, run privileged software, create multiple namespaces, or control
+Kubernetes versions. Size the worker pools against the parent Project's
+remaining quota. Each worker runs as a VM in that Project.
+
+## Applications
+
+Choose a [deployment method](deploy-options.md) based on what you already have.
+
+| Starting point | How to deploy | What you control |
+|---|---|---|
+| A published container image | [Create an Application](deploy-first-app.md) | Image, port, resource settings, and visibility |
+| A GitHub repository | [Connect a branch](deploy-from-github.md) if the provider offers builds | Builds on push and optional pull request previews |
+| Manifests or a Helm chart | Apply them with Kubernetes tools or [GitOps](gitops.md) | Individual resources, rollout strategy, and [service exposure](service-exposure.md) |
+
+For an Application, Kube-DC keeps a release history. For manifests, your
+deployment tool manages rollbacks. Set resource requests and limits explicitly
+when the Project defaults do not fit your app.
+
+## Virtual machines
+
+[Create a Linux or Windows VM](creating-vm.md) for software that needs its
+own guest operating system. Choose a CPU and memory size, an image, and a
+persistent disk. You can [connect through the console](connecting-vm.md)
+before you expose a network port. Check the [VM lifecycle guide](vm-lifecycle.md)
+before you resize or delete a VM with persistent data.
+
+## Managed services
+
+Choose a database, cache, or message broker from the
+[managed services catalog](managed-services.md). Compare plans by capacity,
+replica count, backup policy, and supported operations. A single instance
+can become unavailable during maintenance. For a production store, check
+the failover behavior and how the application reconnects.
+
+Create a service binding to deliver credentials to your application as a
+Kubernetes Secret. Keep the database on the private network when only
+Project workloads need it.
+
+## Networking
+
+Choose how clients reach each workload. The Project gateway handles
+outbound traffic. Inbound access depends on the route or address you
+configure.
 
 <details data-github-only>
 <summary>Diagram source for GitHub</summary>
 
 ```text
-Organization
-└── Project
-    ├── Applications
-    ├── Virtual machines
-    ├── Managed services
-    └── Managed Clusters
+Workload
+└── How should clients connect?
+    ├── Private traffic within the Project → ClusterIP Service
+    ├── Web traffic by hostname → Gateway route
+    ├── Selected TCP or UDP ports → LoadBalancer Service
+    └── One-to-one mapping for a VM → Floating IP
 ```
 
 </details>
 
-<CloudResourceModelDiagram />
+<AccessOptionsDiagram />
 
-An **Organization** owns identity, billing, and shared quota. A **Project** is
-the day-to-day workload boundary. In Kubernetes, a Project is a backing
-namespace named `{organization}-{project}`, with Project RBAC and isolated VPC
-networking. A **Managed Cluster** is different. It has its own Kubernetes API,
-and it is the right place for CRDs, operators, multiple namespaces, and
-cluster-scoped administration.
+For the storefront, use a Gateway route for HTTPS and a private Service for
+internal APIs. A LoadBalancer Service exposes selected ports on an external
+address. A Floating IP maps an address to a VM. External addresses can come
+from a cloud-internal pool or a public pool. Check which clients can reach
+the pool before publishing a DNS record.
 
-For the complete resource model, see [Core concepts](core-concepts.md).
-
-## Projects
-
-A Project provides a focused Kubernetes environment for application teams:
-
-- Deployments, StatefulSets, Jobs, Services, and autoscaling
-- KubeVirt virtual machines
-- Persistent and object storage
-- Managed services from the provider catalog
-- Project-scoped identities, roles, secrets, certificates, and encryption keys
-- Cloud or public gateway networking with explicit inbound exposure
-- An optional Project quota within the Organization's shared plan
-
-Project users cannot create namespaces, CRDs, ClusterRoles, or StorageClasses.
-Container exec and attach are blocked, and NetworkPolicy is not a
-self-service Project control. These boundaries protect
-the shared platform.
-
-Read [Projects](kubernetes-projects.md) before you adapt a Helm chart or an
-operator for a Project.
-
-## Managed Clusters
-
-A Managed Cluster gives you a separate Kubernetes API and control plane, and
-Kube-DC operates its lifecycle. Use one when your workload needs:
-
-- CRDs or Kubernetes operators
-- Multiple namespaces
-- ClusterRoles or other cluster-scoped resources
-- Scheduled controllers such as GitOps agents
-- Control of the Kubernetes version and the worker pools
-- Privileged platform software that cannot run in a shared Project
-
-Managed Cluster workers run as virtual machines inside the parent Project and
-consume its quota. Start with
-[Provision a Managed Cluster](provisioning-cluster.md).
-
-## Applications
-
-Projects support ordinary container workloads, and Helm charts that stay inside
-the Project boundary. When a container omits requests or limits, Kube-DC
-applies resource defaults. The Project network keeps private workload traffic
-isolated.
-
-You choose how to deploy:
-
-- **Kubernetes manifests and Helm charts**, applied directly with `kubectl`
-  or from your own pipeline.
-- **An Application from a container image**: one resource, and the platform
-  runs the app with an HTTPS address and a release history you can roll back.
-- **An Application from a GitHub repository**: where your provider offers
-  builds, the platform builds the repository inside your Project on every
-  push, deploys it, and can make a preview for every pull request.
-
-Guides:
-
-- [Ways to deploy](deploy-options.md)
-- [Deploy your first application](deploy-first-app.md)
-- [Deploy from GitHub](deploy-from-github.md)
-- [Service exposure](service-exposure.md)
-- [GitOps](gitops.md)
-
-## Virtual machines
-
-KubeVirt provides VM lifecycle, console access, persistent disks, and Project
-networking alongside container workloads. Public access stays explicit. Use a
-LoadBalancer Service for selected ports, or a floating IP for direct VM access.
-
-- [Create a virtual machine](creating-vm.md)
-- [Connect to a virtual machine](connecting-vm.md)
-- [VM lifecycle](vm-lifecycle.md)
-
-## Managed services
-
-Kube-DC provisions and operates services from a provider catalog.
-Families can cover databases, caches, message brokers, analytics, and applications.
-Each plan sets capacity, topology, backup policy, and allowed operations.
-Bindings deliver application credentials as Kubernetes Secrets.
-The examples in this guide do not limit the catalog.
-
-Availability depends on the plan's topology and on how your application handles
-connections. A single instance is not highly available.
-
-See [Managed services](managed-services.md).
-
-## Networking
-
-Every Project has an isolated VPC and a gateway EIP. The Project network type
-selects the default external address pool. It does not decide which workload
-types the Project can run.
-
-Use:
-
-- Gateway routes for hostname-based HTTP, HTTPS, or TLS passthrough
-- LoadBalancer Services for selected TCP or UDP ports
-- Floating IPs for one-to-one VM address mapping
-
-An EIP can be cloud-internal or public. Do not assume that every external
-address is reachable from the internet.
-
-- [Networking overview](networking-overview.md)
-- [Service exposure](service-exposure.md)
-- [External and floating IPs](public-floating-ips.md)
+See [Networking overview](networking-overview.md),
+[Service exposure](service-exposure.md), and
+[External and floating IPs](public-floating-ips.md).
 
 ## Storage and data protection
 
-Projects can use block storage for VMs and containers, and S3-compatible object
-storage for application data. Backup behavior belongs to the service that owns
-the data. Managed database backup, Managed Cluster etcd snapshots, and
-application-level file or object backup are separate workflows.
+| Data | Storage choice | What to check before a restore |
+|---|---|---|
+| VM disk or container filesystem | [Block volume](block-storage.md) | Which volume snapshot or backup contains the files |
+| Photos and exports | [S3-compatible bucket](object-storage.md) | How you recover overwritten or deleted objects |
+| Orders in a managed database | Database plan | Backup schedule, retention, and available recovery points |
 
-- [Block storage](block-storage.md)
-- [Object storage](object-storage.md)
-- [Data protection and recovery](backups-snapshots.md)
+A Managed Cluster etcd snapshot covers Kubernetes state. Plan separate
+backups for files, objects, and database contents. Test each restore path
+with the [data protection and recovery guide](backups-snapshots.md).
 
 ## Identity and security
 
-Organization membership controls who can see the environment. Organization
-Groups grant a standard or custom Project role to a team. Project admission
-policies then enforce the shared-platform boundary, independently of the UI.
-
-- [User and group management](team-management.md)
-- [Security restrictions](security-restrictions.md)
-- [Secrets Manager](secrets-manager.md)
-- [Key management](kms.md)
-- [Certificate management](certificate-manager.md)
+- [Assign Project roles](team-management.md) to the teams that deploy and
+  operate the workload. Check [Project security restrictions](security-restrictions.md)
+  before granting additional permissions.
+- Use [Secrets Manager](secrets-manager.md) for values such as third-party
+  API tokens and [key management](kms.md) for cryptographic operations.
+- Use [certificate management](certificate-manager.md) when a workload needs
+  its own X.509 certificate.
 
 ## Billing and quota
 
-An Organization's plan is shared across its Projects. Organization
-administrators can add a Project cap when one team needs a smaller budget.
-Project users cannot edit the platform-managed ResourceQuota objects directly.
-Plan values and optional capabilities vary by installation. Use the console's
-Billing page as the source of truth.
-
-See [Billing and usage](billing-usage.md).
+Check [Billing and usage](billing-usage.md) before you add replicas, disks,
+or cluster workers. Compare the Organization's remaining capacity with the
+Project cap. If the Project cap is the limiting factor, ask an Organization
+administrator to review it. The platform manages the underlying Kubernetes
+quota objects.

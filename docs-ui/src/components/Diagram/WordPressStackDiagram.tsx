@@ -1,7 +1,5 @@
-import ApplicationIcon from '../../../../docs/diagrams/icons/application-web.svg';
-import DataIcon from '../../../../docs/diagrams/icons/data-service.svg';
-import NetworkIcon from '../../../../docs/diagrams/icons/network-service.svg';
-import PublicIcon from '../../../../docs/diagrams/icons/network-public.svg';
+import {BlockStorage, Bucket} from '../Workspace/product';
+import {AppWindow, ArchiveRestore, Database, Network, Route} from 'lucide-react';
 import {
   DiagramBoundary,
   DiagramEdge,
@@ -18,29 +16,29 @@ export default function WordPressStackDiagram(): React.JSX.Element {
       diagramId="wordpress-stack-explainer"
       minWidth={840}
       title="WordPress services in a Kube-DC Project"
-      viewBox="0 0 840 610"
+      viewBox="0 0 840 690"
     >
-      <DiagramEdge d="M190 96 H350" label="HTTPS + certificate" labelWidth={142} labelX={270} labelY={101} />
-      <DiagramEdge d="M580 96 H610" />
-      <DiagramEdge d="M710 132 C710 164 420 164 420 192 V204" />
-      <DiagramEdge d="M420 286 V360" directed={false} kind="data" />
-      <DiagramEdge d="M480 286 C480 344 680 344 680 378 V390" label="credentials" labelWidth={92} labelX={600} labelY={341} />
-      <DiagramEdge d="M170 432 H310" directed={false} kind="data" label="reads volume" labelWidth={98} labelX={240} labelY={410} />
-      <DiagramEdge d="M680 472 C680 514 565 514 565 538 V550" kind="data" label="daily backups" labelWidth={108} labelX={635} labelY={520} />
-      <DiagramEdge d="M170 474 C170 514 285 514 285 538 V550" kind="data" label="wp-content archive" labelWidth={134} labelX={235} labelY={520} />
+      <DiagramEdge d="M190 113 H350" label="HTTPS + certificate" labelWidth={142} labelX={270} labelY={97} />
+      <DiagramEdge d="M580 113 H610" />
+      <DiagramEdge points={[[710, 166], [710, 198], [420, 198], [420, 238]]} />
+      <DiagramEdge d="M420 320 V424" directed={false} kind="data" />
+      <DiagramEdge points={[[480, 320], [480, 378], [680, 378], [680, 424]]} label="credentials" labelWidth={92} labelX={600} labelY={361} />
+      <DiagramEdge d="M170 477 H310" directed={false} kind="data" label="reads volume" labelWidth={98} labelX={240} labelY={444} />
+      <DiagramEdge points={[[680, 530], [680, 572], [565, 572], [565, 608]]} kind="data" label="daily backups" labelWidth={108} labelX={616} labelY={556} />
+      <DiagramEdge points={[[100, 530], [100, 572], [285, 572], [285, 608]]} kind="data" label="wp-content archive" labelWidth={134} labelX={202} labelY={556} />
 
       <DiagramSectionLabel label="PUBLIC REQUEST PATH" lineTo={812} x={28} y={28} />
-      <DiagramNode detail={['external', 'client']} height={72} icon={PublicIcon} title="Browser" tone="external" width={160} x={30} y={60} />
-      <DiagramNode detail="TLS entry point" height={72} icon={NetworkIcon} title="Platform Gateway" tone="accent" width={230} x={350} y={60} />
-      <DiagramNode detail="wordpress" height={72} title="Service" width={200} x={610} y={60} />
+      <DiagramNode tile detail={['external', 'client']} height={106} icon={AppWindow} title="Browser" tone="external" width={160} x={30} y={60} />
+      <DiagramNode tile detail="TLS entry point" height={106} icon={Route} title="Platform Gateway" tone="accent" width={230} x={350} y={60} />
+      <DiagramNode tile icon={Network} detail="wordpress" height={106} title="Service" width={200} x={610} y={60} />
 
-      <DiagramBoundary height={350} label="YOUR PROJECT · APPLICATION AND DATA" labelWidth={340} width={800} x={20} y={170} />
-      <DiagramNode detail="Application wordpress" height={82} icon={ApplicationIcon} title="WordPress pod" width={220} x={310} y={204} />
-      <DiagramNode detail="wordpress-data" height={82} icon={DataIcon} title="Data volume" tone="storage" width={220} x={310} y={360} />
-      <DiagramNode detail={['wp-content', 'backup']} height={82} title="Backup Job" width={140} x={30} y={390} />
-      <DiagramNode detail="managed credentials" height={82} icon={DataIcon} title="Managed MariaDB" width={230} x={565} y={390} />
-      <DiagramNode detail="wordpress-files" height={60} icon={DataIcon} title="File bucket" tone="storage" width={230} x={170} y={550} />
-      <DiagramNode detail="database backups" height={60} icon={DataIcon} title="Project S3 bucket" tone="storage" width={230} x={450} y={550} />
+      <DiagramBoundary height={381} label="PROJECT RESOURCES" labelWidth={185} width={800} x={20} y={204} />
+      <DiagramNode detail="Application wordpress" height={82} icon={AppWindow} title="WordPress pod" width={220} x={310} y={238} />
+      <DiagramNode detail="wordpress-data" tile height={106} icon={BlockStorage} title="Data volume" tone="storage" width={220} x={310} y={424} />
+      <DiagramNode tile icon={ArchiveRestore} detail={['wp-content', 'backup']} height={106} title="Backup Job" width={140} x={30} y={424} />
+      <DiagramNode tile detail="managed credentials" height={106} icon={Database} title="Managed MariaDB" width={230} x={565} y={424} />
+      <DiagramNode detail="wordpress-files" height={60} icon={Bucket} title="File bucket" tone="storage" width={230} x={170} y={608} />
+      <DiagramNode detail="database backups" height={60} icon={Bucket} title="Project S3 bucket" tone="storage" width={230} x={450} y={608} />
     </ExplainerDiagram>
   );
 }

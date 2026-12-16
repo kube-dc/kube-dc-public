@@ -1,15 +1,6 @@
-import ApiIcon from '../../../../docs/diagrams/icons/api.svg';
-import ApplicationWebIcon from '../../../../docs/diagrams/icons/application-web.svg';
-import ComputeIcon from '../../../../docs/diagrams/icons/compute.svg';
-import ControllerIcon from '../../../../docs/diagrams/icons/controller.svg';
-import DataServiceIcon from '../../../../docs/diagrams/icons/data-service.svg';
 import FluxIcon from '../../../../docs/diagrams/icons/flux.svg';
-import GitRepositoryIcon from '../../../../docs/diagrams/icons/git-repository.svg';
-import KeycloakIcon from '../../../../docs/diagrams/icons/keycloak.svg';
-import NetworkServiceIcon from '../../../../docs/diagrams/icons/network-service.svg';
-import ObservabilityIcon from '../../../../docs/diagrams/icons/observability.svg';
-import {ShieldCheck as SecurityIcon} from 'lucide-react';
-import UsersIcon from '../../../../docs/diagrams/icons/users.svg';
+import {BlockStorage, VirtualMachine} from '../Workspace/product';
+import {ChartNoAxesCombined, Fingerprint, GitBranch, Route, Settings2, ShieldCheck, Terminal, Users, Webhook} from 'lucide-react';
 import {
   DiagramBoundary,
   DiagramEdge,
@@ -29,31 +20,27 @@ export default function ManagementPlaneDiagram(): React.JSX.Element {
       viewBox="0 0 840 730"
     >
       <DiagramEdge d="M250 96 H300" />
-      <DiagramEdge d="M455 132 C455 164 395 178 395 218 V230" />
+      <DiagramEdge points={[[455, 132], [455, 175], [395, 175], [395, 230]]} />
       <DiagramEdge d="M530 266 H560" />
 
       <DiagramEdge
-        d="M680 302 C680 324 540 324 540 342 V560"
+        points={[[680, 302], [680, 324], [540, 324], [540, 560]]}
         directed={false}
         kind="asynchronous"
-        label="reconciles"
-        labelWidth={86}
-        labelX={604}
-        labelY={324}
       />
-      <DiagramEdge d="M540 342 C500 342 375 346 375 353 V365" kind="asynchronous" />
-      <DiagramEdge d="M540 342 C580 342 695 346 695 353 V365" kind="asynchronous" />
-      <DiagramEdge d="M540 452 C500 452 375 456 375 463 V475" kind="asynchronous" />
-      <DiagramEdge d="M540 452 C580 452 695 456 695 463 V475" kind="asynchronous" />
-      <DiagramEdge d="M540 560 C500 560 375 566 375 573 V585" kind="asynchronous" />
-      <DiagramEdge d="M540 560 C580 560 695 566 695 573 V585" kind="asynchronous" />
+      <DiagramEdge points={[[540, 342], [375, 342], [375, 365]]} kind="asynchronous" />
+      <DiagramEdge points={[[540, 342], [695, 342], [695, 365]]} kind="asynchronous" />
+      <DiagramEdge points={[[540, 452], [375, 452], [375, 475]]} kind="asynchronous" />
+      <DiagramEdge points={[[540, 452], [695, 452], [695, 475]]} kind="asynchronous" />
+      <DiagramEdge points={[[540, 560], [375, 560], [375, 585]]} kind="asynchronous" />
+      <DiagramEdge points={[[540, 560], [695, 560], [695, 585]]} kind="asynchronous" />
 
       <DiagramEdge
         d="M115 432 V505"
         kind="control"
         label="desired state"
         labelWidth={108}
-        labelX={115}
+        labelX={177}
         labelY={466}
       />
       <DiagramEdge d="M210 546 H240" kind="control" />
@@ -62,8 +49,8 @@ export default function ManagementPlaneDiagram(): React.JSX.Element {
       <DiagramSectionLabel label="INSTALLATION CONTROL" x={20} y={330} />
       <DiagramBoundary
         height={520}
-        label="MANAGEMENT CLUSTER · CONTROL AND PLATFORM SERVICES"
-        labelWidth={500}
+        label="PLATFORM"
+        labelWidth={102}
         width={580}
         x={240}
         y={180}
@@ -72,7 +59,7 @@ export default function ManagementPlaneDiagram(): React.JSX.Element {
       <DiagramNode
         detail="platform consumers"
         height={72}
-        icon={UsersIcon}
+        icon={Users}
         title="Users and operators"
         tone="external"
         width={230}
@@ -82,7 +69,7 @@ export default function ManagementPlaneDiagram(): React.JSX.Element {
       <DiagramNode
         detail="access surfaces"
         height={72}
-        icon={ApplicationWebIcon}
+        icon={Terminal}
         title="Console, admin console, CLI"
         width={310}
         x={300}
@@ -91,7 +78,7 @@ export default function ManagementPlaneDiagram(): React.JSX.Element {
       <DiagramNode
         detail="Kubernetes + backend"
         height={72}
-        icon={ApiIcon}
+        icon={Webhook}
         title="Platform APIs"
         width={270}
         x={260}
@@ -100,7 +87,7 @@ export default function ManagementPlaneDiagram(): React.JSX.Element {
       <DiagramNode
         detail="reconciliation"
         height={72}
-        icon={ControllerIcon}
+        icon={Settings2}
         title="Kube-DC controllers"
         tone="accent"
         width={240}
@@ -111,7 +98,7 @@ export default function ManagementPlaneDiagram(): React.JSX.Element {
       <DiagramNode
         detail="Keycloak"
         height={82}
-        icon={KeycloakIcon}
+        icon={Fingerprint}
         title="Identity"
         width={230}
         x={260}
@@ -120,7 +107,7 @@ export default function ManagementPlaneDiagram(): React.JSX.Element {
       <DiagramNode
         detail={["Kube-OVN · Multus", "Envoy Gateway"]}
         height={82}
-        icon={NetworkServiceIcon}
+        icon={Route}
         title="Networking"
         width={210}
         x={590}
@@ -129,7 +116,7 @@ export default function ManagementPlaneDiagram(): React.JSX.Element {
       <DiagramNode
         detail={["KubeVirt · Kamaji", "Cluster API"]}
         height={82}
-        icon={ComputeIcon}
+        icon={VirtualMachine}
         title="Compute"
         width={230}
         x={260}
@@ -138,7 +125,7 @@ export default function ManagementPlaneDiagram(): React.JSX.Element {
       <DiagramNode
         detail={["CSI", "Rook Ceph"]}
         height={82}
-        icon={DataServiceIcon}
+        icon={BlockStorage}
         title="Storage"
         tone="storage"
         width={210}
@@ -148,7 +135,7 @@ export default function ManagementPlaneDiagram(): React.JSX.Element {
       <DiagramNode
         detail={["OpenBao", "External Secrets", "cert-manager"]}
         height={96}
-        icon={SecurityIcon}
+        icon={ShieldCheck}
         title="Security"
         width={230}
         x={260}
@@ -157,7 +144,7 @@ export default function ManagementPlaneDiagram(): React.JSX.Element {
       <DiagramNode
         detail={["Grafana · Mimir", "Loki"]}
         height={82}
-        icon={ObservabilityIcon}
+        icon={ChartNoAxesCombined}
         title="Observability"
         width={210}
         x={590}
@@ -167,7 +154,7 @@ export default function ManagementPlaneDiagram(): React.JSX.Element {
       <DiagramNode
         detail="desired state"
         height={72}
-        icon={GitRepositoryIcon}
+        icon={GitBranch}
         title="Fleet repo"
         tone="source"
         width={190}

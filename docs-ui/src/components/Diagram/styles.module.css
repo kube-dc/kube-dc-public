@@ -6,7 +6,8 @@
   --diagram-ink: var(--ink);
   --diagram-ink-secondary: var(--ink2);
   --diagram-muted: var(--muted);
-  --diagram-rule: var(--faint);
+  --diagram-rule: var(--hair3);
+  --diagram-line: color-mix(in srgb, var(--accent) 78%, var(--surface));
   --diagram-rule-soft: var(--hair3);
   --diagram-signal: var(--accent-text);
   --diagram-signal-soft: var(--accent-soft);
@@ -72,7 +73,7 @@
   line-height: 1.5;
 }
 
-.node rect,
+.card,
 .boundary rect,
 .callout rect,
 .edge path,
@@ -80,37 +81,36 @@
   vector-effect: non-scaling-stroke;
 }
 
-.node rect {
+.card {
   fill: var(--diagram-surface-raised);
   stroke: var(--diagram-rule);
-  stroke-width: 1.25;
+  stroke-width: 1.1;
 }
 
-.nodeAccent rect {
+.nodeAccent .card {
   fill: var(--diagram-signal-soft);
+  stroke: var(--accent);
+}
+.nodeExternal .card {
   stroke: var(--accent-border);
-  stroke-width: 1.5;
 }
-
-.nodeMuted rect {
+.nodeMuted .card {
   fill: var(--diagram-surface-muted);
-  stroke: var(--diagram-rule);
 }
-
-.nodeStorage rect {
-  fill: var(--diagram-surface-raised);
-  stroke: var(--diagram-rule);
-}
-
-.nodeSource rect {
-  fill: var(--diagram-source-soft);
+.nodeSource .card {
   stroke: var(--diagram-source);
-  stroke-width: 1.5;
 }
-
-.nodeExternal rect {
-  fill: var(--diagram-surface-muted);
-  stroke: var(--diagram-muted);
+.glyph > rect {
+  fill: var(--diagram-signal-soft);
+}
+.nodeAccent .glyph > rect {
+  fill: var(--diagram-surface-raised);
+}
+.nodeSource .glyph > rect {
+  fill: var(--diagram-source-soft);
+}
+.nodeStorage .glyph > rect {
+  fill: color-mix(in srgb, var(--diagram-data) 12%, var(--diagram-surface));
 }
 
 .nodeTitle {
@@ -122,7 +122,7 @@
 }
 
 .nodeDetail {
-  fill: var(--diagram-ink-secondary);
+  fill: var(--diagram-muted);
   font-family: var(--ifm-font-family-base), sans-serif;
   font-size: var(--diagram-detail-size, 13.5px);
   font-weight: 400;
@@ -133,21 +133,21 @@
   overflow: visible;
 }
 
-.nodeIcon:not([stroke='currentColor']) path,
-.nodeIcon:not([stroke='currentColor']) circle,
-.nodeIcon:not([stroke='currentColor']) rect,
-.nodeIcon:not([stroke='currentColor']) polygon,
-.nodeIcon:not([stroke='currentColor']) polyline {
+.nodeAccent .nodeDetail {
+  fill: var(--accent-ink);
+}
+.nodeStorage .nodeIcon {
+  color: var(--diagram-data);
+}
+.nodeIcon.vm,
+.nodeIcon:global(.lucide-monitor) {
+  color: var(--violet);
+}
+.nodeIcon:not([stroke]) path {
   fill: currentColor;
 }
-
-.nodeMuted .nodeIcon,
-.nodeExternal .nodeIcon {
-  color: var(--diagram-muted);
-}
-
-.nodeStorage .nodeIcon {
-  color: var(--diagram-signal);
+.pin {
+  fill: var(--diagram-line);
 }
 
 .nodeSource .nodeIcon {
@@ -164,8 +164,8 @@
 
 .edge path {
   fill: none;
-  stroke: var(--diagram-signal);
-  stroke-width: 1.8;
+  stroke: var(--diagram-line);
+  stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -183,7 +183,7 @@
 }
 
 .markerDefault path {
-  fill: var(--diagram-signal);
+  fill: var(--diagram-line);
 }
 
 .edgeToneMuted path {
@@ -228,7 +228,8 @@
 
 .edgeLabel rect {
   fill: var(--diagram-surface);
-  opacity: 0.96;
+  stroke: var(--diagram-rule);
+  stroke-width: 0.75;
 }
 
 .edgeLabel text {
@@ -267,14 +268,10 @@
 
 .sectionLabel text {
   fill: var(--diagram-muted);
-  stroke: var(--diagram-surface);
-  stroke-width: 7px;
-  stroke-linejoin: round;
-  paint-order: stroke fill;
   font-family: var(--ifm-font-family-base), sans-serif;
   font-size: var(--diagram-detail-size, 13.5px);
   font-weight: 650;
-  letter-spacing: 1.4px;
+  letter-spacing: 0.85px;
 }
 
 .sectionLabel line {
@@ -345,6 +342,7 @@
     --diagram-muted: #5a6675;
     --diagram-rule: #b8b8b8;
     --diagram-rule-soft: #d8d8d8;
+    --diagram-line: #0066cc;
     --diagram-signal: #0066cc;
     --diagram-signal-soft: #e7f1fa;
     --diagram-data: #0d7490;
@@ -426,6 +424,17 @@
     .step[data-tone='source'] {
       background: var(--ok-soft);
       border-color: var(--ok-border);
+    }
+    .step .stepIcon {
+      display: grid;
+      place-items: center;
+      background: var(--accent-soft);
+      border-radius: 9px;
+      flex: 0 0 34px;
+      height: 34px;
+    }
+    .step[data-tone='accent'] .stepIcon {
+      background: var(--surface);
     }
     .step svg {
       flex: none;

@@ -2,13 +2,7 @@ import {ArrowDown, ArrowUpDown, Minus} from 'lucide-react';
 import styles from './styles.module.css';
 import type {ComponentType, SVGProps} from 'react';
 
-import {
-  DiagramEdge,
-  DiagramNode,
-  DiagramSectionLabel,
-  type EdgeTone,
-  ExplainerDiagram,
-} from './index';
+import {DiagramEdge, DiagramNode, DiagramSectionLabel, type EdgeTone, ExplainerDiagram} from './index';
 
 type FlowTone = 'default' | 'accent' | 'muted' | 'storage' | 'external' | 'source';
 type FlowKind = 'primary' | 'asynchronous' | 'data' | 'control';
@@ -59,7 +53,11 @@ export function StackedFlow({
         return (
           <div key={index}>
             <div className={styles.step} data-tone={tone ?? 'default'}>
-              {Icon && <Icon aria-hidden="true" width={24} height={24} />}
+              {Icon && (
+                <div className={styles.stepIcon}>
+                  <Icon aria-hidden="true" width={20} height={20} />
+                </div>
+              )}
               <div>
                 <strong>{title}</strong>
                 {detail && <span>{Array.isArray(detail) ? detail.join(' · ') : detail}</span>}
@@ -113,8 +111,9 @@ export function LinearFlowDiagram({
   const startX = (900 - compositionWidth) / 2;
   const nodeX = (index: number) =>
     startX + index * nodeWidth + gaps.slice(0, index).reduce((total, gap) => total + gap, 0);
-  const y = 92;
-  const height = 88;
+  const tile = steps.length >= 4 || nodeWidth < 204;
+  const y = labelsAbove && relationships.some((link) => link.label) ? 92 : 64;
+  const height = tile ? 116 : 88;
 
   return (
     <ExplainerDiagram
@@ -124,7 +123,7 @@ export function LinearFlowDiagram({
       diagramId={diagramId}
       minWidth={minWidth}
       title={title}
-      viewBox="0 0 900 250"
+      viewBox={`0 0 900 ${y + height + 26}`}
     >
       {steps.slice(0, -1).map((_step, index) => {
         const relation = relationships[index] || {};
@@ -141,7 +140,7 @@ export function LinearFlowDiagram({
             label={relation.label}
             labelWidth={relation.labelWidth}
             labelX={labelX}
-            labelY={labelsAbove ? 72 : y + height / 2 + 5}
+            labelY={labelsAbove ? 68 : y + height / 2 - 13}
             tone={relation.tone}
           />
         );
@@ -149,6 +148,7 @@ export function LinearFlowDiagram({
       <DiagramSectionLabel label={sectionLabel} lineTo={872} x={28} y={28} />
       {steps.map((step, index) => (
         <DiagramNode
+          tile={tile}
           detail={step.detail}
           height={height}
           icon={step.icon}

@@ -1,9 +1,5 @@
-import BareMetalIcon from '../../../../docs/diagrams/icons/bare-metal-server.svg';
-import CloudIcon from '../../../../docs/diagrams/icons/cloud.svg';
-import FluxIcon from '../../../../docs/diagrams/icons/flux.svg';
-import KubernetesIcon from '../../../../docs/diagrams/icons/kubernetes.svg';
-import NetworkIcon from '../../../../docs/diagrams/icons/network-service.svg';
-import UsersIcon from '../../../../docs/diagrams/icons/users.svg';
+import {ManagedCluster, ServiceGrid} from '../Workspace/product';
+import {Cloud, Container, GitBranch, Network, Server, Settings2} from 'lucide-react';
 import {
   DiagramBoundary,
   DiagramEdge,
@@ -20,33 +16,31 @@ export default function ReferenceArchitectureDiagram(): React.JSX.Element {
       diagramId="reference-architecture-explainer"
       minWidth={840}
       title="Illustrative Kube-DC reference architecture"
-      viewBox="0 0 840 930"
+      viewBox="0 0 840 970"
     >
       <DiagramEdge d="M210 87 H220" kind="control" />
-      <DiagramEdge d="M210 191 C225 191 225 625 350 625" kind="asynchronous" />
+      <DiagramEdge points={[[210, 207], [225, 207], [225, 650], [350, 650]]} kind="asynchronous" />
 
-      <DiagramEdge d="M345 207 V240" directed={false} kind="data" />
-      <DiagramEdge d="M520 207 V240" directed={false} kind="data" />
-      <DiagramEdge d="M695 207 V240" directed={false} kind="data" />
-      <DiagramEdge d="M345 240 H695" directed={false} kind="data" />
-      <DiagramEdge d="M520 240 V285" kind="data" />
+      <DiagramEdge d="M345 223 V256" directed={false} kind="data" />
+      <DiagramEdge d="M520 223 V256" directed={false} kind="data" />
+      <DiagramEdge d="M695 223 V256" directed={false} kind="data" />
+      <DiagramEdge d="M345 256 H695" directed={false} kind="data" />
+      <DiagramEdge d="M520 256 V301" kind="data" />
 
-      <DiagramEdge d="M520 357 V405" directed={false} kind="data" />
-      <DiagramEdge d="M345 405 H695" directed={false} kind="data" />
-      <DiagramEdge d="M345 405 V435" kind="data" />
-      <DiagramEdge d="M520 405 V435" kind="data" />
-      <DiagramEdge d="M695 405 V435" kind="data" />
-      <DiagramEdge d="M520 517 V600" kind="control" />
+      <DiagramEdge points={[[520, 379], [520, 435], [345, 435], [345, 457]]} kind="data" />
+      <DiagramEdge d="M520 379 V457" kind="data" />
+      <DiagramEdge points={[[520, 379], [520, 435], [695, 435], [695, 457]]} kind="data" />
+      <DiagramEdge d="M520 545 V628" kind="control" />
 
-      <DiagramEdge bidirectional d="M210 793 C230 793 250 650 350 636" kind="data" />
-      <DiagramEdge d="M520 672 C520 705 420 715 420 733 V745" kind="asynchronous" />
-      <DiagramEdge d="M520 672 C520 705 680 715 680 733 V745" kind="asynchronous" />
-      <DiagramEdge d="M560 786 H580" kind="control" />
-      <DiagramEdge d="M420 817 V842" />
+      <DiagramEdge bidirectional points={[[210, 830], [272, 830], [272, 682], [350, 682]]} kind="data" />
+      <DiagramEdge points={[[520, 706], [520, 736.5], [420, 736.5], [420, 779]]} kind="asynchronous" />
+      <DiagramEdge points={[[520, 706], [520, 736.5], [680, 736.5], [680, 779]]} kind="asynchronous" />
+      <DiagramEdge d="M560 823.9 H580" kind="control" />
+      <DiagramEdge d="M420 857 V882" />
 
       <DiagramSectionLabel label="OPERATIONS AND DESIRED STATE" lineTo={812} x={28} y={28} />
       <DiagramBoundary
-        height={660}
+        height={694}
         label="KUBERNETES MANAGEMENT CLUSTER · PRODUCTION EXAMPLE"
         labelWidth={550}
         width={600}
@@ -54,7 +48,7 @@ export default function ReferenceArchitectureDiagram(): React.JSX.Element {
         y={48}
       />
       <DiagramBoundary
-        height={172}
+        height={188}
         label="RKE2 SERVER POOL · CONTROL PLANE AND ETCD QUORUM"
         labelWidth={450}
         width={540}
@@ -62,34 +56,34 @@ export default function ReferenceArchitectureDiagram(): React.JSX.Element {
         y={82}
       />
       <DiagramBoundary
-        height={170}
-        label="SEPARATE WORKER POOL · CAPACITY IS INSTALLATION-SPECIFIC"
-        labelWidth={480}
+        height={199}
+        label="WORKER POOL"
+        labelWidth={123}
         width={540}
         x={250}
-        y={390}
+        y={389}
       />
-      <DiagramSectionLabel label="PROJECT AND PROVIDER BOUNDARIES" lineTo={812} x={28} y={725} />
+      <DiagramSectionLabel label="BOUNDARIES" lineTo={159} x={28} y={759} />
 
-      <DiagramNode detail="automation" height={74} icon={UsersIcon} title="Operators" tone="external" width={190} x={20} y={50} />
-      <DiagramNode detail={["continuous", "reconciliation"]} height={82} icon={FluxIcon} title="Fleet + Flux" tone="source" width={190} x={20} y={150} />
+      <DiagramNode detail="automation" height={74} icon={Settings2} title="Operators" tone="external" width={190} x={20} y={50} />
+      <DiagramNode detail={["continuous", "reconciliation"]} height={98} icon={GitBranch} title="Fleet + Flux" tone="source" width={190} x={20} y={150} />
 
-      <DiagramNode detail="RKE2" height={72} icon={BareMetalIcon} title="Server 1" width={150} x={270} y={135} />
-      <DiagramNode detail="RKE2" height={72} icon={BareMetalIcon} title="Server 2" width={150} x={445} y={135} />
-      <DiagramNode detail="RKE2" height={72} icon={BareMetalIcon} title="Server 3" width={150} x={620} y={135} />
+      <DiagramNode tile detail="RKE2" height={88} icon={Server} title="Server 1" width={150} x={270} y={135} />
+      <DiagramNode tile detail="RKE2" height={88} icon={Server} title="Server 2" width={150} x={445} y={135} />
+      <DiagramNode tile detail="RKE2" height={88} icon={Server} title="Server 3" width={150} x={620} y={135} />
 
-      <DiagramNode detail={["node · API · etcd", "SSH traffic"]} height={72} icon={NetworkIcon} title="Management network" width={340} x={350} y={285} />
+      <DiagramNode detail={["node · API · etcd", "SSH traffic"]} height={78} icon={Network} title="Management network" width={340} x={350} y={301} />
 
-      <DiagramNode detail="RKE2" height={82} icon={BareMetalIcon} title="Worker 1" width={150} x={270} y={435} />
-      <DiagramNode detail="RKE2" height={82} icon={BareMetalIcon} title="Worker 2" width={150} x={445} y={435} />
-      <DiagramNode detail="RKE2" height={82} icon={BareMetalIcon} title="Worker N" tone="muted" width={150} x={620} y={435} />
+      <DiagramNode tile detail="RKE2" height={88} icon={Server} title="Worker 1" width={150} x={270} y={457} />
+      <DiagramNode tile detail="RKE2" height={88} icon={Server} title="Worker 2" width={150} x={445} y={457} />
+      <DiagramNode tile detail="RKE2" height={88} icon={Server} title="Worker N" tone="muted" width={150} x={620} y={457} />
 
-      <DiagramNode detail={["Kube-DC · Kube-OVN", "KubeVirt · shared services"]} height={72} icon={KubernetesIcon} title="Platform services" tone="accent" width={340} x={350} y={600} />
+      <DiagramNode detail={["Kube-DC · Kube-OVN", "KubeVirt · shared services"]} height={78} icon={ServiceGrid} title="Platform services" tone="accent" width={340} x={350} y={628} />
 
-      <DiagramNode detail={["optional", "ext-cloud", "ext-public"]} height={96} icon={CloudIcon} title="Providers" tone="external" width={190} x={20} y={745} />
-      <DiagramNode detail={["one VPC + subnet", "per Project"]} height={72} icon={NetworkIcon} title="Project networks" width={260} x={300} y={745} />
-      <DiagramNode detail={["separate API", "authorization · CNI"]} height={72} icon={KubernetesIcon} title="Managed Clusters" width={240} x={580} y={745} />
-      <DiagramNode detail={["namespaces · Pods", "VMs · cluster workers"]} height={82} title="Project workloads" width={260} x={300} y={842} />
+      <DiagramNode detail={["optional", "ext-cloud", "ext-public"]} height={102} icon={Cloud} title="Providers" tone="external" width={190} x={20} y={779} />
+      <DiagramNode detail={["one VPC + subnet", "per Project"]} height={78} icon={Network} title="Project networks" width={260} x={300} y={779} />
+      <DiagramNode detail={["separate API", "authorization · CNI"]} height={78} icon={ManagedCluster} title="Managed Clusters" width={240} x={580} y={779} />
+      <DiagramNode icon={Container} detail={["namespaces · Pods", "VMs · cluster workers"]} height={82} title="Project workloads" width={260} x={300} y={882} />
 
     </ExplainerDiagram>
   );
