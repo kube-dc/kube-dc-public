@@ -8,6 +8,7 @@ Master catalog for AI agents. Read this first, then dive into specific files as 
 |----------|-----------|---------|-------|---------|
 | `Organization` | `kube-dc.com` | `v1` | — | Tenant account, lives in ns=`{org}` |
 | `OrganizationGroup` | `kube-dc.com` | `v1` | — | Maps groups → K8s RBAC roles per project |
+| `ProjectSync` | `gitops.kube-dc.com` | `v1alpha1` | — | Opt-in Project GitOps alpha. See the deploy-app skill for a Git-only workflow. |
 | `Project` | `kube-dc.com` | `v1` | — | Isolated workspace with VPC, ns=`{org}-{project}` |
 | `EIp` | `kube-dc.com` | `v1` | — | External IP allocation (cloud or public) |
 | `FIp` | `kube-dc.com` | `v1` | — | Floating IP — 1:1 NAT to VM/pod |

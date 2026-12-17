@@ -136,3 +136,18 @@ session is no longer trusted.
   reads.
 - **Forbidden**: authentication succeeded; check the selected Project role.
 - **Refresh token expired**: run `kube-dc login` again.
+
+## Inspect Project GitOps
+
+On an enabled installation, use a read-only identity to inspect the sync
+for the selected Project. Older CLI builds can use the Kubernetes command.
+
+```bash
+kube-dc gitops status -n acme-reports reports
+kubectl -n acme-reports get projectsyncs.gitops.kube-dc.com reports -o yaml
+```
+
+Check observed generation, phase, checked, applied and healthy revisions,
+then inspect the inventory. An unchanged folder can keep its earlier
+applied commit. A Git-only agent without a Project identity should report
+the Git result separately and leave deployment status unverified.

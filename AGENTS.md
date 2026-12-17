@@ -27,6 +27,7 @@ StorageClasses, NetworkPolicies, or privileged/host access.
 | `Project` | `kube-dc.com/v1` | Organization namespace; creates a governed workload boundary |
 | `EIp`, `FIp` | `kube-dc.com/v1` | Project backing namespace; external/floating addresses |
 | `KdcCluster` | `k8s.kube-dc.com/v1alpha1` | Project backing namespace; Managed Cluster |
+| `ProjectSync` | `gitops.kube-dc.com/v1alpha1` | Opt-in Project GitOps alpha. Tracks one repository, branch and folder in a single Project. |
 | `Application` | `apps.kube-dc.com/v1alpha1` | Project backing namespace; an app from an image or a GitHub repository; generates and owns its Deployment and Service |
 | `ApplicationBuild` | `apps.kube-dc.com/v1alpha1` | Project backing namespace; one build of an Application (create one to rebuild) |
 | `ManagedService` | `services.kube-dc.com/v1alpha1` | Project backing namespace; a service from the provider's catalog, with a class and plan |
@@ -61,6 +62,12 @@ custom resource. Only Organization Admins manage members, Projects, billing,
 shared quota, and Organization Groups.
 
 ## Safety and Naming
+
+- When a workload has a `gitops.kube-dc.com/sync-uid` label, make desired
+  changes through its Git source. Verify the Project, sync UID, repository,
+  exact branch and folder first. Avoid direct edits, taking ownership or
+  removing labels. A Git-only contributor can propose a reviewed change
+  without any Project credential. See [the GitOps procedure](skills/deploy-app/SKILL.md#project-gitops).
 
 1. Create workload resources in the selected Project's backing namespace.
 2. Before creating VMs, applications, databases, Managed Clusters, storage, or
