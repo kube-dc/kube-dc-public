@@ -26,8 +26,9 @@ Project. Pass the approved image alias and a new UUID v4 as `operationId`
 to `create`. Keep the request identical when retrying. Omit
 `projectKeyUser` for named access only. To allow anyone holding the shared
 Project key to sign in as the image's cloud user, pass the selected offer's
-`cloudUser` as `projectKeyUser`. If the offer omits it, verify the login in
-the OS catalog before enabling shared access. Never guess from an alias.
+`cloudUser` as `projectKeyUser`. An offer without `cloudUser` supports named
+access only. If a shared key is required, stop and request a qualified
+image. Never guess a login from an alias.
 
 Use the following steps for a classic VM.
 
