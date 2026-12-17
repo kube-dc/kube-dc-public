@@ -19,6 +19,18 @@ separate Kubernetes API.
 - `ssh-keypair-default` and `authorized-keys-default` exist in the backing
   namespace.
 
+## Persistent VMs with Managed SSH
+
+Where the `vm_ssh` tool is available, use `list-images` for the target
+Project. Pass the approved image alias and a new UUID v4 as `operationId`
+to `create`. Keep the request identical when retrying. Omit
+`projectKeyUser` for named access only. To allow anyone holding the shared
+Project key to sign in as the image's cloud user, pass the selected offer's
+`cloudUser` as `projectKeyUser`. If the offer omits it, verify the login in
+the OS catalog before enabling shared access. Never guess from an alias.
+
+Use the following steps for a classic VM.
+
 ## 1. Select from the live catalog
 
 Use the console's **OS Images** catalog. API clients can query:
