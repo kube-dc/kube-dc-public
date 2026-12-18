@@ -25,24 +25,74 @@ enabling a GPU profile.
 
 ## Pod admission
 
-Project backing namespaces carry the `kube-dc.com/project` label. The
-`restrict-pod-security-in-projects` policy denies user-created or user-updated
-Pods that request:
+Kube-DC identifies Project backing namespaces by the `kube-dc.com/project`
+label. The `restrict-pod-security-in-projects` policy checks Pods submitted
+directly by tenants. The `restrict-pod-security-templates-in-projects`
+policy checks Pod templates in workloads such as Deployments, StatefulSets
+and Jobs.
 
-- `hostPath` volumes;
-- privileged containers or init containers;
-- `hostNetwork`;
-- `hostPID`;
-- `hostIPC`.
+Both policies reject privileged containers, including init containers, and
+tenant requests for `hostPath` volumes or the host's network, process or IPC
+namespaces (`hostNetwork`, `hostPID`, `hostIPC`). The Pod policy also rejects
+privileged ephemeral containers added for debugging.
 
-Trusted platform service-account namespaces, node identities, and
-`system:masters` are excluded because controllers such as KubeVirt and Kamaji
-must create infrastructure Pods in Project backing namespaces. Those exclusions are
-part of the platform trust boundary; they are not a user-configurable bypass.
+The policies exempt specific platform service accounts, node identities and
+administrative groups. This lets controllers such as KubeVirt create
+infrastructure Pods. The exemptions depend on the caller's identity.
+Selecting a service account in a Pod specification does not give the caller
+that identity.
 
-Users can still run ordinary Pods, Deployments, StatefulSets, Jobs, and
-DaemonSets, mount supported volume sources, and expose workloads through
-Services or Gateway routes.
+Tenants can run Pods, Deployments, StatefulSets, DaemonSets and Jobs, mount
+supported volumes and expose workloads through Services or Gateway routes.
+
+### Restrictive workload admission
+
+A Project can issue warnings or reject workloads that fail its security
+checks. With full enforcement, the following requirements apply to ordinary
+application containers, init containers and ephemeral debug containers.
+
+- Run as a non-root user with `runAsNonRoot: true`.
+- Disable privilege escalation with `allowPrivilegeEscalation: false`.
+- Drop all Linux capabilities. Only `NET_BIND_SERVICE` may be added back.
+- Use the `RuntimeDefault` seccomp profile, set on the Pod or the container.
+
+The policy requires a dedicated service account for projected Kubernetes
+API credentials. Admission evaluates requests as they reach the API server.
+An existing Pod keeps its settings even if the API would reject a
+replacement. See the [workload security example](/cloud/security-restrictions#prepare-a-workload-for-restrictive-admission).
+
+### Application runtime
+
+The Application controller runs the serving container as a non-root user,
+drops all capabilities, disables privilege escalation and uses
+`RuntimeDefault` seccomp. It disables automatic service account token mounts
+for the Pod. Build Pods and managed database processes have their own
+runtime settings.
+
+On compatible nodes, an Application can use a
+[Kubernetes user namespace](https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/).
+With `hostUsers: false`, the container's user and group IDs map to a separate
+range on the host. The Pod still shares the host kernel.
+
+### Network permissions and port security
+
+A Project can restrict network capabilities independently of the workload
+policy. This rule requires containers to drop `NET_RAW` or all capabilities
+and prevents them from adding `NET_RAW` or `NET_ADMIN`.
+
+Authorized users request a Floating IP or a Service of type `LoadBalancer`
+through the Project API. Platform controllers configure the network. The
+workload needs neither `NET_ADMIN` nor credentials for the OVN databases.
+
+In Projects with port security enabled, admission sets the
+[Kube-OVN port security](https://kubeovn.github.io/docs/v1.18.x/en/guide/port-security/)
+annotations for both the primary and Project interfaces of a dual-network
+Pod. OVN checks the source MAC and IP addresses against the addresses
+allowed on each logical port.
+
+A separate rule on the Project router can block IPv4 traffic to the
+configured OVN database addresses on TCP ports 6641 and 6642. It only
+covers traffic that passes through that router.
 
 ## Exec and attach
 
