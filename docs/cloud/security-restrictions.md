@@ -1,6 +1,9 @@
 # Security restrictions
 
-Kube-DC enforces security boundaries in every Project to protect the underlying infrastructure and ensure tenant isolation. This page explains what restrictions apply to your workloads and how to work within them.
+A Project shares the underlying hosts with other tenants. Platform policies
+limit which host resources a workload can request. Your operator may enable
+stricter checks for individual Projects. A Managed Cluster has a separate
+Kubernetes API and its own workload policies.
 
 ## Pod security
 
@@ -15,6 +18,41 @@ To prevent workloads from compromising the shared infrastructure, certain Pod co
 | **Host networking** | Exposes the node's network interfaces and bypasses network isolation | Use standard pod networking with **Services** (ClusterIP, LoadBalancer) to expose your workloads |
 | **Host PID** | Allows visibility into all processes on the node, including other tenants | Use standard process isolation. Your container sees only its own processes |
 | **Host IPC** | Shares the node's inter-process communication namespace | Use standard IPC. Containers in the same pod can already communicate through shared volumes or localhost |
+
+### Prepare a workload for restrictive admission
+
+Set the security context in the Pod template. Include every application
+container, sidecar and init container. Use an image that supports a nonzero
+UID and make its data directories writable by that UID. For example, this
+template runs a web process that listens on port 8080.
+
+```yaml
+spec:
+  template:
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web
+          image: registry.example.org/web:v1
+          ports:
+            - containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+```
+
+Replace the example image and UID with values your image supports. If the
+workload calls the Kubernetes API, use a dedicated service account with the
+permissions and token projection it needs. Test the next rollout in a
+development Project with the same policies. An existing Pod can keep running
+even when admission would reject a replacement. Check the ReplicaSet or Job
+events for a failed Pod creation.
 
 ### What you can do
 
@@ -121,6 +159,19 @@ virtctl vnc my-vm
 For your own VMs, use the console or VNC access provided by KubeVirt. For containers, use `kubectl logs` and Jobs.
 :::
 
+## Managed Cluster maintenance
+
+A management controller update can replace the API server Pods for your
+Managed Cluster. Existing watches and streaming sessions may reconnect.
+Check your cluster endpoint and worker readiness after the window. If a
+client cannot reconnect, report the cluster name, Project, time and error
+to the operator. Keep tokens, kubeconfigs and Secret values out of tickets.
+
+The Managed Cluster encryption option covers selected Kubernetes resources
+in the cluster datastore. Secrets are the default selection. Application
+volumes and database contents need their own protection. Changing a
+controller version does not enable encryption or migrate your stored data.
+
 ## Resource quotas
 
 Each project may have resource quotas that limit the total CPU, memory, and storage your workloads can consume. If you hit a quota limit, you'll see an error like:
@@ -174,7 +225,11 @@ securityContext:
   privileged: true    # ← delete this line
 ```
 
-If the application genuinely needs elevated capabilities, check if a specific Linux capability (for example, `NET_ADMIN`) is enough instead. In Project backing namespaces, run without special capabilities wherever you can.
+A Project may also reject `NET_ADMIN` and `NET_RAW`. For an external
+endpoint, request a LoadBalancer Service or attach a Floating IP to an
+eligible target. The platform programs the network. Your container can run
+with all capabilities dropped. Ask the operator to review software that
+needs to manage interfaces or routes.
 
 **"hostNetwork is not allowed in project namespaces"**
 
