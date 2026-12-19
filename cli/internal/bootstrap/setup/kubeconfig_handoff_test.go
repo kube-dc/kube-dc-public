@@ -117,6 +117,10 @@ func TestExclusiveKubeconfigHandoffRejectsExistingAndUnsafePaths(t *testing.T) {
 	if err := os.Mkdir(wide, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// A restrictive umask can turn the intended unsafe fixture into a private directory.
+	if err := os.Chmod(wide, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	handoff, err = NewExclusiveKubeconfigHandoff(c, filepath.Join(wide, "child.yaml"))
 	if err != nil {
 		t.Fatal(err)

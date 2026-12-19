@@ -51,6 +51,7 @@ const (
 	KeyAllowUnpin       = InitPrefix + "ALLOW_UNPINNED_ADOPT"
 	KeyNoS3Exposure     = InitPrefix + "NO_S3_EXPOSURE"
 	KeyNoKubeVirt       = InitPrefix + "NO_KUBEVIRT"
+	KeyVPN              = InitPrefix + "VPN"
 	// KeyNodeEgress is install-only by design: live cluster-config.env uses
 	// EXT_NET_NODE_EGRESS_ENABLED, but clone-from-sibling must never inherit this
 	// site-specific internet-gateway escape hatch.
@@ -91,6 +92,7 @@ var orchestrationKeys = map[string]bool{
 	KeyPrimaryNode: true, KeyNodeSSHHosts: true, KeyNodeSSHHostKeys: true,
 	KeyAllowDNS: true, KeyAllowNoKVM: true, KeyAllowUnpin: true, KeyNoS3Exposure: true,
 	KeyNoKubeVirt: true,
+	KeyVPN:        true,
 	KeyNodeEgress: true, KeyNodeNICs: true, KeyIngressNodes: true,
 	KeyVMStorageMode: true, KeyVMGolden: true, KeyVMGoldenBlock: true,
 	KeyManagedSSHImages: true, KeyManagedSSHRelease: true,
@@ -179,7 +181,11 @@ var denyImportExact = map[string]bool{
 	// wiring with no metering service behind it. PAYG_METERING_IMAGE is
 	// already denied as an artifact pin (isVersionKey).
 	"PAYG_ENABLED": true, "PAYG_INSTALLATION_UID": true, "PAYG_INSTALLATION_BINDING": true,
-	"PAYG_PRODUCTS_REVISION":                        true,
+	"PAYG_PRODUCTS_REVISION": true,
+	// VPN is opted into per installation (--vpn). The shared address follows
+	// THIS installation's default EIp network, and an advertised host is a
+	// name for THIS installation's address, never a sibling's.
+	VPNSharedNetworkTypeKey: true, VPNAdvertisedHostKey: true,
 	"INSTALLATION_KIND":                             true,
 	"SERVICES_INSTALLATION":                         true,
 	"KUBE_DC_UI_MANAGED_SERVICES_ALL_ORGANIZATIONS": true,
@@ -271,7 +277,7 @@ var specOrder = []string{
 	KeyGPUAllowUnassigned, KeyVGPUSecretReady,
 	KeyMode, KeyFleetMode, KeyPreset, KeyProvider, KeyProviderHost,
 	KeyGitHubOwner, KeyGitHubRepo, KeyRepo, KeySSHHost, KeySSHHostKeySHA256, KeyPrimaryNode, KeyNodeSSHHosts, KeyNodeSSHHostKeys,
-	KeyAllowDNS, KeyAllowNoKVM, KeyAllowUnpin, KeyNoS3Exposure, KeyNoKubeVirt, KeyPAYG, KeyPAYGManagedFees,
+	KeyAllowDNS, KeyAllowNoKVM, KeyAllowUnpin, KeyNoS3Exposure, KeyNoKubeVirt, KeyVPN, KeyPAYG, KeyPAYGManagedFees,
 	InitPrefix + "INSTALLATION_KIND", InitPrefix + "MANAGED_SERVICES", InitPrefix + "SERVICES_DATABASE_CLASS", InitPrefix + "SERVICES_STORAGE_BUDGET", KeyServicesEgressProbes,
 }
 
@@ -494,6 +500,7 @@ func ImportMap(o *InitOptions, src map[string]string, flagChanged func(flag stri
 	boolean(KeyAllowUnpin, "allow-unpinned-adopt", &o.AllowUnpinnedAdopt)
 	boolean(KeyNoS3Exposure, "no-s3-exposure", &o.NoS3Exposure)
 	boolean(KeyNoKubeVirt, "no-kubevirt", &o.NoKubeVirt)
+	boolean(KeyVPN, "vpn", &o.VPN)
 	boolean(KeyPAYG, "payg", &o.PAYG)
 	boolean(KeyPAYGManagedFees, "payg-managed-fees", &o.PAYGManagedFees)
 	if v, ok := src[KeyServicesEgressProbes]; ok {
@@ -812,6 +819,9 @@ func ExportMap(o *InitOptions) map[string]string {
 	}
 	if o.NoKubeVirt {
 		m[KeyNoKubeVirt] = "true"
+	}
+	if o.VPN {
+		m[KeyVPN] = "true"
 	}
 	if o.PAYG {
 		m[KeyPAYG] = "true"

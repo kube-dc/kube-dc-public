@@ -8,13 +8,80 @@ A Project is a governed workload environment on the shared platform, backed by
 one Kubernetes namespace. It cannot install the CRDs, webhooks, ClusterRoles, or additional namespaces required by Argo CD or
 Flux. Do not bootstrap either controller inside a Project.
 
-Choose one of these supported patterns:
+If your installation offers Project syncs, use the built-in workflow below. You can also use an external delivery path.
 
 | Where the controller runs | What it manages | Use when |
 |---------------------------|-----------------|----------|
 | External CI or GitOps platform | One or more Kube-DC Projects through Project-scoped credentials | You already operate a central delivery platform |
 | A Kube-DC Managed Cluster | That cluster, and optionally registered external targets | You need Argo CD or Flux inside Kube-DC |
 | Manual CI reconciliation | One Project with `kubectl diff/apply` or Helm | You need a small, auditable delivery path without another controller |
+
+## Project syncs on enabled installations
+
+Project GitOps is an opt-in alpha. The **GitOps** section appears on installations that offer it. Each sync belongs to one Project and follows one GitHub.com repository, exact branch and non-root folder. The platform operates Flux for you. You can keep several Projects in one repository.
+
+```text
+org/
+  projectA/
+    kustomization.yaml
+    app.yaml
+  projectB/
+    settings.yaml
+```
+
+The example uses the optional internal Application profile for Project A. The default profile can use an internal Service and a stateless Deployment in that directory. The example maps `org/projectA` to the payments Project and `org/projectB` to reports. Choose the destination in the console. Directory names do not route deployments. Review repository access first. GitHub App access can cover the entire repository. A branch writer can change every Project that follows that branch. Use protected branches, required reviewers and CODEOWNERS. Use separate repositories if the teams must have separate read or write access.
+
+### Connect and activate
+
+1. Open the destination Project, choose **GitOps** and **New sync**. Sign in with an account that administers the GitHub repository. The site's GitOps App must be installed on that repository. Connecting an Application is a separate operation.
+2. Select the repository, exact branch, directory and check interval. The default is five minutes. Review the source and create the paused sync. The sign-in window expires after ten minutes. If a draft already exists, choose **Connect repository** on its card.
+3. Review the commit and the inventory. Check the files in Git, including images, resource requests, labels and ports. Preview lists planned objects. Quota, admission and runtime checks can still fail during activation.
+4. Choose **Approve and activate** where execution is enabled. Later changes on that branch apply automatically. If the folder changed while you were reviewing, request a fresh preview. A newer commit outside the folder can advance the checked revision without redeploying anything.
+
+A Project admin can connect and control syncs. Developers with read access can inspect revisions and activity. A Git-only contributor needs repository access and the ordinary pull request workflow. Keep credentials, private keys and secret values out of the folder.
+
+### Declare the draft with IaC
+
+Apply this document in the target Project with a Project admin context. Replace the sample repository and namespace. Store the draft outside the reconciled directory.
+
+```yaml
+apiVersion: gitops.kube-dc.com/v1alpha1
+kind: ProjectSync
+metadata:
+  name: reports
+  namespace: acme-reports
+spec:
+  source:
+    repository: acme/iac
+    branch: main
+    path: org/projectB
+  interval: 5m
+  suspend: true
+```
+
+Preview-only installations reject activation, including through the Kubernetes API. When activation becomes available, request a new preview and review it before approving.
+
+The admin must confirm repository access in the console. Use the same source in the draft and the confirmation. To manage activation in IaC, review the checked revision and inventory, then set `spec.approvedPreview` to the exact `status.preview` fingerprint and `spec.suspend` to false in the same update. Do not have a second tool continually overwrite those fields. To move to a new source, pause first, remove the approval, edit the source and connect again.
+
+```bash
+kubectl -n acme-reports get projectsyncs.gitops.kube-dc.com reports -o yaml
+kube-dc gitops status -n acme-reports reports
+kube-dc gitops wait -n acme-reports reports --revision "$(git rev-parse HEAD)" --timeout 15m
+```
+
+Use the merge commit on the tracked branch for a revision wait. A timeout does not cancel reconciliation. Check the current commit if a later push superseded your change.
+
+### Files and recovery
+
+Use plain YAML or a local Kustomization. The initial profile accepts string ConfigMaps, restricted stateless Deployments, internal ClusterIP Services that select a Deployment from the same sync, and internal image Applications where enabled. Workload selectors are scoped to this sync. Keep them out of external selectors. The profile rejects Secrets, RBAC, direct Flux configuration, other namespaces, remote bases, symlinks, executable files, nested syncs and empty directories. Use unique names. A sync cannot take over an existing object or an Application's generated children.
+
+The source limits are 250 files and 5 MiB. The result can contain up to 100 objects, 256 KiB each and 2 MiB total. The installation can restrict enrollment further. Deployments need explicit CPU and memory requests and limits, an unprivileged pod configuration and disabled token automount.
+
+- **Reconcile** checks the branch again. **Pause** stops new writes. The last deployed resources keep running. To resume, request a new **Preview** and choose **Approve and activate**. The CLI equivalent is `kube-dc gitops resume -n acme-reports reports --preview <fingerprint>` after reviewing the new fingerprint.
+- **Revoke** withdraws the repository grant. Reconnect and review a new preview to resume.
+- Removing a file retains its deployed object. Pause and choose **Release** to remove management from a retained object. Up to 100 retained objects are tracked per sync.
+- **Disconnect** removes the sync. Cleanup is asynchronous. Check that management has ended before editing or deleting retained workloads. They keep using quota and may incur charges until you remove them separately.
+- A failed apply can leave a partial update. Inspect the resource states, correct or revert the Git commit and reconcile again. A Git revert cannot restore deleted external data. An invalid or empty tree never requests bulk deletion.
 
 ## Pattern 1: External controller to a Project
 

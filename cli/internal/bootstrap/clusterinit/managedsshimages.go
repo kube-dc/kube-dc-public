@@ -40,6 +40,7 @@ const (
 )
 
 var (
+	managedCloudUser = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 	managedReleaseID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 	managedDigest    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	managedOCIRepo   = regexp.MustCompile(`^[a-z0-9.-]+(?::[0-9]+)?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)+$`)
@@ -52,16 +53,21 @@ type managedSSHImageOptions struct {
 }
 
 type managedSSHImageRelease struct {
-	SchemaVersion int               `json:"schemaVersion"`
-	Release       string            `json:"release"`
-	Architecture  string            `json:"architecture"`
-	Images        []managedSSHImage `json:"images"`
-	raw           []byte
+	SchemaVersion int `json:"schemaVersion"`
+	Placement     *struct {
+		StorageClass  string `json:"storageClass"`
+		SnapshotClass string `json:"snapshotClass"`
+	} `json:"placement,omitempty"`
+	Release      string            `json:"release"`
+	Architecture string            `json:"architecture"`
+	Images       []managedSSHImage `json:"images"`
+	raw          []byte
 }
 
 type managedSSHImage struct {
 	Family     string `json:"family"`
 	CatalogOS  string `json:"catalogOS"`
+	CloudUser  string `json:"cloudUser,omitempty"`
 	Image      string `json:"image"`
 	VolumeMode string `json:"volumeMode"`
 	AccessMode string `json:"accessMode"`
@@ -193,6 +199,9 @@ func loadManagedSSHImageRelease(path string) (*managedSSHImageRelease, error) {
 	if r.SchemaVersion != 1 || r.Architecture != "amd64" || !managedReleaseID.MatchString(r.Release) || len(r.Images) == 0 {
 		return nil, fmt.Errorf("managed SSH images: expected a version 1 amd64 release with an identifier and images")
 	}
+	if p := r.Placement; p != nil && (len(validation.IsDNS1123Subdomain(p.StorageClass)) != 0 || len(validation.IsDNS1123Subdomain(p.SnapshotClass)) != 0) {
+		return nil, fmt.Errorf("managed SSH images: placement requires a storageClass and snapshotClass")
+	}
 	seenOS := make(map[string]bool, len(r.Images))
 	seenFamily := make(map[string]bool, len(r.Images))
 	for _, image := range r.Images {
@@ -205,6 +214,9 @@ func loadManagedSSHImageRelease(path string) (*managedSSHImageRelease, error) {
 		}
 		seenFamily[image.Family] = true
 		seenOS[image.CatalogOS] = true
+		if user := image.CloudUser; user != "" && (!managedCloudUser.MatchString(user) || user == "root" || strings.HasPrefix(user, "kdc-")) {
+			return nil, fmt.Errorf("managed SSH image %s has an invalid cloudUser", image.Family)
+		}
 		if image.BootTest != "two-clone-kvm-passed" {
 			return nil, fmt.Errorf("managed SSH image %s requires passing two-clone KVM boot qualification", image.Family)
 		}
@@ -325,6 +337,9 @@ func writeManagedSSHImages(fleetRepo, target string, opts managedSSHImageOptions
 	profile, err := targetPreparedVMStorage(fleetRepo, target)
 	if err != nil {
 		return err
+	}
+	if p := opts.release.Placement; p != nil && (p.StorageClass != profile.class || p.SnapshotClass != profile.snapshot) {
+		return fmt.Errorf("managed SSH images: release placement %s/%s differs from target %s/%s", p.StorageClass, p.SnapshotClass, profile.class, profile.snapshot)
 	}
 	if profile.external && opts.existing {
 		if err := checkCatalogFluxCEL(filepath.Join(clusterDir, "flux-system", "gotk-components.yaml")); err != nil {

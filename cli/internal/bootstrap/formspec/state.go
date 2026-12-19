@@ -687,6 +687,10 @@ func (s *State) EquivalentFlags(o *clusterinit.InitOptions) string {
 	if o.PAYG {
 		b.WriteString("  --payg \\\n")
 	}
+	// VPN has no panel row either (KUBE_DC_INIT_VPN).
+	if o.VPN {
+		b.WriteString("  --vpn \\\n")
+	}
 	add("site-components", o.SiteComponents)
 	// VM root-disk storage — only emit when non-default (local is the
 	// default; omitting the flag is equivalent). Goldens come from the CLI

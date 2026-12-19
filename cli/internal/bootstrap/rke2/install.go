@@ -35,7 +35,20 @@ import (
 )
 
 //go:embed install-server.sh
-var installServerScript []byte
+var installServerTemplate string
+
+//go:embed ovn_host_guard.py
+var hostGuard string
+
+// Ship the reviewed helper inside the same verified installer. Never execute
+// a second upload from a predictable path on the remote host.
+var installServerScript = func() []byte {
+	const marker = `raise SystemExit("use the compiled guard installer")`
+	if strings.Count(installServerTemplate, marker) != 1 || strings.Contains(hostGuard, "KDC_OVN_GUARD_EOF") || len(hostGuard) == 0 {
+		panic("invalid embedded OVN guard")
+	}
+	return []byte(strings.Replace(installServerTemplate, marker, hostGuard, 1))
+}()
 
 // remoteScriptPath is where the installer is staged on the node.
 const remoteScriptPath = "/tmp/kube-dc-rke2-install-server.sh"
@@ -43,7 +56,7 @@ const remoteScriptPath = "/tmp/kube-dc-rke2-install-server.sh"
 // defaultRKE2Version pins the RKE2 line the installer requests when the
 // operator doesn't override it. Kept in sync with the install guide +
 // the fleet script default.
-const defaultRKE2Version = "v1.35.9+rke2r1"
+const defaultRKE2Version = "v1.36.7+rke2r1"
 
 // InstallOptions parameterizes a single control-plane node install.
 type InstallOptions struct {
@@ -150,6 +163,11 @@ func buildInstallEnv(o InstallOptions) map[string]string {
 		"POD_CIDR":     o.PodCIDR,
 		"SERVICE_CIDR": o.ServiceCIDR,
 		"CLUSTER_DNS":  o.ClusterDNS,
+	}
+	for _, key := range []string{"KDC_OVN_GUARD_SERVERS", "KDC_OVN_GUARD_NODES", "KDC_OVN_GUARD_INTERFACE"} {
+		if v := os.Getenv(key); v != "" {
+			env[key] = v
+		}
 	}
 	// Forward the operator's opt-in DNS fallback: the script defaults to a clean
 	// failure that never rewrites resolv.conf, so RKE2_DNS_PUBLIC_FALLBACK=true

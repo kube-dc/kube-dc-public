@@ -55,6 +55,7 @@ const sidebars: SidebarsConfig = {
       collapsed: true,
       items: [
         'security-model',
+        'tenant-security-upgrades',
         'sso-google-auth',
         'certificates',
         'private-ca-enterprise-install',
@@ -71,6 +72,7 @@ const sidebars: SidebarsConfig = {
         'os-image-operations',
         'vm-guest-capabilities',
         'vm-storage-tiers',
+        'move-prepared-images',
         'managed-vm-ssh',
         'managed-ssh-image-flow',
         'managed-ssh-image-storage',

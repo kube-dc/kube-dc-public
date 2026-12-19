@@ -88,8 +88,13 @@ func (c *Client) IssueVMSSHCertificate(ctx context.Context, organization, projec
 
 // OpenVMSSHRelay redeems a relay ticket on the configured backend origin.
 func (c *Client) OpenVMSSHRelay(ctx context.Context, ticket string) (*websocket.Conn, error) {
+	return c.openRelayPath(ctx, vmSSHRelayPath, ticket, "VM SSH relay")
+}
+
+// openRelayPath redeems a one-use relay ticket at path on the backend origin.
+func (c *Client) openRelayPath(ctx context.Context, path, ticket, label string) (*websocket.Conn, error) {
 	if !validVMSSHRelayBearer(ticket) {
-		return nil, fmt.Errorf("invalid VM SSH relay ticket")
+		return nil, fmt.Errorf("invalid %s ticket", label)
 	}
 	origin, tlsConfig, err := c.verifiedVMSSHOrigin()
 	if err != nil {
@@ -106,7 +111,7 @@ func (c *Client) OpenVMSSHRelay(ctx context.Context, ticket string) (*websocket.
 		}
 		return socket, err
 	}
-	endpoint := url.URL{Scheme: "wss", Host: origin.Host, Path: vmSSHRelayPath}
+	endpoint := url.URL{Scheme: "wss", Host: origin.Host, Path: path}
 	// gorilla's DialContext returns non-101 responses without following redirects.
 	conn, response, err := dialer.DialContext(ctx, endpoint.String(), http.Header{"Authorization": {"Bearer " + ticket}})
 	if stopDial != nil {
@@ -115,9 +120,9 @@ func (c *Client) OpenVMSSHRelay(ctx context.Context, ticket string) (*websocket.
 	if err != nil {
 		if response != nil {
 			response.Body.Close()
-			return nil, fmt.Errorf("the backend declined the VM SSH relay (HTTP %d)", response.StatusCode)
+			return nil, fmt.Errorf("the backend declined the %s (HTTP %d)", label, response.StatusCode)
 		}
-		return nil, fmt.Errorf("open the verified VM SSH relay: %w", err)
+		return nil, fmt.Errorf("open the verified %s: %w", label, err)
 	}
 	return conn, nil
 }

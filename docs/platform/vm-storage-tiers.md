@@ -47,12 +47,13 @@ or dropping a label does not change VM behaviour.
 The RBD tiers require healthy Rook storage, a Ready `CephBlockPool`, the RBD CSI
 driver, and a snapshot controller. The installer prepares catalog candidates on
 eligible Ceph and KubeVirt installations. To prepare an existing installation,
-run `kube-dc bootstrap vm-goldens TARGET` in a Fleet checkout and review the
+run `kube-dc bootstrap --repo "$PWD" vm-goldens TARGET` in a Fleet checkout and review the
 generated changes before applying them.
 
 ### Use a qualified external CSI class
 
-Choose one prepared VM storage class per installation. Mark the chosen
+On a running installation, follow [Move prepared VM images](move-prepared-images.md).
+For a new installation, choose one prepared VM storage class. Mark the chosen
 StorageClass with `storage.kube-dc.com/prepared-images: "true"` and set its
 `storage.kube-dc.com/snapshot-class` annotation to the matching `Retain`
 VolumeSnapshotClass. Give the class a `storage.kube-dc.com/tier` label and

@@ -239,17 +239,31 @@ uses that address itself; it is not overhead:
 | Network | What holds the router's address |
 |---|---|
 | The Project's egress network | The Project's `default-gw` EIp. It is the address the Project's outbound traffic leaves from. |
-| A public network that is not the Project's egress network | The Project's first EIp on that network. Unless the network is the installation's default external network, which every Project is attached to, the Project is attached when that EIp is created and detached about ten minutes after its last public address is gone. |
+| A public network that is not the Project's egress network | The first automatically allocated LoadBalancer EIp or Fleet shared VPN EIp can use the free router address. |
 
-Every further EIp gets an address of its own. So does every Floating IP, also
-the first one: a Floating IP maps a whole address to one workload, and the
-router's address is shared with the Project's SNAT rules. A Project whose first public address is a
-Floating IP therefore takes two addresses of the public network, the router's
-and the Floating IP's; its next EIp takes the router's.
+A manually reserved EIp gets a dedicated address, including the first one on a
+public network. You can later name it in a Floating IP's `spec.eip`. Leaving
+`spec.eip` empty also allocates a dedicated address. Creating the two objects
+together gives the same result in either reconciliation order.
 
-A FIp whose `spec.eip` names an EIp that holds the router's address is
-refused, and the FIp's status conditions carry the reason. Create another EIp
-for it, or leave `spec.eip` empty.
+For a new public attachment, an automatic LoadBalancer or shared VPN needs
+two free addresses, one for the router and one left in reserve. A dedicated
+reservation or Floating IP needs three free addresses. On an attached network
+a free router port remains available to eligible Services. Unused on-demand
+attachments normally expire after about ten minutes.
+
+The manager refuses a new Floating IP on the router's own address. The router
+can answer ICMP and translate outbound traffic for other workloads. Use a
+dedicated EIp or leave `spec.eip` empty. An upgrade retains an existing legacy
+binding when the exclusive owner, VPC, OVN mapping and port match. Conflicting
+evidence stops reconciliation for operator review.
+
+On installations with `manager.cloudFIPHairpin` enabled, a pod in the same
+Project can use an unrestricted cloud Floating IP that targets an IP on the
+default Project subnet. This works with automatic addresses and named cloud
+reservations. The manager checks the reservation and the OVN allocation
+before publishing the local mapping. This feature excludes VM targets,
+public addresses, shared router addresses and client CIDR restrictions.
 
 An EIp that holds the router's address follows the router. kube-ovn gives a
 router port a new address when it builds the port again, which happens when

@@ -60,15 +60,15 @@ func TestWritePAYGManagedFees_PreparesASuspendedLayerOnce(t *testing.T) {
 	if layer != paygManagedFeesLayerYAML(true) || !strings.Contains(layer, "\n  suspend: true\n") {
 		t.Fatalf("layer:\n%s", layer)
 	}
-	if !strings.Contains(layer, "value: ${"+PAYGFeeCensusImageKey+"}") || strings.Count(layer, "- target:") != 2 {
-		t.Fatalf("the census and the renewal must run the census image:\n%s", layer)
+	if strings.Contains(layer, "CronJob") || strings.Contains(layer, "patches:") {
+		t.Fatalf("the census and the renewal run in metering; the layer patches nothing:\n%s", layer)
 	}
 	kust := readFile(t, filepath.Join(clusterDir, "kustomization.yaml"))
 	if !paygKustomizationHas([]byte(kust), paygManagedFeesLayerFileName) {
 		t.Fatalf("kustomization.yaml:\n%s", kust)
 	}
 	env := readFile(t, filepath.Join(clusterDir, "cluster-config.env"))
-	if envValue(env, paygFeeCensusSuspendKey) != "false" || envValue(env, PAYGFeeCensusImageKey) != testCensusImage {
+	if envValue(env, "PAYG_FEE_CENSUS_SUSPEND") != "" || envValue(env, PAYGFeeCensusImageKey) != testCensusImage {
 		t.Fatalf("env:\n%s", env)
 	}
 	for _, k := range paygFeeScopeKeys {
@@ -76,11 +76,13 @@ func TestWritePAYGManagedFees_PreparesASuspendedLayerOnce(t *testing.T) {
 			t.Fatalf("%s written at bootstrap", k)
 		}
 	}
-	if !strings.Contains(out.String(), "SUSPENDED") || !strings.Contains(out.String(), "-render-scope") {
+	if !strings.Contains(out.String(), "SUSPENDED") || !strings.Contains(out.String(), "-render-scope") || !strings.Contains(out.String(), paygManagedFeesComponent) {
 		t.Fatalf("output:\n%s", out.String())
 	}
-	// A re-run, and one after the operator unsuspended the layer, keep it.
-	for _, layer := range []string{paygManagedFeesLayerYAML(true), paygManagedFeesLayerYAML(false)} {
+	// A re-run, one after the operator unsuspended the layer, and one over
+	// the CronJob-era layer of an earlier CLI keep it.
+	for _, layer := range []string{paygManagedFeesLayerYAML(true), paygManagedFeesLayerYAML(false),
+		paygManagedFeesLegacyLayerYAML(true), paygManagedFeesLegacyLayerYAML(false)} {
 		if err := os.WriteFile(filepath.Join(clusterDir, paygManagedFeesLayerFileName), []byte(layer), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -207,12 +209,12 @@ func TestScaffold_PAYGManagedFees(t *testing.T) {
 			kust := readFile(t, filepath.Join(clusterDir, "kustomization.yaml"))
 			env := readFile(t, filepath.Join(clusterDir, "cluster-config.env"))
 			if !fees {
-				if !os.IsNotExist(layerErr) || strings.Contains(kust, paygManagedFeesLayerFileName) || envValue(env, paygFeeCensusSuspendKey) != "" {
+				if !os.IsNotExist(layerErr) || strings.Contains(kust, paygManagedFeesLayerFileName) {
 					t.Fatal("managed-fee wiring without --payg-managed-fees")
 				}
 				return
 			}
-			if layerErr != nil || !paygKustomizationHas([]byte(kust), paygManagedFeesLayerFileName) || envValue(env, paygFeeCensusSuspendKey) != "false" {
+			if layerErr != nil || !paygKustomizationHas([]byte(kust), paygManagedFeesLayerFileName) || envValue(env, "PAYG_FEE_CENSUS_SUSPEND") != "" {
 				t.Fatalf("managed-fee layer not prepared: %v\n%s\n%s", layerErr, kust, env)
 			}
 		})

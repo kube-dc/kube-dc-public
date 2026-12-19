@@ -608,6 +608,10 @@ func Apply(ctx context.Context, opts ApplyOptions) error {
 				return pErr
 			}
 			completePAYG = complete
+			if vErr := CheckVPNOnResume(opts.FleetRepo, opts.Plan.ClusterName, opts.Plan.VPN); vErr != nil {
+				rep.Done(StepScaffold, vErr)
+				return vErr
+			}
 			// RESUME (retry/restart): the overlay already exists from a
 			// prior apply. Rather than fail, skip re-scaffolding and
 			// continue — the Phase-2 clean-tree gate already confirmed
@@ -1481,6 +1485,9 @@ func overlayTreeCheck(clusterName string, tree ports.TreeFileReader) error {
 	if err := yaml.Unmarshal(content["kustomization.yaml"], &doc); err != nil {
 		return fmt.Errorf("%skustomization.yaml in the commit tree: %w", overlay, err)
 	}
+	if err := verifyOVNRecovery(tree, overlay, content["cluster-config.env"], content["kustomization.yaml"], doc.Resources); err != nil {
+		return err
+	}
 	for _, res := range doc.Resources {
 		if !(strings.HasSuffix(res, ".yaml") || strings.HasSuffix(res, ".yml")) || strings.Contains(res, "://") || strings.HasPrefix(res, "/") {
 			continue
@@ -1520,7 +1527,7 @@ func encryptedFilesCheck(work, clusterName string, tree ports.TreeFileReader) er
 		if err != nil || d.IsDir() {
 			return err
 		}
-		if name := d.Name(); strings.HasSuffix(name, ".enc.yaml") || strings.HasSuffix(name, ".enc.yml") {
+		if name := d.Name(); name == "ovn-issuer.offline.yaml" || strings.HasSuffix(name, ".enc.yaml") || strings.HasSuffix(name, ".enc.yml") {
 			rel, rerr := filepath.Rel(work, path)
 			if rerr != nil {
 				return rerr
@@ -1593,7 +1600,7 @@ func hostedRepoPath(remote string) (path string, hosted bool) {
 // secrets for this cluster: the age private key, the registry-depot
 // credential, and every *.enc.yaml of the cluster's overlay.
 func managedSecretPath(clusterName, path string) bool {
-	if path == "age.key" || path == registryDepotCredentialPath {
+	if path == "age.key" || path == registryDepotCredentialPath || path == "clusters/"+clusterName+"/ovn-issuer.offline.yaml" {
 		return true
 	}
 	return strings.HasPrefix(path, "clusters/"+clusterName+"/") &&

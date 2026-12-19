@@ -495,6 +495,14 @@ func TestPostProcessClusterConfig_OperatorOverrideBeatsInherited(t *testing.T) {
 // --- Scaffold orchestration ---
 
 func TestScaffold_HappyPath(t *testing.T) {
+	testScaffoldPreparedPlacement(t, false)
+}
+
+func TestScaffoldExternalPreparedPlacement(t *testing.T) {
+	testScaffoldPreparedPlacement(t, true)
+}
+
+func testScaffoldPreparedPlacement(t *testing.T, external bool) {
 	repo := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(repo, "clusters"), 0o755); err != nil {
 		t.Fatal(err)
@@ -530,6 +538,11 @@ EXT_NET_INTERFACE=CHANGEME
 			if err := os.MkdirAll(clusterDir, 0o755); err != nil {
 				return err
 			}
+			if external {
+				if err := os.WriteFile(filepath.Join(clusterDir, "cdi-os-mirror.yaml"), []byte("kind: Kustomization\n"), 0o644); err != nil {
+					return err
+				}
+			}
 			if err := os.WriteFile(filepath.Join(clusterDir, "cluster-config.env"), []byte(envBody), 0o644); err != nil {
 				return err
 			}
@@ -560,7 +573,7 @@ EXT_NET_INTERFACE=CHANGEME
 	}
 
 	var out bytes.Buffer
-	err := Scaffold(context.Background(), ScaffoldOptions{
+	options := ScaffoldOptions{
 		Plan: &Plan{
 			ClusterName: "east1",
 			Domain:      "kdc.east1.example.com",
@@ -579,7 +592,17 @@ EXT_NET_INTERFACE=CHANGEME
 		},
 		Runner: runner,
 		Out:    &out,
-	})
+	}
+	if external {
+		for k, v := range fcProfileValues() {
+			options.Sets[k] = v
+		}
+		options.VMStorage.managedSSHImages = &managedSSHImageOptions{required: true}
+		managedFile(t, repo, managedSSHImageBase+"/kustomization.yaml", []byte("resources: []\n"))
+		managedFile(t, repo, managedSSHSiteComponent+"/kustomization.yaml", []byte("resources: []\n"))
+		managedFile(t, repo, managedSSHSiteTrusted+"/kustomization.yaml", []byte("resources: []\n"))
+	}
+	err := Scaffold(context.Background(), options)
 	if err != nil {
 		t.Fatalf("Scaffold: %v\nout:\n%s", err, out.String())
 	}
@@ -624,6 +647,21 @@ EXT_NET_INTERFACE=CHANGEME
 	for _, value := range []string{"reservedPlatformEndpoints:", "203.0.113.52/32", "198.51.100.45/32"} {
 		if !strings.Contains(string(platform), value) {
 			t.Errorf("platform does not reserve %q:\n%s", value, platform)
+		}
+	}
+	if external {
+		for k, v := range fcProfileValues() {
+			if !strings.Contains(readManagedFile(t, repo, "clusters/east1/cluster-config.env"), k+"="+v) {
+				t.Fatalf("missing %s", k)
+			}
+		}
+		for _, want := range []string{"projectCatalog:", "${VM_PREPARED_STORAGE_CLASS:=rbd-vm}", "${VM_PREPARED_SNAPSHOT_CLASS:=rbd-vm-golden}"} {
+			if strings.Count(string(platform), want) != 1 {
+				t.Fatalf("placement missing %s: %s", want, platform)
+			}
+		}
+		if !strings.Contains(readManagedFile(t, repo, "clusters/east1/"+managedSSHSiteFile), "path: ./"+managedSSHSiteTrusted+"\n") {
+			t.Fatal("missing trusted site job")
 		}
 	}
 }

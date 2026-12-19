@@ -14,6 +14,7 @@ import (
 // candidate Namespace from platform/vm-ssh-managed-goldens.
 const (
 	managedSSHSiteComponent = "platform/vm-ssh-site-images"
+	managedSSHSiteTrusted   = managedSSHImageBase + "/site-images"
 	managedSSHSiteFile      = "vm-ssh-site-images.yaml"
 	managedSSHSiteCAName    = "vm-ssh-site-ca"
 )
@@ -92,7 +93,7 @@ func writeManagedSSHSiteImages(fleetRepo, target, domain string, required, priva
 		return false, err
 	}
 	registry := exists("registry-depot.yaml")
-	if err := atomicWrite(filepath.Join(clusterDir, managedSSHSiteFile), []byte(managedSSHSiteYAML(domain, registry, privateCA)), 0o644); err != nil {
+	if err := atomicWrite(filepath.Join(clusterDir, managedSSHSiteFile), []byte(managedSSHSiteYAML(domain, registry, privateCA, starterHasSiteTrust(fleetRepo))), 0o644); err != nil {
 		return false, err
 	}
 	if err := patchVMOverlayResources(clusterIndex, []string{managedSSHImagesOverlay, managedSSHSiteFile}); err != nil {
@@ -106,7 +107,17 @@ func writeManagedSSHSiteImages(fleetRepo, target, domain string, required, priva
 	return true, nil
 }
 
-func managedSSHSiteYAML(domain string, registry, privateCA bool) string {
+func starterHasSiteTrust(fleet string) bool {
+	_, err := os.Stat(filepath.Join(fleet, managedSSHSiteTrusted, "kustomization.yaml"))
+	return err == nil
+}
+
+func managedSSHSiteYAML(domain string, registry, privateCA, injected bool) string {
+	component := managedSSHSiteComponent
+	if injected {
+		component = managedSSHSiteTrusted
+		privateCA = false // No explicit CDI override. The builder checks the injected bundle.
+	}
 	var b strings.Builder
 	b.WriteString(`# Managed SSH golden images built on this installation: a daily job bakes,
 # qualifies and imports the managed SSH families and selects them for the
@@ -128,7 +139,7 @@ spec:
 	b.WriteString(`  interval: 10m
   retryInterval: 2m
   timeout: 5m
-  path: ./` + managedSSHSiteComponent + `
+  path: ./` + component + `
   prune: true
   sourceRef:
     kind: GitRepository

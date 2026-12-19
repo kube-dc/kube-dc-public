@@ -92,6 +92,8 @@ type Options struct {
 	HTTPTimeout time.Duration
 	// Now/dialer seams for tests.
 	httpClient *http.Client
+	// lookupHost resolves the advertised VPN host; nil uses the system resolver.
+	lookupHost func(ctx context.Context, host string) ([]string, error)
 	Out        io.Writer
 }
 
@@ -208,6 +210,7 @@ func Run(ctx context.Context, o Options) (Report, error) {
 	rep.Checks = append(rep.Checks, checkPublicAnchors(ctx, o))
 	rep.Checks = append(rep.Checks, checkAdmissionWebhooks(ctx, o))
 	rep.Checks = append(rep.Checks, checkCertificates(ctx, o))
+	rep.Checks = append(rep.Checks, checkVPNSharedAddress(ctx, o))
 
 	// --- Verdict ---------------------------------------------------------
 	switch {

@@ -15,6 +15,7 @@ import (
 // the same golden file (docs/prd/vm-ssh-site-images.md S7).
 // UPDATE_GOLDEN=1 rewrites site-candidates.golden.yaml.
 func TestSiteBakeCandidatesMatchTheCLI(t *testing.T) {
+	requireManagedImageSources(t)
 	testdata := filepath.Join("..", "..", "..", "..", "images", "qga-bake", "testdata")
 	recordPath := filepath.Join(testdata, "site-record.golden.json")
 	release, err := loadManagedSSHImageRelease(recordPath)
@@ -27,6 +28,9 @@ func TestSiteBakeCandidatesMatchTheCLI(t *testing.T) {
 	profile := preparedVMStorage{class: managedSSHStorageClass, snapshot: managedSSHSnapshotClass, driver: managedSSHDriver}
 	var rendered bytes.Buffer
 	for i, image := range release.Images {
+		if image.CloudUser == "" {
+			t.Fatalf("site record has no cloud user for %s", image.Family)
+		}
 		files := map[string][]byte{}
 		name := image.name(profile)
 		if err := renderManagedSSHImage(files, image, "rollout.yaml", filepath.Join(name, "import"), filepath.Join(name, "snapshot"), "./"+name, profile); err != nil {
@@ -56,7 +60,7 @@ func TestSiteBakeCandidatesMatchTheCLI(t *testing.T) {
 		Images []map[string]any `json:"images"`
 	}
 	raw, _ := os.ReadFile(recordPath)
-	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Images) != 8 {
-		t.Fatalf("expected eight families in the site record: %v", err)
+	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Images) != 10 {
+		t.Fatalf("expected ten families in the site record: %v", err)
 	}
 }

@@ -8,7 +8,7 @@
 #   Join server:   ./install-server.sh <token> <server-ip>
 #
 # Environment variables (optional):
-#   RKE2_VERSION     - RKE2 version (default: v1.35.9+rke2r1)
+#   RKE2_VERSION     - RKE2 version (default: v1.36.7+rke2r1)
 #   NODE_NAME        - Node name (default: hostname)
 #   NODE_IP          - Node IP for K8s internal traffic (default: detected)
 #   EXTERNAL_IP      - External IP for ingress (default: NODE_IP)
@@ -60,7 +60,7 @@ log_warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
 # Default configuration
-RKE2_VERSION="${RKE2_VERSION:-v1.35.9+rke2r1}"
+RKE2_VERSION="${RKE2_VERSION:-v1.36.7+rke2r1}"
 NODE_NAME="${NODE_NAME:-$(hostname)}"
 NODE_IP="${NODE_IP:-$(hostname -I | awk '{print $1}')}"
 EXTERNAL_IP="${EXTERNAL_IP:-${NODE_IP}}"
@@ -1006,6 +1006,15 @@ if grep -qE '^[^#].*[[:space:]]/[[:space:]]+ext4[[:space:]].*nobarrier' /etc/fst
 fi
 
 # Install RKE2
+# Protect the OVN database before the first RKE2 start. The operator
+# provides trusted topology, including the workers and a system-only POD_CIDR.
+if [[ -n "${KDC_OVN_GUARD_SERVERS:-}${KDC_OVN_GUARD_NODES:-}${KDC_OVN_GUARD_INTERFACE:-}" ]]; then
+    command -v python3 >/dev/null || { echo "OVN guard requires python3" >&2; exit 1; }
+    python3 -I - install --servers "${KDC_OVN_GUARD_SERVERS:?set the database host list}" --nodes "${KDC_OVN_GUARD_NODES:?set the full node list}" --interface "${KDC_OVN_GUARD_INTERFACE:?set the local management interface}" --local "$NODE_IP" --system-pods "$POD_CIDR" <<'KDC_OVN_GUARD_EOF'
+raise SystemExit("use the compiled guard installer")
+KDC_OVN_GUARD_EOF
+fi
+
 log_info "Installing RKE2 ${RKE2_VERSION}..."
 export INSTALL_RKE2_VERSION="${RKE2_VERSION}"
 export INSTALL_RKE2_TYPE="server"

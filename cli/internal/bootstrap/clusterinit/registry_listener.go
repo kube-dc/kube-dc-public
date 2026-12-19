@@ -74,14 +74,6 @@ func patchPlatformRegistryListener(lines []string, listenerSet bool) ([]string, 
 		}
 	}
 
-	patches := -1
-	for i, line := range lines {
-		if line == "  patches:" {
-			patches = i
-			break
-		}
-	}
-
 	kind, name := platformListenerTarget(listenerSet)
 	entry := []string{
 		"    " + marker,
@@ -91,6 +83,18 @@ func patchPlatformRegistryListener(lines []string, listenerSet bool) ([]string, 
 		"        namespace: envoy-gateway-system",
 	}
 	entry = append(entry, strings.Split(registryListenerPatchBody, "\n")...)
+	return appendPlatformPatch(lines, entry)
+}
+
+func appendPlatformPatch(lines, entry []string) ([]string, bool, error) {
+	patches := -1
+	for i, line := range lines {
+		if line == "  patches:" {
+			patches = i
+			break
+		}
+	}
+
 	if patches >= 0 {
 		// YAML permits a sequence at the same indentation as its key. Match
 		// the existing list indentation, and do not mistake a two-space

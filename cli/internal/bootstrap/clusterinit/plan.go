@@ -157,6 +157,11 @@ type Plan struct {
 	// omitempty keeps the hash of every plan with VMs unchanged.
 	NoKubeVirt bool `json:"noKubeVirt,omitempty"`
 
+	// VPN (--vpn) lives on the plan for the same reason: the scaffold adds the
+	// platform's VPN edge and turns VPN on from it, so apply must scaffold what
+	// was reviewed. omitempty keeps the hash of every plan without VPN unchanged.
+	VPN bool `json:"vpn,omitempty"`
+
 	// IngressNodeLabel is the label the host-bind front-door component selects on, and
 	// the label Apply applies to IngressNodes before committing the overlay. Empty
 	// means DefaultIngressNodeLabel. Recorded in the plan so the label that gets
@@ -557,6 +562,7 @@ type inputsForHash struct {
 	AllowDNSNotReady        bool                   `json:"allowDnsNotReady"`
 	AllowNoKubevirtEligible bool                   `json:"allowNoKubevirtEligible"`
 	NoKubeVirt              bool                   `json:"noKubeVirt,omitempty"`
+	VPN                     bool                   `json:"vpn,omitempty"`
 	// AllowUnpinnedAdopt IS substantive (like its Allow* siblings): it
 	// changes whether the --mode=adopt safety gate blocks or merely
 	// warns. Dry-run + apply MUST agree, or an operator could review a
@@ -756,6 +762,7 @@ func (o *InitOptions) inputsForHash() inputsForHash {
 		AllowDNSNotReady:                o.AllowDNSNotReady,
 		AllowNoKubevirtEligible:         o.AllowNoKubevirtEligible,
 		NoKubeVirt:                      o.NoKubeVirt,
+		VPN:                             o.VPN,
 		AllowUnpinnedAdopt:              o.AllowUnpinnedAdopt,
 		NoPush:                          o.NoPush,
 		SSHHost:                         o.SSHHost,
@@ -938,6 +945,7 @@ func BuildPlan(o *InitOptions, fleet FleetState) (*Plan, error) {
 		IngressAddressLayer:     planLayer,
 		IngressNodes:            planIngressNodes,
 		NoKubeVirt:              o.NoKubeVirt,
+		VPN:                     o.VPN,
 		// The label Apply will put on those nodes, recorded next to the resolved node
 		// set so the label that gets APPLIED and the label the rendered host-bind
 		// component SELECTS cannot drift apart. Empty means DefaultIngressNodeLabel.
@@ -1109,9 +1117,13 @@ func filesForOptions(o *InitOptions, fleet FleetState) []PlanFile {
 		kustDesc += " incl. " + paygLayerFileName + " + " + paygDBSecretsFileName
 		envDesc += " + PAYG_ENABLED=true, a new PAYG_INSTALLATION_UID, PAYG_PRODUCTS_REVISION"
 	}
+	if o.VPN {
+		kustDesc += " incl. " + vpnEdgeLayerFileName
+		envDesc += " + " + VPNSharedNetworkTypeKey + ", " + VPNAdvertisedHostKey
+	}
 	if o.PAYGManagedFees {
 		kustDesc += " incl. " + paygManagedFeesLayerFileName
-		envDesc += " + " + PAYGFeeCensusImageKey + ", " + paygFeeCensusSuspendKey + "=false"
+		envDesc += " + " + PAYGFeeCensusImageKey
 	}
 	files := []PlanFile{
 		{Path: "clusters/" + base + "cluster-config.env", Description: envDesc, Action: "+"},
@@ -1225,6 +1237,14 @@ func filesForOptions(o *InitOptions, fleet FleetState) []PlanFile {
 				Description: "Cloudflare API token for the cert-manager DNS-01 solver (SOPS)", Action: "+"},
 			PlanFile{Path: "clusters/" + base + "platform.yaml",
 				Description: "ClusterIssuer solver patch → Cloudflare DNS-01: " + scope, Action: "~"},
+		)
+	}
+	if o.VPN {
+		files = append(files,
+			PlanFile{Path: "clusters/" + base + vpnEdgeLayerFileName,
+				Description: "platform VPN edge: Organization platform-vpn, Project edge and the shared VPN address (dependsOn platform, prune:false)", Action: "+"},
+			PlanFile{Path: "clusters/" + base + "platform.yaml",
+				Description: "kube-dc HelmRelease patch: VPN access on, shared address in platform-vpn/edge", Action: "~"},
 		)
 	}
 	if o.PAYG {
@@ -1691,6 +1711,9 @@ func (p *Plan) Render(w io.Writer) {
 		if p.NoKubeVirt {
 			fmt.Fprintf(w, " VMs: none (platform/components/no-kubevirt; managed SSH off)\n")
 		}
+		if p.VPN {
+			fmt.Fprintf(w, " VPN access: on (shared address vpn-shared in Project platform-vpn/edge, from the default EIp network)\n")
+		}
 		fmt.Fprintf(w, " Manager nodes: %d\n", p.ManagerNodes)
 		fmt.Fprintf(w, " Managed services: %s\n", p.ManagedServicesMode)
 		if p.ManagedServicesMode == "on" {
@@ -1896,6 +1919,11 @@ func VerifyApplyPlanInput(p *Plan, o *InitOptions) error {
 		// the plan, and a silent false would install the journal and the
 		// KubeVirt render on a cluster declared without VMs.
 		return fmt.Errorf("%w: the saved plan does not review the no-kubevirt scaffold (plan %t, flag %t); run bootstrap init --dry-run again", ErrPlanInputDrift, p.NoKubeVirt, o.NoKubeVirt)
+	}
+	if o.VPN != p.VPN {
+		// The scaffold reads VPN from the plan, so compare the field itself, as
+		// for NoKubeVirt above.
+		return fmt.Errorf("%w: the saved plan does not review the VPN scaffold (plan %t, flag %t); run bootstrap init --dry-run again", ErrPlanInputDrift, p.VPN, o.VPN)
 	}
 	want, err := ComputeInputHash(o)
 	if err != nil {

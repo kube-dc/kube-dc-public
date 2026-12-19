@@ -13,23 +13,29 @@ Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 10, and Fedora 45 when your installation
 has approved the package for that OS. Ubuntu 26.04 needs at least 2 GiB of configured guest RAM for the
 restart. Setup preserves the original guest account and SSH key.
 
-On AlmaLinux 10, first let the QEMU guest agent read the SSH host key. Kube-DC
-confirms the VM's identity with it before it installs anything. As root in the
-VM:
+Kube-DC confirms the VM's identity by reading its public SSH host key through
+the QEMU guest agent. On existing AlmaLinux 10 and Fedora 45 VMs, check
+`getsebool virt_qemu_ga_read_nonsecurity_files` in the guest. If it is off,
+run the following as root. Keep SELinux enforcing.
 
 ```sh
-sed -i 's/^FILTER_RPC_ARGS="--allow-rpcs=/FILTER_RPC_ARGS="--allow-rpcs=guest-file-open,guest-file-read,guest-file-close,/' /etc/sysconfig/qemu-ga
 setsebool -P virt_qemu_ga_read_nonsecurity_files 1
+```
+
+On AlmaLinux 10, **Access** can also report that the agent blocks file
+commands. For the vendor's default allow-list, run this as root in the VM.
+
+```sh
+for rpc in guest-file-open guest-file-read guest-file-close; do
+  sed -E -i "/^FILTER_RPC_ARGS=\"--allow-rpcs=/ { /[=,]${rpc}[,\"]/! s/(--allow-rpcs=)/\\1${rpc},/; }" /etc/sysconfig/qemu-ga
+done
 systemctl restart qemu-guest-agent
 ```
 
-Run all three commands. The change stays after migration. It lets the
-platform read files in the VM through the guest agent, as it already can
-through the VM's disk. This includes the SSH host keys; SELinux still blocks
-files it marks as security files, such as `/etc/shadow`. **Access** shows this step as a
-blocker until the agent allows file reads. If the SELinux command was skipped,
-migration waits at **Preparing this VM for Managed SSH…** and continues on its
-own within a minute after you run it.
+The change persists after migration. It lets the platform read guest files
+permitted by SELinux through the agent. The three file commands leave the
+agent's command execution setting unchanged. If migration was waiting at
+**Preparing this VM for Managed SSH…**, it retries within a minute.
 
 1. Open the VM's **Access** tab and select **Enable Managed SSH**.
    If the page reports a blocker, resolve it before continuing. A missing

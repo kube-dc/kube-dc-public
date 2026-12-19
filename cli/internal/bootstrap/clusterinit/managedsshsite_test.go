@@ -207,3 +207,31 @@ func TestManagedSSHSitePrivateCAPlanForReviewedStarter(t *testing.T) {
 	o.ManagedSSHImages = "off"
 	check(false)
 }
+
+func TestManagedSSHSiteInjectedCA(t *testing.T) {
+	fleet, target := siteFleetFixture(t)
+	cluster := "clusters/" + target + "/"
+	managedFile(t, fleet, managedSSHSiteTrusted+"/kustomization.yaml", []byte("resources: []\n"))
+	managedFile(t, fleet, cluster+"cluster-config.env", []byte("DOMAIN=example.test\n"))
+	managedFile(t, fleet, cluster+"cdi-os-mirror.yaml", []byte("kind: Kustomization\n"))
+	root, _ := testCAPEM(t, true)
+	material, err := LoadTrustedCABundle(managedFile(t, t.TempDir(), "ca.pem", root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wired, err := writeManagedSSHSiteImages(fleet, target, "example.test", true, true, io.Discard)
+	if err != nil || !wired {
+		t.Fatalf("site not wired: %v", err)
+	}
+	if err := WriteTrustedCA(fleet, target, material, wired && !starterHasSiteTrust(fleet), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	body := readManagedFile(t, fleet, cluster+managedSSHSiteFile)
+	if !strings.Contains(body, "path: ./"+managedSSHSiteTrusted+"\n") || strings.Contains(body, "VM_SSH_SITE_CERT_CONFIGMAP") {
+		t.Fatalf("expected automatic CA injection: %s", body)
+	}
+	data := readManagedFile(t, fleet, cluster+trustedCAFileName)
+	if !strings.Contains(data, "name: "+trustedCAConfigMap) || strings.Contains(data, managedSSHSiteCAName) {
+		t.Fatal("the starter must write just the platform trust source")
+	}
+}

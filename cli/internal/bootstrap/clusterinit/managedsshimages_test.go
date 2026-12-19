@@ -318,3 +318,38 @@ func TestManagedSSHImageUpgradeIsAdditive(t *testing.T) {
 		t.Fatal("existing cluster wiring changed during the upgrade")
 	}
 }
+
+func TestManagedSSHImagePlacementBeforeScaffolding(t *testing.T) {
+	profile, err := preparedVMStorageFrom(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, storage, snapshot string }{
+		{"storage", "different-block", profile.snapshot},
+		{"snapshot", profile.class, "different-retain"},
+		{"matching", profile.class, profile.snapshot},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fleet, target := managedFleetFixture(t)
+			cluster := filepath.Join(fleet, "clusters", target)
+			index := readManagedFile(t, cluster, "kustomization.yaml")
+			body := string(managedReleaseFixture("release-1", strings.Repeat("a", 64)))
+			placement := fmt.Sprintf(`"placement":{"storageClass":%q,"snapshotClass":%q},`, tc.storage, tc.snapshot)
+			record := managedFile(t, fleet, "placement.json", []byte(strings.Replace(body, "{", "{"+placement, 1)))
+			err := PrepareManagedSSHImages(fleet, target, record, io.Discard)
+			_, statErr := os.Stat(filepath.Join(cluster, managedSSHImagesOverlay))
+			if tc.name == "matching" {
+				if err != nil || statErr != nil {
+					t.Fatalf("matching placement: %v, %v", err, statErr)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "differs from target") {
+				t.Fatalf("unexpected result: %v", err)
+			}
+			if !errors.Is(statErr, os.ErrNotExist) || index != readManagedFile(t, cluster, "kustomization.yaml") {
+				t.Fatal("mismatched placement modified the overlay")
+			}
+		})
+	}
+}

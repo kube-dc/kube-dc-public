@@ -12,7 +12,7 @@ func catalogSelectionLayerName(family string) string {
 }
 
 func writeCatalogBlockGoldens(fleet, target string, options catalogBlockOptions, out io.Writer) error {
-	if len(options.candidates) == 0 {
+	if len(options.candidates) == 0 && options.previous == nil {
 		return nil
 	}
 	cluster := filepath.Join(fleet, "clusters", target)
@@ -22,6 +22,14 @@ func writeCatalogBlockGoldens(fleet, target string, options catalogBlockOptions,
 		return err
 	}
 	defer unlock()
+	var updates []string
+	if options.previous != nil {
+		var err error
+		options.candidates, updates, err = resolveCatalogMove(fleet, target, *options.previous, options.profile)
+		if err != nil {
+			return err
+		}
+	}
 	layers, err := readVMStorageFluxLayers(cluster, options.profile.dependency)
 	if err != nil {
 		return err
@@ -69,15 +77,35 @@ func writeCatalogBlockGoldens(fleet, target string, options catalogBlockOptions,
 			resources = append(resources, catalogSelectionLayerName(candidate.family)+".yaml")
 		}
 	}
+	// Only the checked family pointers are mutable. A selection waits for
+	// its new snapshot, and every previous import stays in the inventory.
+	replacements := make(map[string][]byte)
+	for _, path := range updates {
+		replacements[path] = items[path]
+		delete(items, path)
+	}
 	if err := writeImmutableVMOverlay(overlay, items, resources); err != nil {
 		return err
 	}
 	if err := patchVMOverlayResources(clusterIndex, []string{catalogBlockGoldensOverlay}); err != nil {
 		return err
 	}
+	if options.previous != nil {
+		if err := wireProjectCatalogPlacement(cluster); err != nil {
+			return err
+		}
+		for _, path := range updates {
+			if err := atomicWrite(filepath.Join(overlay, path), replacements[path], 0o644); err != nil {
+				return err
+			}
+		}
+	}
 	if out != nil {
 		for _, c := range options.candidates {
 			fmt.Fprintf(out, "Prepared %s Block golden %s/%s for %s.\n", c.family, catalogBlockNamespace, c.name, target)
+			if c.selectsOther != "" {
+				fmt.Fprintf(out, "Kept the Fleet's %s Block selection of %s; it does not select %s.\n", c.family, c.selectsOther, c.name)
+			}
 		}
 	}
 	return nil
@@ -102,11 +130,18 @@ func renderCatalogBlockCandidate(target string, c catalogBlockCandidate, filenam
 		return err
 	}
 	if len(c.selectBody) != 0 {
-		if err := writeCatalogLeaf(files, c.name, "selection", "selection.yaml", c.selectBody); err != nil {
+		selectionName := catalogSelectionLayerName(c.family)
+		// A selection of this candidate lives with it and waits for its
+		// snapshot. An operator's selection of another image is keyed by family
+		// instead, so removing this candidate never removes it.
+		leaf, waitFor := c.name, []string{snapName}
+		if c.selectsOther != "" {
+			leaf, waitFor = selectionName, nil
+		}
+		if err := writeCatalogLeaf(files, leaf, "selection", "selection.yaml", c.selectBody); err != nil {
 			return err
 		}
-		selectionName := catalogSelectionLayerName(c.family)
-		selectionLayer := managedFluxLayer(selectionName, path+"/selection", []string{snapName})
+		selectionLayer := managedFluxLayer(selectionName, "./clusters/"+target+"/"+catalogBlockGoldensOverlay+"/"+leaf+"/selection", waitFor)
 		selectionLayer["spec"].(managedObject)["prune"] = true
 		selectionLayer["spec"].(managedObject)["deletionPolicy"] = "Delete"
 		selection, err := marshalManagedObjects(selectionLayer)

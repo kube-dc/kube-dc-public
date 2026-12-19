@@ -3,6 +3,7 @@ package clusterinit
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -138,6 +139,83 @@ func readPreparedFile(root *os.Root, path string) ([]byte, os.FileInfo, error) {
 	return body, info, nil
 }
 
+// Before the write guard, probe the current mask in the private review
+// directory. Its top level is outside the reviewed source and cluster trees.
+// A destination ACL can still differ, so final verification remains exact.
+func checkPublicationMode(root *os.Root, mode uint32) error {
+	name := ".mode-" + rand.Text()
+	probe, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, os.FileMode(mode))
+	if err != nil {
+		return err
+	}
+	info, statErr := probe.Stat()
+	closeErr := probe.Close()
+	if err := root.Remove(name); err != nil {
+		return err
+	}
+	if statErr != nil {
+		return statErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if uint32(info.Mode().Perm()) != mode {
+		return fmt.Errorf("file creation permissions changed since review, prepare again")
+	}
+	return nil
+}
+
+// A generator can explicitly chmod a manifest, bypassing the operator's
+// umask. Before review, use the same exclusive create as publication. Never
+// change the process umask or chmod a path supplied by a generator.
+func preparePublicationMode(root *os.Root, file *PreparedFile) (err error) {
+	name := filepath.Join(filepath.Dir(file.Path), ".prepared-"+rand.Text())
+	tmp, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, os.FileMode(file.Mode))
+	if err != nil {
+		return err
+	}
+	renamed := false
+	defer func() {
+		if !renamed {
+			if removeErr := root.Remove(name); err == nil {
+				err = removeErr
+			}
+		}
+	}()
+	info, err := tmp.Stat()
+	if err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	mode := uint32(info.Mode().Perm())
+	if mode == file.Mode {
+		return tmp.Close()
+	}
+	body, _, err := readPreparedFile(root, file.Path)
+	if err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	sum := sha256.Sum256(body)
+	if hex.EncodeToString(sum[:]) != file.SHA256 || mode&^file.Mode != 0 {
+		_ = tmp.Close()
+		return fmt.Errorf("generated manifest changed during preparation")
+	}
+	if _, err := tmp.Write(body); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := root.Rename(name, file.Path); err != nil {
+		return err
+	}
+	renamed = true
+	file.Mode = mode
+	return nil
+}
+
 // PrepareScaffold runs the existing scaffold in a new private directory. The
 // fourth script argument prevents ambient Kubernetes discovery. Host-derived
 // values must already be explicit in opts. Only local preparation writes occur.
@@ -195,8 +273,22 @@ func PrepareScaffold(ctx context.Context, opts ScaffoldOptions, directory string
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return prepared, err
 		}
-		if err := os.WriteFile(path, body, os.FileMode(file.Mode)); err != nil {
+		// This private input copy must match the checkout even when the
+		// checkout was created under a different umask.
+		input, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
 			return prepared, err
+		}
+		_, err = input.Write(body)
+		if err == nil {
+			err = input.Chmod(os.FileMode(file.Mode))
+		}
+		closeErr := input.Close()
+		if err != nil {
+			return prepared, err
+		}
+		if closeErr != nil {
+			return prepared, closeErr
 		}
 	}
 	if err := validateSource(directory); err != nil {
@@ -234,6 +326,16 @@ func PrepareScaffold(ctx context.Context, opts ScaffoldOptions, directory string
 	}
 	if len(files) == 0 {
 		return prepared, fmt.Errorf("scaffold produced no files")
+	}
+	private, err := os.OpenRoot(directory)
+	if err != nil {
+		return prepared, err
+	}
+	defer private.Close()
+	for i := range files {
+		if err := preparePublicationMode(private, &files[i]); err != nil {
+			return prepared, err
+		}
 	}
 	files = append(files, added...)
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
@@ -368,7 +470,16 @@ func PublishPreparedScaffold(ctx context.Context, p PreparedScaffold, fleet stri
 	}
 	defer root.Close()
 	contents := make([][]byte, len(p.Files))
+	checked := make(map[uint32]bool)
 	for i, file := range p.Files {
+		// Includes a new encrypted registry credential. The shared catalog
+		// lock has its own atomic replacement and permission checks.
+		if file.Path != "platform/kube-dc-services-catalog/revisions.lock" && !checked[file.Mode] {
+			if err := checkPublicationMode(root, file.Mode); err != nil {
+				return err
+			}
+			checked[file.Mode] = true
+		}
 		body, _, err := readPreparedFile(root, file.Path)
 		if err != nil {
 			return err

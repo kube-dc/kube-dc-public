@@ -616,6 +616,8 @@ SCREAMING_SNAKE_CASE per the cluster-config.env convention).`,
 		"Skip the S3 exposure layer (Certificate + HTTPRoute) — cluster-internal S3 only")
 	cmd.Flags().BoolVar(&o.NoKubeVirt, "no-kubevirt", false,
 		"VMs are out of scope for this cluster (e.g. cs/CloudSigma) — skip the KubeVirt-eligibility (KVM) preflight, select platform/components/no-kubevirt and leave managed SSH out")
+	cmd.Flags().BoolVar(&o.VPN, "vpn", false,
+		"Turn VPN access on for this NEW installation (default off): scaffolds the platform's VPN edge (internal Organization platform-vpn, Project edge and the shared VPN address, an EIp from the default EIp network) and enables VPN in the kube-dc HelmRelease. Needs --installation-kind=kube-dc with VMs (not --no-kubevirt). Optional: --set VPN_ADVERTISED_HOST=<name> for a host name in Shared profiles. See docs/platform/vpn.md")
 	cmd.Flags().StringVar(&o.InstallationKind, "installation-kind", "",
 		"Installation kind (required: kube-dc or cloudsigma); determines managed-services qualification")
 	cmd.Flags().StringVar(&o.ManagedServicesMode, "managed-services", defaults.ManagedServicesMode,
@@ -2814,6 +2816,9 @@ func resolveStarterRef(override string) string {
 	}
 	if version == "" || version == "dev" {
 		return "oci://ghcr.io/kube-dc/fleet-starter:latest"
+	}
+	if starterBundleDigest != "" {
+		return "oci://ghcr.io/kube-dc/fleet-starter@" + starterBundleDigest
 	}
 	v := starterBundleVersion
 	if v == "" {

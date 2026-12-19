@@ -206,6 +206,11 @@ type InitOptions struct {
 	// without the managed SSH journal (SCAFFOLD_NO_KUBEVIRT, see
 	// noKubeVirtScaffold).
 	NoKubeVirt bool
+	// VPN turns VPN access on for a new installation: the scaffold adds the
+	// platform's edge Project with the shared VPN address and enables VPN in
+	// the kube-dc HelmRelease (SCAFFOLD_VPN, see vpnScaffold). Refused with
+	// NoKubeVirt and for an installation kind other than kube-dc.
+	VPN bool
 
 	// Greenfield managed services are a reviewed installer choice. Empty fields
 	// are tolerated by older internal callers until the CLI input gate resolves
@@ -750,6 +755,7 @@ func (o *InitOptions) ValidateFields() error {
 	errs = append(errs, validateGPU(o)...)
 	errs = append(errs, validateAddons(o.Addons)...)
 	errs = append(errs, validatePAYG(o)...)
+	errs = append(errs, validateVPN(o)...)
 	errs = append(errs, validatePAYGManagedFees(o)...)
 	errs = append(errs, validateNodeNICs(o.NodeNICs)...)
 	errs = append(errs, validateNodeSSHHosts(o.PrimaryNode, o.NodeSSHHosts)...)

@@ -122,6 +122,9 @@ func checkPAYGDBSecret(body []byte) error {
 // does). Any addition — a postBuild.substitute, a second substituteFrom, a
 // changed path — could override the installation identity or the metering
 // image that cluster-config.env pins, so there is nothing to customise here.
+// The one exception is spec.components: the installation profile has
+// operators add platform/payg components (./components/<name>) as they turn
+// on sources, and a component is a reviewed part of the shared bundle.
 func checkPAYGLayer(body []byte) error {
 	var got, want any
 	if err := decodeSingleYAMLDoc(body, &got); err != nil {
@@ -130,9 +133,45 @@ func checkPAYGLayer(body []byte) error {
 	if err := yaml.Unmarshal([]byte(paygLayerYAML), &want); err != nil {
 		return fmt.Errorf("render the expected layer: %w", err)
 	}
-	if !reflect.DeepEqual(got, want) {
-		return errors.New("it differs from the layer the CLI renders (no postBuild.substitute, exactly one substituteFrom — ConfigMap cluster-config — and no other changes); restore it with `kube-dc bootstrap init --payg` output or by hand from platform/payg/README.md")
+	if err := stripPAYGComponents(got); err != nil {
+		return err
 	}
+	if !reflect.DeepEqual(got, want) {
+		return errors.New("it differs from the layer the CLI renders (no postBuild.substitute, exactly one substituteFrom — ConfigMap cluster-config — and no other changes than ./components/<name> entries in spec.components); restore it with `kube-dc bootstrap init --payg` output or by hand from platform/payg/README.md")
+	}
+	return nil
+}
+
+// paygComponentRegex is a platform/payg component, relative to ./platform/payg.
+var paygComponentRegex = regexp.MustCompile(`^\./components/[a-z0-9][a-z0-9-]*$`)
+
+// stripPAYGComponents removes a spec.components list of platform/payg
+// components from a parsed layer, so the rest compares exactly. Any other
+// entry is refused.
+func stripPAYGComponents(doc any) error {
+	root, ok := doc.(map[string]any)
+	if !ok {
+		return nil
+	}
+	spec, ok := root["spec"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	raw, present := spec["components"]
+	if !present {
+		return nil
+	}
+	list, ok := raw.([]any)
+	if !ok {
+		return errors.New("spec.components is not a list")
+	}
+	for _, entry := range list {
+		name, ok := entry.(string)
+		if !ok || !paygComponentRegex.MatchString(name) {
+			return fmt.Errorf("spec.components entry %v is not a platform/payg component (./components/<name>)", entry)
+		}
+	}
+	delete(spec, "components")
 	return nil
 }
 

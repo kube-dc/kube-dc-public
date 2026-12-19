@@ -1268,32 +1268,37 @@ func TestApply_Isolated_ResumeRefusesKeyInUnpublishedHistory(t *testing.T) {
 // A decrypted credential was committed locally and re-encrypted in a later
 // commit: the tip is fine, but the push would publish the earlier version.
 func TestApply_Isolated_ResumeRefusesPlaintextInUnpublishedHistory(t *testing.T) {
-	const enc = "ENC[AES256_GCM,data:x,iv:y,tag:z,type:str]"
-	repo := committedFleet(t)
-	first := east1ApplyOpts(t, repo, applyRunner(t, repo), plainGit{realGit()})
-	first.NoPush = true
-	if err := Apply(context.Background(), first); err != nil {
-		t.Fatalf("run 1 (--no-push): %v", err)
+	for _, file := range []string{"wildcard-tls-secrets.enc.yaml", "ovn-issuer.offline.yaml"} {
+		t.Run(file, func(t *testing.T) {
+			const enc = "ENC[AES256_GCM,data:x,iv:y,tag:z,type:str]"
+			repo := committedFleet(t)
+			first := east1ApplyOpts(t, repo, applyRunner(t, repo), plainGit{realGit()})
+			first.NoPush = true
+			if err := Apply(context.Background(), first); err != nil {
+				t.Fatalf("run 1 (--no-push): %v", err)
+			}
+			p := filepath.Join(repo, "clusters", "east1", file)
+			for _, version := range []string{
+				"kind: Secret\nstringData:\n  tls.key: -----BEGIN PRIVATE KEY-----\n",
+				"kind: Secret\nstringData:\n  tls.key: " + enc + "\nsops:\n  mac: " + enc + "\n",
+			} {
+				if err := os.WriteFile(p, []byte(version), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				runGit(t, repo, "add", "clusters/east1/"+file)
+				runGit(t, repo, "commit", "-q", "-m", "tls secret")
+			}
+			bare := bareOrigin(t, repo)
+			err := Apply(context.Background(), east1ApplyOpts(t, repo, applyRunner(t, repo), plainGit{realGit()}))
+			if err == nil || !strings.Contains(err.Error(), file) || !strings.Contains(err.Error(), "nothing was pushed") {
+				t.Fatalf("want a refusal naming the file before the push, got %v", err)
+			}
+			if revParse(t, bare, "main") != "" {
+				t.Fatal("history containing the decrypted secret was pushed")
+			}
+		})
 	}
-	p := filepath.Join(repo, "clusters", "east1", "wildcard-tls-secrets.enc.yaml")
-	for _, version := range []string{
-		"kind: Secret\nstringData:\n  tls.key: -----BEGIN PRIVATE KEY-----\n",
-		"kind: Secret\nstringData:\n  tls.key: " + enc + "\nsops:\n  mac: " + enc + "\n",
-	} {
-		if err := os.WriteFile(p, []byte(version), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		runGit(t, repo, "add", "clusters/east1/wildcard-tls-secrets.enc.yaml")
-		runGit(t, repo, "commit", "-q", "-m", "tls secret")
-	}
-	bare := bareOrigin(t, repo)
-	err := Apply(context.Background(), east1ApplyOpts(t, repo, applyRunner(t, repo), plainGit{realGit()}))
-	if err == nil || !strings.Contains(err.Error(), "wildcard-tls-secrets.enc.yaml") || !strings.Contains(err.Error(), "nothing was pushed") {
-		t.Fatalf("want a refusal naming the file before the push, got %v", err)
-	}
-	if revParse(t, bare, "main") != "" {
-		t.Fatal("history containing the decrypted secret was pushed")
-	}
+
 }
 
 // A fresh install publishes fully encrypted secrets and passes the scan; the

@@ -3,7 +3,7 @@ COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 DATE ?= $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 
-.PHONY: build install clean test test-ssh-e2e test-ssh-harness test-all release-snapshot engine-protocol
+.PHONY: build install clean test test-ssh-e2e test-ssh-harness test-openbao-policy test-all release-snapshot engine-protocol
 
 build:
 	@echo "Building kube-dc $(VERSION)..."
@@ -41,8 +41,17 @@ test-ssh-harness:
 engine-protocol:
 	KUBE_DC_UPDATE_ENGINE_PROTOCOL=1 go test ./internal/engine/protocol/schemagen -run TestGeneratedFilesAreCurrent -count=1
 
+# The controller policy's effective capabilities in a real OpenBao dev server
+# (internal/bootstrap/openbao/policy_vmssh_test.go): OpenBao applies only the
+# most specific matching rule, so a new exact path can take rights away from
+# a glob. A plain `make test` skips it without a bao binary; this target
+# fails instead. Needs OpenBao 2.x as `bao` in PATH.
+test-openbao-policy:
+	@command -v bao >/dev/null 2>&1 || { echo "test-openbao-policy needs the OpenBao binary as bao in PATH (https://openbao.org/downloads)" >&2; exit 1; }
+	KUBE_DC_REQUIRE_BAO=1 go test ./internal/bootstrap/openbao -run '^TestEmbeddedHCL_' -count=1
+
 # Everything a change to this module should pass before review.
-test-all: test test-ssh-e2e
+test-all: test test-ssh-e2e test-openbao-policy
 
 # Build for all platforms locally (requires goreleaser)
 release-snapshot:

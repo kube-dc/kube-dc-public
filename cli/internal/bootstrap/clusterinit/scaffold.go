@@ -399,6 +399,11 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 			return err
 		}
 	}
+	if opts.Plan.VPN {
+		if err := vpnScaffold(opts.FleetRepo, scaffoldEnv); err != nil {
+			return err
+		}
+	}
 	if rabbitPins := resolvedRabbitMQPins(opts.Plan.InheritedDefaults, opts.Sets); len(rabbitPins) > 0 {
 		encoded, err := json.Marshal(rabbitPins)
 		if err != nil {
@@ -606,6 +611,12 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 		}
 	}
 
+	if spec := opts.VMStorage.managedSSHImages; spec != nil && (managedSSHSite || spec.release != nil) {
+		if err := wireProjectCatalogPlacement(clusterDir); err != nil {
+			return fmt.Errorf("scaffold: %w", err)
+		}
+	}
+
 	// (9d) Per-tenant metrics write path (cortex-tenant + alloy-metrics).
 	// Default-on wherever Mimir is present (any non-disabled object-storage
 	// mode), so a fresh cluster's tenant Grafana Orgs show metrics, not just
@@ -657,7 +668,7 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 
 	// (12) private-CA trust — one public ConfigMap consumed by manager +
 	// backend; manager propagates the same bundle to OIDC and OpenBao.
-	if err := WriteTrustedCA(opts.FleetRepo, opts.Plan.ClusterName, opts.TrustedCA, managedSSHSite, out); err != nil {
+	if err := WriteTrustedCA(opts.FleetRepo, opts.Plan.ClusterName, opts.TrustedCA, managedSSHSite && !starterHasSiteTrust(opts.FleetRepo), out); err != nil {
 		return fmt.Errorf("scaffold: %w", err)
 	}
 
@@ -726,6 +737,22 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 			return fmt.Errorf("scaffold: services catalog revision gate: %w: %s", err, strings.TrimSpace(string(output)))
 		}
 		fmt.Fprintln(out, "[scaffold] suspended managed-services catalog revisions recorded")
+	}
+
+	// Only the new Starter selects this path. Never rotate existing Fleet credentials.
+	if releasePins["OVN_TRANSPORT_ENABLED"] == "true" {
+		cmd := exec.CommandContext(ctx, "python3", "-B", "scripts/provision_ovn.py", opts.Plan.ClusterName)
+		cmd.Dir = opts.FleetRepo
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("scaffold: provision OVN TLS with the matching Starter, control plane addresses and SOPS recipients: %w", err)
+		}
+		for _, name := range []string{"ovn-native.enc.yaml", "ovn-manager.enc.yaml", "ovn-issuer.offline.yaml"} {
+			if err := verifySOPSEncrypted(filepath.Join(clusterDir, name)); err != nil {
+				return err
+			}
+		}
+		fmt.Fprintln(out, "[scaffold] OVN credentials encrypted. Back up the issuer identity offline before Flux bootstrap. By default the key is in $XDG_STATE_HOME/kube-dc/ovn-issuer (fallback ~/.local/state/kube-dc/ovn-issuer) unless KDC_OVN_ISSUER_RECIPIENT is supplied. Never import it into Flux.")
+		fmt.Fprintf(out, "[scaffold] Before admitting tenants, run scripts/ovn_host_guard.py check and install on each OVN server with --site clusters/%s/cluster-config.env, --nodes, --local and --interface. See scripts/SECURITY-UPGRADE.md.\n", opts.Plan.ClusterName)
 	}
 
 	fmt.Fprintf(out, "[scaffold] cluster overlay created at %s\n", clusterDir)
@@ -934,6 +961,9 @@ func postProcessClusterConfig(path string, plan *Plan, sets map[string]string, n
 	sort.Strings(keys)
 	for _, k := range keys {
 		env.Set(k, merged[k])
+	}
+	if plan.VPN {
+		setVPNSharedNetworkType(env, sets)
 	}
 
 	// OVN_DB_IPS is not an independent topology input: it is the same

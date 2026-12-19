@@ -31,6 +31,19 @@ func TestApply_Isolated_RealFleetScripts(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGit(t, repo, "init", "-q", "-b", "main")
+	// An exported Starter intentionally omits installation keys and SOPS
+	// recipients. Reproduce the private installation setup before Apply.
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", dir)
+	t.Setenv("KDC_OVN_ISSUER_RECIPIENT", "")
+	t.Setenv("SOPS_AGE_KEY", "")
+	key := filepath.Join(dir, "age.key")
+	pub := newAgeKey(t, key)
+	t.Setenv("SOPS_AGE_KEY_FILE", key)
+	if err := os.WriteFile(filepath.Join(repo, ".sops.yaml"), []byte(strings.Replace(StarterSOPSConfig, "age: ''", "age: '"+pub+"'", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "-f", ".sops.yaml")
 	runGit(t, repo, "add", "-A")
 	runGit(t, repo, "commit", "-q", "-m", "starter")
 	pre := revParse(t, repo, "HEAD")

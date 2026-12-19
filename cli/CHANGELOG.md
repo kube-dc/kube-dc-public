@@ -1,6 +1,38 @@
 # kube-dc CLI changelog
 
-## Unreleased
+## v0.9.40-rc2
+
+This prerelease pairs the CLI with the `v0.9.40-rc2` Fleet starter.
+
+### Connect to a managed VM
+
+When **Connect** offers **CLI certificate**, select your Project context and
+run `kube-dc ssh vm PROJECT_NAME/VM_NAME --relay`. The command uses OpenSSH,
+requests a short-lived certificate for your identity and verifies the VM's
+enrolled host key. If your installation uses a private certificate authority,
+pass `--backend-ca-cert PATH_TO_CA_BUNDLE` with the CA bundle from your operator.
+
+### Choose VM installation settings
+
+- `kube-dc bootstrap init` still supports the `shared-rbd` storage mode
+  and `--vm-golden` selections for Filesystem images.
+- Use `--vm-storage-mode=auto` for storage detection. Use
+  `--vm-storage-mode=shared-rbd-live-migration` when you require prepared
+  Block storage. Repeat `--vm-golden-block FAMILY` to select individual
+  prepared images.
+- The default for `--managed-ssh-images` is `auto`. Run
+  `kube-dc bootstrap init --help` for the available modes. Use
+  `--managed-ssh-images=off` to skip this step during installation.
+
+### Upgrading from an older CLI
+
+As in v0.9.32, the CLI includes `kube-dc app` commands on installations
+that offer Applications. The old `kube-dc db` and
+`kube-dc bootstrap keycloak managed-ssh` commands are absent. Review scripts
+that call them. With `bootstrap init --no-kubevirt`, the generated cluster
+configuration excludes KubeVirt.
+
+## v0.9.32
 
 - New `kube-dc app` commands operate the Applications (`apps.kube-dc.com/v1alpha1`) of a Project, on a platform that serves the Application API. They work in the current context's Project, or the one given with `-n`:
   - `app list` shows the Project's Applications (not their previews); `-o json` prints `[]` for none. On an installation that does not run Applications, `app list` and the commands that take an app name say so and point to plain manifests and your own GitHub Actions workflow, instead of reporting the app as missing. `app status <app>` gives one app's state in plain words (conditions, address, release, latest build). Both, and `app builds`, take `-o table|json|yaml`.

@@ -2183,6 +2183,20 @@ func TestApplyInitPrefill_SecretNameKeysAndCredential(t *testing.T) {
 	}
 }
 
+func TestResolvePinnedCandidate(t *testing.T) {
+	saved, digest := version, starterBundleDigest
+	defer func() { version, starterBundleDigest = saved, digest }()
+	version = "0.9.37-rc.1"
+	starterBundleDigest = "sha256:" + strings.Repeat("a", 64)
+	if got := resolveStarterRef(""); got != "oci://ghcr.io/kube-dc/fleet-starter@"+starterBundleDigest {
+		t.Fatalf("unpaired candidate: %q", got)
+	}
+	const mirror = "oci://registry.example.test/mirror:rc"
+	if got := resolveStarterRef(mirror); got != mirror {
+		t.Fatalf("mirror override ignored: %q", got)
+	}
+}
+
 func TestResolveStarterRef(t *testing.T) {
 	saved, savedBundle := version, starterBundleVersion
 	defer func() { version, starterBundleVersion = saved, savedBundle }()

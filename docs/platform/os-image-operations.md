@@ -210,6 +210,108 @@ While a bake is running, the console is the only honest progress signal;
 `setup` / `firmware` / `bootprompt` so you can tell "installing" from "wedged in the edk2
 boot manager" without reading it yourself.
 
+### Windows Server 2022 and 2025
+
+The same procedure bakes **Windows Server 2022 or 2025 Standard (Desktop Experience)**
+from Microsoft's public evaluation ISO: a 180-day evaluation with no product key, which
+the tenant converts and activates with their own licence. Every installation bakes its
+own copy from Microsoft's media, or replicates one it is entitled to (see
+[Bring it to a cluster](#bring-windows-server-to-a-cluster)). One script runs the
+whole bake for either release; it drives these files:
+
+```
+script    every step below, in order                       hack/windows/automated/bake-server.sh
+assets    bake assets ISO, built once per assets change    images/windows-bake-assets/build-iso.sh
+remaster  no-prompt ISO                                    hack/windows/automated/remaster-noprompt-iso-server.yaml
+answer    unattended Setup, index 2, 2k22/2k25 drivers     hack/windows/automated/autounattend-server.xml
+bake      build VM, its DataVolumes and the assets ISO     hack/windows/automated/build-vm-server.yaml
+seal      the disk proves the bake sealed                  hack/windows/automated/verify-seal.sh
+export    compressed qcow2 -> image bucket                 hack/windows/automated/export-golden-server.yaml
+gate      clone, SSH and RDP checks in a Project           hack/windows/automated/validate-clone.sh
+```
+
+Differences from Windows 11:
+
+- No TPM, no SMM, EFI without Secure Boot. Windows Server needs none of them, so the
+  answer file has no `LabConfig` bypass.
+- Image index `2` (Standard, Desktop Experience) in both evaluation ISOs, and the
+  release's virtio driver folders (`2k22` or `2k25`; the bake picks them from the
+  running build). Besides the drivers Setup loads, the bake stages vioscsi (disks
+  attached to a running VM sit on virtio-SCSI), fwcfg, viogpudo, pvpanic and vioinput.
+- A 40 GiB build disk. A clone grows C: to the size the tenant picks.
+- The manifests take the release year, the storage class, the bucket URL and the
+  assets key through `envsubst`, so one set bakes either release on any fast class.
+  Object names (`ws2022-*`, `ws2025-*`) and bucket keys (`windows/server-<year>/`)
+  follow the year, so the two bakes do not share state.
+- Server 2025 ships OpenSSH with a firewall rule limited to the Private profile and
+  bound to the in-box `sshd`; Server 2022 ships no OpenSSH. `install-openssh-offline.ps1`
+  installs Win32-OpenSSH on both and opens port 22 on all profiles, because a VM NIC is
+  Public, for the service it installs.
+- A first-boot hook in `SetupComplete.cmd` disables the built-in Administrator
+  (generalize leaves it blank and must-change) and sets the SAN policy to OnlineAll.
+- The scheduled task `kube-dc disks` (startup and every minute) brings attached disks
+  online, formats a disk as NTFS only when its first and last MiB are zero, and extends
+  the last volume of a disk that grew.
+- KubeVirt alone sets the `kube-dc` password, from the `<vm>-console-credentials`
+  Secret. cloudbase-init runs no `SetUserPasswordPlugin`, and the bake patches its
+  cloud-config `users` handler so it leaves an existing account's password alone.
+  Either would otherwise replace the tenant's password with a random one seconds after
+  KubeVirt set it.
+- `build-iso.sh` packs `bootstrap.ps1` and the checksummed cloudbase-init and
+  Win32-OpenSSH installers into an ISO in the image bucket, attached as a CD. A script
+  change needs no container image push.
+
+#### Bake it
+
+The cluster needs KubeVirt, CDI, the `cdi-os-images` bucket (Secret and ConfigMap in
+`kube-dc`), a fast storage class with Filesystem volumes and about 120 GiB free on it
+during the bake, and outbound HTTPS to Microsoft and fedorapeople.org. The machine that
+runs the script needs `kubectl` with cluster-admin, `envsubst`, `curl`, `sha256sum` and
+`xorriso`.
+
+```bash
+hack/windows/automated/bake-server.sh --version 2022 --storage-class <fast-class> --cleanup
+hack/windows/automated/bake-server.sh --version 2025 --storage-class <fast-class> --cleanup
+```
+
+The script stages the evaluation ISO and virtio-win 0.1.302 in the bucket when they are
+missing, each checked against a pinned SHA-256. When Microsoft publishes a new ISO
+revision, the media step fails on the digest: review the new ISO, then rerun with
+`WS_ISO_SHA256=<digest>`. A bake takes 30 to 60 minutes and the export about 20.
+The script follows the guest's `C:\bootstrap.log` and stops at a `FATAL` line, leaving
+the build VM running for inspection. Rerun with `--replace` to start over. It ends by
+printing the DataVolume and VolumeSnapshot pair for the release with its checksum.
+
+The catalog families are `windows-server-2022` and `windows-server-2025`: prepared
+image only, 2 vCPU, 8 GiB and a 45 GB disk minimum.
+
+#### Bring Windows Server to a cluster
+
+The steps are the same for both releases; `<year>` is 2022 or 2025.
+
+1. **Get the release into the cluster's bucket.** Either bake it there with
+   `bake-server.sh`, or copy a release you are entitled to with
+   `replicate-golden.yaml` (source URL, key and SHA-256 from the exporting cluster's
+   `EXPORT_OK` line). Do not point a cluster at another cluster's bucket.
+2. **Import it.** Commit the pair the script printed to the cluster's Fleet: the
+   DataVolume in `golden-images-block` on the RWX Block class and the VolumeSnapshot on
+   the retained snapshot class, both labelled `kube-dc.com/golden-os:
+   windows-server-<year>` and `kube-dc.com/golden-mode: Block`. Use a URL the CDI importer
+   can reach. Keep the `checksum`.
+3. **Gate a clone.** Publish the candidate into a disposable Project the way the
+   seeder does (see [Gating](#gating)) and run
+   `GATE_PROFILE=server EXPECTED_VOLUME_MODE=Block MEM=8Gi validate-clone.sh <ns> <snapshot> 60`,
+   or create a VM in the console and check a remote desktop logon with the typed
+   password, SSH, and an attached disk.
+4. **Select it as a canary.** Create the `GoldenImageSelection`
+   `windows-server-<year>-block` (family `windows-server-<year>`, mode `Block`,
+   `snapshotName` of the new snapshot) with `kube-dc.com/catalog-project-namespace` set
+   to one Project. Check the catalog there, then remove the annotation to serve every
+   Project. The manager re-seeds Projects on its next sync, about every 15 minutes.
+5. **Roll forward and back.** For a new release, add a new pair beside the current one,
+   gate it, then change `snapshotName`. Keep the previous pair until no clone depends
+   on it.
+
 ## Distribution
 
 Measured: a sealed Windows golden holds ~7.7 GiB of real data on a 62.6 GiB virtual disk
@@ -323,13 +425,26 @@ and `releaseDigest` together in a separate commit. Keep the previous import and
 snapshot so you can restore the previous pair to roll back.
 
 For a Block canary, set `kube-dc.com/catalog-project-namespace` on the
-selection to the exact Project namespace. Open **Create virtual machine** in
+selection to the exact Project namespace. In that Project it overrides the
+family's unscoped selection; other Projects keep the unscoped one. Open **Create virtual machine** in
 that Project and confirm the prepared image defaults to Block/RWX. Verify
 the catalog in a second Project before removing the annotation to expand the
 rollout.
 
+**`releaseDigest` is optional and never blocks seeding.** Platform administrators own
+these images; the digest is a record of what was imported. A Block snapshot built by
+the managed image pipeline carries matching release metadata
+(`kube-dc.com/golden-candidate-family`, `kube-dc.com/golden-release-digest`, a
+retained snapshot of the original import), and Projects get a versioned release
+mirror of it. Any other snapshot named by the selection, such as one you imported
+and labelled with `kube-dc.com/golden-os`, is seeded as a regular golden. The manager
+logs once why the digest was not used. Seeding needs only a ready snapshot in the
+selected volume mode on the prepared-image CSI driver; the snapshot class may be any
+class of that driver.
+
 **It fails closed.** A family whose selection names a missing or unready snapshot is
-**skipped**, not served from a sibling. Skipping is safe, because projects already
+**skipped**, not served from a sibling; for a Block selection the manager reports a missing
+or deleting snapshot on every Project sync. Skipping is safe, because projects already
 seeded keep the copy they have. Falling back is the silent wrong-image seeding the type
 exists to prevent. Two selections naming different snapshots for one family are
 reported and the family held, never resolved by guessing.

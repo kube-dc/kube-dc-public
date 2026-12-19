@@ -83,7 +83,11 @@ import (
 //     /config/ca and its /roles/managed-user; the root auth, sys and
 //     identity configuration and roles are denied, which the `+/+/...`
 //     rules (generations 5 and 7) would otherwise match (2026-11-29).
-const PolicyGeneration = 7
+//   - Generation 8: the manager provisions each Organization's VPN CA, the
+//     pki mount kube-dc-vpn-ca (named, so the SSH CA's roles and issue
+//     paths stay closed): root generation, roles device and server, and
+//     issue/server; never sign/ (2026-12-11).
+const PolicyGeneration = 8
 
 // AnnotationPolicyGeneration stores the last-stamped generation
 // number on svc/openbao. Distinct from AnnotationControllerAuthInstalled

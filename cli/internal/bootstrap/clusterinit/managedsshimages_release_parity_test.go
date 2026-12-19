@@ -13,11 +13,23 @@ import (
 	yamlmarshal "sigs.k8s.io/yaml"
 )
 
+// Only the platform repository contains the private image builders. Once
+// present, every missing or unreadable fixture is a test failure.
+func requireManagedImageSources(t *testing.T) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join("..", "..", "..", "..", "images")); os.IsNotExist(err) {
+		t.Skip("private image sources are outside the public CLI mirror")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The manager's Project image catalog parses the same release files with
 // internal/vmssh ParseManagedRootRelease (TestParseManagedRootRelease* in the
 // root module). Both modules check the published release and the same
 // invalid variants, so the installer and the manager accept the same files.
 func TestManagedSSHReleaseParityWithTheManager(t *testing.T) {
+	requireManagedImageSources(t)
 	releases, err := filepath.Glob(filepath.Join("..", "..", "..", "..", "images", "vm-ssh", "releases", "managed-ssh-*.json"))
 	if err != nil || len(releases) == 0 {
 		t.Fatalf("no published releases: %v", err)
@@ -33,11 +45,21 @@ func TestManagedSSHReleaseParityWithTheManager(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(map[string]any){
-		"duplicate family": func(doc map[string]any) { releaseImageAt(doc, 1)["family"] = releaseImageAt(doc, 0)["family"] },
-		"duplicate os":     func(doc map[string]any) { releaseImageAt(doc, 1)["catalogOS"] = releaseImageAt(doc, 0)["catalogOS"] },
-		"release id":       func(doc map[string]any) { delete(doc, "release") },
-		"boot test":        func(doc map[string]any) { releaseImageAt(doc, 0)["bootTest"] = "skipped" },
-		"filesystem":       func(doc map[string]any) { releaseImageAt(doc, 0)["volumeMode"] = "Filesystem" },
+		"root login":             func(doc map[string]any) { releaseImageAt(doc, 1)["cloudUser"] = "root" },
+		"managed login":          func(doc map[string]any) { releaseImageAt(doc, 1)["cloudUser"] = "kdc-vm-1" },
+		"invalid login":          func(doc map[string]any) { releaseImageAt(doc, 1)["cloudUser"] = "admin,root" },
+		"duplicate family":       func(doc map[string]any) { releaseImageAt(doc, 1)["family"] = releaseImageAt(doc, 0)["family"] },
+		"duplicate os":           func(doc map[string]any) { releaseImageAt(doc, 1)["catalogOS"] = releaseImageAt(doc, 0)["catalogOS"] },
+		"release id":             func(doc map[string]any) { delete(doc, "release") },
+		"boot test":              func(doc map[string]any) { releaseImageAt(doc, 0)["bootTest"] = "skipped" },
+		"filesystem":             func(doc map[string]any) { releaseImageAt(doc, 0)["volumeMode"] = "Filesystem" },
+		"missing snapshot class": func(doc map[string]any) { doc["placement"] = map[string]string{"storageClass": "example-block"} },
+		"invalid storage class": func(doc map[string]any) {
+			doc["placement"] = map[string]string{"storageClass": "Bad/Class", "snapshotClass": "retain"}
+		},
+		"invalid snapshot class": func(doc map[string]any) {
+			doc["placement"] = map[string]string{"storageClass": "block", "snapshotClass": "bad_class"}
+		},
 	} {
 		var doc map[string]any
 		if err := json.Unmarshal(raw, &doc); err != nil {

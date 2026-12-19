@@ -32,7 +32,10 @@ var version = "dev"
 
 // starterBundleVersion is the platform bundle qualified with this CLI release.
 // Installer and platform releases have independent immutable version histories.
-var starterBundleVersion = "v0.9.32"
+var starterBundleVersion = "v0.9.40-rc2"
+
+// Set by the paired candidate build after registry pull-back verification.
+var starterBundleDigest string
 
 func main() {
 	rootCmd := newRootCmd()
@@ -86,9 +89,12 @@ It follows the same patterns as AWS CLI, GCloud, and other cloud provider CLIs:
 	rootCmd.AddCommand(bootstrapCmd())
 	rootCmd.AddCommand(secretsCmd())
 	rootCmd.AddCommand(sshCmd())
+	rootCmd.AddCommand(rdpCmd())
+	rootCmd.AddCommand(vpnCmd())
 	rootCmd.AddCommand(certificatesCmd())
 	rootCmd.AddCommand(kmsCmd())
 	rootCmd.AddCommand(appCmd())
+	rootCmd.AddCommand(gitOpsCmd())
 	rootCmd.AddCommand(orgsCmd())
 	rootCmd.AddCommand(machineIdentitiesCmd())
 	rootCmd.AddCommand(auditCmd())

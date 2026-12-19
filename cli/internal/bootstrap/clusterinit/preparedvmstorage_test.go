@@ -90,6 +90,16 @@ spec: {family: debian-13, mode: Block, snapshotName: %s, releaseDigest: "sha256:
 	if original == candidate.name || !strings.Contains(string(candidate.selectBody), candidate.name) || !strings.Contains(string(candidate.selectBody), hash) {
 		t.Fatalf("external snapshot must preserve the approved guest digest with a distinct storage-specific identity: %s", candidate.selectBody)
 	}
+	// A selection that already names the storage-specific candidate selects it.
+	managedFile(t, fleet, catalogBlockGoldensBase+"/selection/os/debian-13.yaml", fmt.Appendf(nil, `apiVersion: kube-dc.com/v1
+kind: GoldenImageSelection
+metadata: {name: debian-13-block, namespace: golden-images}
+spec: {family: debian-13, mode: Block, snapshotName: %s}
+`, candidate.name))
+	if err := spec.resolve(fleet, target); err != nil || spec.candidates[0].selectsOther != "" ||
+		!strings.Contains(string(spec.candidates[0].selectBody), candidate.name) {
+		t.Fatalf("a selection of the rendered candidate name must select the candidate: %v", err)
+	}
 	if err := writeCatalogBlockGoldens(fleet, target, *spec, io.Discard); err == nil || !strings.Contains(err.Error(), "site-fc") {
 		t.Fatalf("missing provider should fail: %v", err)
 	}

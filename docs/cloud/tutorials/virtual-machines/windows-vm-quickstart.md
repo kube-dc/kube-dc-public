@@ -107,4 +107,5 @@ The following problems can occur:
 - [Create an Ubuntu VM in the console](ubuntu-vm-quickstart.md)
 - [SSH into a VM from the browser](vm-ssh-from-browser.md)
 - [Use a Windows app over remote desktop](windows-app-rdp.md)
+- [Create a Windows Server VM](windows-server-vm.md)
 - [One big VM or ten small containers](../capacity-and-cost/one-vm-or-ten-containers.md)

@@ -14,27 +14,17 @@ the Project user-facing toggle (`spec.encryption.etcd.enabled: true` on a
 
 ## What this protects
 
-When a Project user enables `spec.encryption.etcd.enabled: true` on a
-`KdcCluster`, the **wire format of every value** the Managed Cluster's
-Kubernetes API server writes into its etcd (Secrets and ConfigMaps by
-default) becomes:
+When `spec.encryption.etcd.enabled` is true, the Managed Cluster API server
+uses its configured provider for new writes to the selected resources.
+The default list contains only Secrets. Operators can also select ConfigMaps.
+Other resource types, object keys and records written before encryption was
+enabled require separate review. Verify stored records after any migration.
 
-```
-k8s:enc:kms:v2:kube-dc-kms-plugin:vault:vN:<wrapped DEK> <AES-256-GCM ciphertext>
-```
-
-Each row carries its own random **Data Encryption Key** (DEK). The DEK
-is wrapped by a per-cluster **Key Encryption Key** (KEK) that lives in
-OpenBao Transit and never leaves OpenBao in plaintext. Reading a row
-requires unwrapping the DEK through OpenBao. Anyone with raw
-disk access to the etcd PVC sees only ciphertext.
-
-This is independent of the **backup envelope** described in
-[Managed Cluster etcd Backup and Restore](managed-k8s-etcd-backup-restore.md):
-both layers exist together when encryption is enabled. The backup envelope
-re-encrypts whole snapshots before upload to S3 using the same KEK,
-so anyone with bucket-level read access still cannot decrypt without
-OpenBao.
+The KMS plugin uses a key in OpenBao Transit. Recovery depends on access to
+the key versions that protect the data. A second layer can wrap the entire
+snapshot before upload to object storage. Verify the backup job configuration
+and restore a snapshot to confirm that layer independently. See
+[Managed Cluster etcd backup and restore](managed-k8s-etcd-backup-restore.md).
 
 ## What this does NOT protect
 
@@ -354,28 +344,44 @@ include `tcp-<cluster>`.
 
 ---
 
-## Remove encryption from a cluster
+## Review an encryption conflict before an upgrade
 
-This is intentionally not a one-step operation. Setting
-`spec.encryption.etcd.enabled: false` on a cluster that previously
-had it on would brick the apiserver: encrypted rows would become
-unreadable because the apiserver would no longer have a KMS provider
-configured to unwrap them.
+Changing `spec.encryption.etcd.enabled` to false does not decrypt stored
+records. The controller checks `status.encryption.resolvedKeyRef` and
+preserves the provider when a previous key may still be needed.
+`disableRequested` does not perform an automatic rewrite. Keep the current
+controller and provider available while investigating.
 
-The `KdcCluster` API has a `spec.encryption.etcd.disableRequested` field for a
-two-step migration back to plaintext, but the controller does not act on it.
-The only way to remove encryption is the platform-admin break-glass:
+**Do not use the force-disable annotation to pass an upgrade check.**
+Any nonblank value of
+`security.kube-dc.com/encryption-force-disable-confirmed`, including
+`false`, overrides the controller's protection. A controller restart can
+then remove the provider needed to read the datastore.
 
-```bash
-kubectl -n <ns> annotate kdccluster <name> \
-  security.kube-dc.com/encryption-force-disable-confirmed="$(date -u +%FT%TZ)"
-```
+### A previous operator already disabled encryption
 
-That bypasses the safety guard. **Use only when the existing etcd rows
-are already known unrecoverable** (for example, OpenBao permanently lost). The
-annotation is audit-flagged on every reconcile.
-
----
+1. Confirm the intended setting and the history of the change. Record the
+   cluster UID, current resource version, key references and backup lineage
+   privately. Keep the KMS key, its versions and recovery access available.
+2. Check the active API server arguments, mounts and init containers, the
+   TenantControlPlane and any parent KamajiControlPlane. Inspect the backup
+   job separately. If a provider is still in use, stop and plan a supported
+   migration with the operator.
+3. Restore a recent snapshot on isolated storage with no path to the live
+   members. Verify the correct guest prefix and every resource type that
+   has ever been protected. Check all pages of current records for the
+   `k8s:enc:` prefix. Verify full API reads separately. Record counts and
+   errors only. A missing prefix, incomplete scan, unknown resource history
+   or unreadable record requires investigation.
+4. Only for a confirmed, completed disablement, remove the obsolete override
+   first. Check the live configuration again. A platform administrator can
+   then retire the stale active reference via the status subresource.
+   Guard each write with the UID, fresh resource version, disabled setting
+   and exact previous field values. Preserve the backup key reference,
+   rotation history and keys needed by older snapshots. Stop on any drift.
+5. Verify the live API reads again, rerun the upgrade preflight and test a
+   fresh backup and isolated restore. A successful current read does not
+   prove that historical snapshots will restore without the original key.
 
 ## Cross-references
 

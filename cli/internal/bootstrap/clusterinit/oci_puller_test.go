@@ -81,8 +81,17 @@ func TestPullFluxStarterVerifiesBeforeExtraction(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "scripts", "install-prerequisites.sh")
+	// Extraction uses an exclusive create, which honors the invoking mask.
+	probe := filepath.Join(dir, "mode-probe")
+	if err := os.WriteFile(probe, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
 	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0755 {
+	if err != nil || info.Mode().Perm() != want.Mode().Perm() || info.Mode().Perm()&0o722 != 0o700 {
 		t.Fatalf("extracted script mode: %v, %v", info, err)
 	}
 	badDir := t.TempDir()

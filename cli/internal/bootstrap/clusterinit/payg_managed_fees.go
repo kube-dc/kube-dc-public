@@ -5,26 +5,32 @@ package clusterinit
 //
 // Fees for managed services are charged from a native census of the
 // Services hub and runner, checked against a scope document Fleet pins. The
-// scope names the installation's own cluster, namespace, data-plane and
-// writer identities and the Services cell's public signing keys, so it can
-// only be drafted once Services runs: the census image renders it
+// census and the automatic writer renewal run inside kube-dc-metering (the
+// metering-task-managed-fees component of platform/payg). The scope names the
+// installation's own cluster, namespace, data-plane and writer identities and
+// the Services cell's public signing keys, so it can only be drafted once
+// Services runs: the census image renders it
 // (`payg-managed-fee-evidence -render-scope`), an operator reviews it and
 // commits it to cluster-config.env. At bootstrap this writer therefore only
 // prepares the layer:
 //
 //  1. clusters/<name>/payg-managed-fees.yaml — the Flux Kustomization over
-//     ./platform/payg-managed-fee, SUSPENDED. A suspended Kustomization is
-//     not built, so its PAYG_FEE_SCOPE_* references cannot fail Flux's strict
-//     substitution before the scope exists. The census and the automatic
-//     writer renewal run the independently pinned census image;
+//     ./platform/payg-managed-fee (the census ServiceAccount, its RBAC and
+//     the scope ConfigMap), SUSPENDED. A suspended Kustomization is not
+//     built, so its PAYG_FEE_SCOPE_* references cannot fail Flux's strict
+//     substitution before the scope exists;
 //  2. its entry in clusters/<name>/kustomization.yaml;
 //  3. cluster-config.env — PAYG_FEE_CENSUS_IMAGE (release pins or --set,
-//     digest-pinned) and PAYG_FEE_CENSUS_SUSPEND=false, so capture starts
-//     when the operator unsuspends the layer.
+//     digest-pinned). Nothing runs it in the cluster: operators run it to
+//     render the scope and to enroll and activate fee periods
+//     (-render-scope, -enroll-source, -activate-source).
 //
-// Nothing here bills. Fee hours need an operator-enrolled first period (the
-// root) declared as PAYG_FEE_PAYABLE_ENROLLMENT; from then on Services
-// releases renew the source by themselves (docs/platform/payg-managed-fees.md).
+// Once the scope is committed the operator unsuspends the layer and adds
+// ./components/metering-task-managed-fees to payg.yaml; metering then
+// captures every five minutes. Nothing here bills. Fee hours need an
+// operator-enrolled first period (the root) declared as
+// PAYG_FEE_PAYABLE_ENROLLMENT; from then on Services releases renew the
+// source by themselves (docs/platform/payg-managed-fees.md).
 
 import (
 	"errors"
@@ -44,8 +50,11 @@ const (
 	paygManagedFeesBundlePath    = "platform/payg-managed-fee"
 	paygManagedFeesLayerFileName = "payg-managed-fees.yaml"
 
-	PAYGFeeCensusImageKey   = "PAYG_FEE_CENSUS_IMAGE"
-	paygFeeCensusSuspendKey = "PAYG_FEE_CENSUS_SUSPEND"
+	PAYGFeeCensusImageKey = "PAYG_FEE_CENSUS_IMAGE"
+
+	// paygManagedFeesComponent is the platform/payg component that runs the
+	// census and the writer renewal in kube-dc-metering.
+	paygManagedFeesComponent = "./components/metering-task-managed-fees"
 )
 
 // paygFeeScopeKeys are rendered from the running installation after Services
@@ -65,10 +74,12 @@ var ErrPAYGManagedFeesChangeOnResume = errors.New("init: --payg-managed-fees nee
 func paygManagedFeesLayerYAML(suspend bool) string {
 	return `# Managed-service fee evidence (opt-in; written by
 # ` + "`kube-dc bootstrap init --payg --payg-managed-fees`" + `). Pulls in the shared
-# bundle platform/payg-managed-fee: the native fee census, the payable fee
-# hours and the automatic writer renewal. It starts SUSPENDED: render the
-# census scope from the running installation, commit its PAYG_FEE_* lines to
-# cluster-config.env, then set suspend: false (docs/platform/payg-managed-fees.md).
+# bundle platform/payg-managed-fee: the census ServiceAccount, its RBAC and
+# the census scope. The census and the writer renewal run in kube-dc-metering
+# (./components/metering-task-managed-fees in payg.yaml). It starts
+# SUSPENDED: render the census scope from the running installation, commit
+# its PAYG_FEE_* lines to cluster-config.env, then set suspend: false and add
+# the component (docs/platform/payg-managed-fees.md).
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -92,7 +103,15 @@ spec:
     substituteFrom:
       - kind: ConfigMap
         name: cluster-config
-  patches:
+`
+}
+
+// paygManagedFeesLegacyLayerYAML is the layer earlier CLIs wrote, when the
+// census and the renewal were CronJobs it repointed at the census image. Its
+// patches match nothing in the current bundle and render nothing, so a
+// resume keeps such a layer instead of refusing it.
+func paygManagedFeesLegacyLayerYAML(suspend bool) string {
+	return paygManagedFeesLayerYAML(suspend) + `  patches:
     - target:
         group: batch
         version: v1
@@ -117,19 +136,22 @@ spec:
 }
 
 // checkPAYGManagedFeesLayer accepts exactly the rendered layer, suspended or
-// not: the operator's only edit is unsuspending it.
+// not (the operator's only edit is unsuspending it), or the legacy layer of
+// an earlier CLI.
 func checkPAYGManagedFeesLayer(body []byte) error {
 	var got any
 	if err := decodeSingleYAMLDoc(body, &got); err != nil {
 		return err
 	}
-	for _, suspend := range []bool{true, false} {
-		var want any
-		if err := yaml.Unmarshal([]byte(paygManagedFeesLayerYAML(suspend)), &want); err != nil {
-			return fmt.Errorf("render the expected layer: %w", err)
-		}
-		if reflect.DeepEqual(got, want) {
-			return nil
+	for _, render := range []func(bool) string{paygManagedFeesLayerYAML, paygManagedFeesLegacyLayerYAML} {
+		for _, suspend := range []bool{true, false} {
+			var want any
+			if err := yaml.Unmarshal([]byte(render(suspend)), &want); err != nil {
+				return fmt.Errorf("render the expected layer: %w", err)
+			}
+			if reflect.DeepEqual(got, want) {
+				return nil
+			}
 		}
 	}
 	return errors.New("it differs from the layer the CLI renders (only spec.suspend may change); restore it from `kube-dc bootstrap init --payg-managed-fees` output or docs/platform/payg-managed-fees.md")
@@ -161,7 +183,7 @@ func validatePAYGManagedFees(o *InitOptions) []string {
 
 // WritePAYGManagedFees prepares the managed-fee layer in an overlay that
 // already carries the PAYG wiring. Idempotent: an existing layer (suspended
-// or not), its kustomization entry and the census pins are kept.
+// or not), its kustomization entry and the census image pin are kept.
 func WritePAYGManagedFees(fleetRepo, clusterName string, enabled bool, out io.Writer) (bool, error) {
 	if out == nil {
 		out = io.Discard
@@ -210,8 +232,6 @@ func WritePAYGManagedFees(fleetRepo, clusterName string, enabled bool, out io.Wr
 	} else if err := checkPAYGManagedFeesLayer(body); err != nil {
 		return false, fmt.Errorf("payg-managed-fees: %s is not the managed-fee layer: %v", layerPath, err)
 	}
-	envChanged := paygEnvValue(env, paygFeeCensusSuspendKey) == ""
-
 	// Re-read before writing, as the other scaffold writers do: a target that
 	// changed meanwhile surfaces instead of being overwritten.
 	if writeLayer {
@@ -231,18 +251,12 @@ func WritePAYGManagedFees(fleetRepo, clusterName string, enabled bool, out io.Wr
 			return false, fmt.Errorf("payg-managed-fees: write %s: %w", kustPath, err)
 		}
 	}
-	if envChanged {
-		env.Set(paygFeeCensusSuspendKey, "false")
-		if err := env.Write(""); err != nil {
-			return false, fmt.Errorf("payg-managed-fees: write cluster-config.env: %w", err)
-		}
-	}
-	changed := writeLayer || kustChanged || envChanged
+	changed := writeLayer || kustChanged
 	if !changed {
 		return false, nil
 	}
-	fmt.Fprintf(out, "[scaffold] managed-service fee layer prepared: %s (./%s, SUSPENDED), %s=%s, %s=false\n",
-		paygManagedFeesLayerFileName, paygManagedFeesBundlePath, PAYGFeeCensusImageKey, image, paygFeeCensusSuspendKey)
-	fmt.Fprintf(out, "[scaffold] managed fees next: once Services runs, render the scope (payg-managed-fee-evidence -render-scope), commit its PAYG_FEE_* lines, unsuspend %s, then enroll the first fee period (docs/platform/payg-managed-fees.md)\n", paygManagedFeesLayerFileName)
+	fmt.Fprintf(out, "[scaffold] managed-service fee layer prepared: %s (./%s, SUSPENDED); %s=%s renders the scope and enrolls fee periods\n",
+		paygManagedFeesLayerFileName, paygManagedFeesBundlePath, PAYGFeeCensusImageKey, image)
+	fmt.Fprintf(out, "[scaffold] managed fees next: once Services runs, render the scope (payg-managed-fee-evidence -render-scope), commit its PAYG_FEE_* lines, unsuspend %s and add %s to the components of %s, then enroll the first fee period (docs/platform/payg-managed-fees.md)\n", paygManagedFeesLayerFileName, paygManagedFeesComponent, paygLayerFileName)
 	return true, nil
 }

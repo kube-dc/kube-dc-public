@@ -154,6 +154,25 @@ func TestVMSSHCredentialPinAndCleanup(t *testing.T) {
 	}
 }
 
+func TestVMSSHRejectsMissingPrincipalBeforeSignatureCheck(t *testing.T) {
+	// x/crypto refuses to sign a certificate without principals. Alter a
+	// signed fixture and require the specific identity check to reject it.
+	now := time.Now()
+	key := testVMSSHKey(t).PublicKey()
+	issued := testVMSSHCertificate(t, key, now, nil)
+	parsed, ok := parseSingleVMSSHPublicKey(issued.Certificate)
+	if !ok {
+		t.Fatal("bad certificate fixture")
+	}
+	cert := parsed.(*ssh.Certificate)
+	cert.ValidPrincipals = nil
+	issued.Certificate = string(ssh.MarshalAuthorizedKey(cert))
+	_, _, err := validateVMSSHCertificate(&issued, testVMSSHUID, key, now, false)
+	if err == nil || !strings.Contains(err.Error(), "did not sign the requested SSH identity") {
+		t.Fatalf("want SSH identity rejection, got %v", err)
+	}
+}
+
 func TestVMSSHRejectsUnusableIssuance(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
@@ -171,7 +190,7 @@ func TestVMSSHRejectsUnusableIssuance(t *testing.T) {
 		{name: "multiple host keys", change: func(out *backend.VMSSHCertificate) { out.HostPublicKey += out.HostPublicKey }},
 		{name: "other key signed", cert: func(cert *ssh.Certificate) { cert.Key = testVMSSHKey(t).PublicKey() }},
 		{name: "host certificate", cert: func(cert *ssh.Certificate) { cert.CertType = ssh.HostCert }},
-		{name: "no principal", cert: func(cert *ssh.Certificate) { cert.ValidPrincipals = nil }},
+		{name: "multiple principals", cert: func(cert *ssh.Certificate) { cert.ValidPrincipals = append(cert.ValidPrincipals, "extra") }},
 		{name: "expired", cert: func(cert *ssh.Certificate) { cert.ValidBefore = cert.ValidAfter - 1 }},
 		{name: "too long", cert: func(cert *ssh.Certificate) { cert.ValidBefore += 6 }},
 		{name: "future start", cert: func(cert *ssh.Certificate) { cert.ValidAfter += 10 }},

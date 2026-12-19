@@ -100,6 +100,22 @@ path "+/+/roles/managed-user"      { capabilities = ["create","update"] }
 path "+/pki_int/config"            { capabilities = ["create","read","update","delete","list"] }
 path "+/pki_int/config/ca"         { capabilities = ["create","read","update","delete","list"] }
 path "+/pki_int/roles/managed-user" { capabilities = ["create","read","update","delete","list"] }
+# VPN access (internal/openbao/vpn_ca.go): each Organization's VPN CA is the
+# pki mount kube-dc-vpn-ca in the Organization's namespace. The manager
+# generates its root once, writes its two roles (device, server) and issues
+# gateway server certificates from the server role. It does not use
+# sign/device: the access sidecar signs device requests with its own role.
+# The mount is named, not +: a + would also reach the managed SSH CA mount,
+# whose roles/<name> and issue/<name> would then let the manager mint SSH
+# user certificates. Its config/ca (importing a CA bundle) stays closed.
+# Reading the CA (cert/ca) needs no rule: the pki engine serves cert/* to
+# unauthenticated callers, so bao token capabilities reports deny there
+# while the read works. Do not add a rule for it.
+path "+/kube-dc-vpn-ca/root/generate/internal" { capabilities = ["create","update"] }
+path "+/kube-dc-vpn-ca/roles/device"           { capabilities = ["create","update"] }
+path "+/kube-dc-vpn-ca/roles/server"           { capabilities = ["create","update"] }
+path "+/kube-dc-vpn-ca/issue/server"           { capabilities = ["create","update"] }
+path "+/kube-dc-vpn-ca/config/ca"              { capabilities = ["deny"] }
 path "+/transit/config"            { capabilities = ["create","read","update","delete","list"] }
 path "+/transit/config/ca"         { capabilities = ["create","read","update","delete","list"] }
 path "+/transit/roles/managed-user" { capabilities = ["create","read","update","delete","list"] }

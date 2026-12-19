@@ -27,12 +27,13 @@ const (
 	catalogBlockNamespace      = "golden-images-block"
 	catalogCandidateFamily     = "kube-dc.com/golden-candidate-family"
 	catalogReleaseDigest       = "kube-dc.com/golden-release-digest"
-	catalogBlockSC             = "rbd-vm"
-	catalogBlockVSC            = "rbd-vm-golden"
+	catalogBlockSC             = managedSSHStorageClass
+	catalogBlockVSC            = managedSSHSnapshotClass
 )
 
 type catalogBlockOptions struct {
 	profile    preparedVMStorage
+	previous   *preparedVMStorage
 	families   []string
 	required   bool
 	fresh      bool
@@ -51,6 +52,10 @@ type catalogBlockCandidate struct {
 	importBody    []byte
 	snapshotBody  []byte
 	selectBody    []byte
+	// selectsOther is set when the Fleet's selection names another snapshot:
+	// the operator chose that image, so the selection is kept as written and
+	// does not wait for this candidate.
+	selectsOther string
 }
 
 func (o *InitOptions) vmCatalogBlockOptions() *catalogBlockOptions {
@@ -257,7 +262,7 @@ func readBlockCatalogCandidate(fleet, target, family string, fresh bool, profile
 		}
 	}
 	if fresh {
-		candidate.selectBody, err = blockCatalogSelection(fleet, target, candidate, name)
+		candidate.selectBody, err = blockCatalogSelection(fleet, target, &candidate, name)
 		if err != nil {
 			return catalogBlockCandidate{}, err
 		}
@@ -319,7 +324,12 @@ func (c *catalogBlockCandidate) readSource(dv unstructured.Unstructured, digest 
 	return nil
 }
 
-func blockCatalogSelection(fleet, target string, c catalogBlockCandidate, reviewedName string) ([]byte, error) {
+// blockCatalogSelection reads the Fleet's Block selection for the family.
+// Platform admins own image selection: a selection that names another
+// snapshot, or records a different or no release digest, is kept as written.
+// Only a file that is not a Block selection for this family in golden-images,
+// with a snapshotName, is refused.
+func blockCatalogSelection(fleet, target string, c *catalogBlockCandidate, reviewedName string) ([]byte, error) {
 	for _, scope := range []string{target, "os"} {
 		path := filepath.Join(fleet, catalogBlockGoldensBase, "selection", scope, c.family+".yaml")
 		selection, body, err := readSingleFleetObject(path, "kube-dc.com/v1", "GoldenImageSelection")
@@ -329,14 +339,18 @@ func blockCatalogSelection(fleet, target string, c catalogBlockCandidate, review
 		if err != nil {
 			return nil, err
 		}
-		if selection.GetNamespace() != "golden-images" ||
+		selected := fleetResourceString(selection, "spec", "snapshotName")
+		// Exact "Block": the CRD enum refuses any other spelling at apply time.
+		if selection.GetNamespace() != "golden-images" || selected == "" ||
 			fleetResourceString(selection, "spec", "family") != c.family ||
-			fleetResourceString(selection, "spec", "mode") != "Block" ||
-			fleetResourceString(selection, "spec", "snapshotName") != reviewedName ||
-			fleetResourceString(selection, "spec", "releaseDigest") != c.releaseDigest {
-			return nil, fmt.Errorf("Fleet's reviewed Block selection must match candidate %s and full release digest %s", reviewedName, c.releaseDigest)
+			fleetResourceString(selection, "spec", "mode") != "Block" {
+			return nil, fmt.Errorf("%s must be a Block GoldenImageSelection for family %s in golden-images with a snapshotName", path, c.family)
 		}
-		if c.name != reviewedName {
+		if selected != reviewedName && selected != c.name {
+			c.selectsOther = selected
+			return body, nil
+		}
+		if selected != c.name {
 			if err := unstructured.SetNestedField(selection.Object, c.name, "spec", "snapshotName"); err != nil {
 				return nil, err
 			}

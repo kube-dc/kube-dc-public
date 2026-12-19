@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -282,6 +283,22 @@ func TestRunCapped_ContextCancelClosesStalledSessionOpen(t *testing.T) {
 	}
 }
 
+// x/crypto caches accepted host keys. An unchanged key during rekey
+// produces another server signature without a second client callback.
+type rekeyTestSigner struct {
+	ssh.Signer
+	signatures atomic.Int32
+	rekeyed    chan struct{}
+}
+
+func (s *rekeyTestSigner) Sign(r io.Reader, data []byte) (*ssh.Signature, error) {
+	sig, err := s.Signer.Sign(r, data)
+	if err == nil && s.signatures.Add(1) == 2 {
+		close(s.rekeyed)
+	}
+	return sig, err
+}
+
 func TestRunCappedWithHostKeyReturnsVerifiedTargetKey(t *testing.T) {
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -293,7 +310,8 @@ func TestRunCappedWithHostKeyReturnsVerifiedTargetKey(t *testing.T) {
 	}
 	serverConfig := &ssh.ServerConfig{PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) { return nil, nil }}
 	serverConfig.Config.RekeyThreshold = 1024
-	serverConfig.AddHostKey(signer)
+	observed := &rekeyTestSigner{Signer: signer, rekeyed: make(chan struct{})}
+	serverConfig.AddHostKey(observed)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -310,7 +328,6 @@ func TestRunCappedWithHostKeyReturnsVerifiedTargetKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	var keyChecks atomic.Int32
-	rekeyObserved := make(chan struct{})
 	payload := bytes.Repeat([]byte("ready\n"), 24000)
 	serverDone := make(chan error, 1)
 	go func() {
@@ -343,9 +360,9 @@ func TestRunCappedWithHostKeyReturnsVerifiedTargetKey(t *testing.T) {
 		_, err = channel.Write(payload)
 		if err == nil {
 			select {
-			case <-rekeyObserved:
+			case <-observed.rekeyed:
 			case <-time.After(3 * time.Second):
-				err = fmt.Errorf("host-key callback did not observe rekeying")
+				err = fmt.Errorf("server did not sign a rekey")
 			}
 		}
 		if err == nil {
@@ -361,9 +378,7 @@ func TestRunCappedWithHostKeyReturnsVerifiedTargetKey(t *testing.T) {
 	client := New()
 	client.loadAuth = func(string) ([]ssh.AuthMethod, error) { return []ssh.AuthMethod{ssh.Password("test")}, nil }
 	client.hostKeyCallbackForTest = func(address string, remote net.Addr, key ssh.PublicKey) error {
-		if keyChecks.Add(1) == 2 {
-			close(rekeyObserved)
-		}
+		keyChecks.Add(1)
 		return verified(address, remote, key)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -375,8 +390,8 @@ func TestRunCappedWithHostKeyReturnsVerifiedTargetKey(t *testing.T) {
 	if !bytes.Equal(output, payload) || evidence.FingerprintSHA256 != ssh.FingerprintSHA256(signer.PublicKey()) || evidence.Algorithm != signer.PublicKey().Type() || evidence.Address == "" {
 		t.Fatalf("incorrect verified evidence: output bytes=%d evidence=%+v", len(output), evidence)
 	}
-	if keyChecks.Load() < 2 {
-		t.Fatalf("test did not force a host-key callback during rekey: %d", keyChecks.Load())
+	if keyChecks.Load() == 0 || observed.signatures.Load() < 2 {
+		t.Fatalf("missing host verification or rekey: %d checks and %d signatures", keyChecks.Load(), observed.signatures.Load())
 	}
 	if err := <-serverDone; err != nil {
 		t.Fatal(err)

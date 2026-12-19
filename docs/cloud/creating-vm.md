@@ -251,7 +251,7 @@ kubectl apply -f ubuntu-vm.yaml
 ```
 
 :::tip SSH key injection
-The `accessCredentials` section injects your SSH public key from the `authorized-keys-default` secret into the VM through the QEMU guest agent. Each name in `users` must be an account that exists in the image, usually its default user: `ubuntu` for Ubuntu, `debian` for Debian, `almalinux` for AlmaLinux, `cloud-user` for RHEL. A name the image does not have stops the key from being written.
+The `accessCredentials` section injects your SSH public key from the `authorized-keys-default` secret into the VM through the QEMU guest agent. Each name in `users` must be an account that exists in the image, usually its default user: `ubuntu` for Ubuntu, `debian` for Debian, `almalinux` for AlmaLinux, `cloud-user` for RHEL and Oracle Linux. A name the image does not have stops the key from being written.
 :::
 
 :::caution AlmaLinux, Rocky Linux, RHEL and CentOS: let the guest agent write SSH keys

@@ -168,11 +168,50 @@ spec:
   releaseDigest: sha256:%s
 `, candidate, strings.Repeat("a", 64))
 	path := catalogBlockGoldensBase + "/selection/os/debian-13.yaml"
-	for _, bad := range []string{"", "sha256:" + strings.Repeat("a", 16) + strings.Repeat("b", 48)} {
-		changed := strings.Replace(selection, "sha256:"+strings.Repeat("a", 64), bad, 1)
+	// The release digest is the operator's record, never a gate: a missing or
+	// different one is kept as written.
+	for _, digest := range []string{"", "sha256:" + strings.Repeat("a", 16) + strings.Repeat("b", 48)} {
+		changed := strings.Replace(selection, "sha256:"+strings.Repeat("a", 64), digest, 1)
 		managedFile(t, fleet, path, []byte(changed))
-		if err := spec.resolve(fleet, target); err == nil || !strings.Contains(err.Error(), "release digest") {
-			t.Fatalf("expected exact candidate digest validation for %q: %v", bad, err)
+		if err := spec.resolve(fleet, target); err != nil || string(spec.candidates[0].selectBody) != changed ||
+			spec.candidates[0].selectsOther != "" {
+			t.Fatalf("selection with digest %q must be kept for the candidate: %v", digest, err)
+		}
+	}
+	// A selection of another image is the operator's choice.
+	other := strings.Replace(selection, "snapshotName: "+candidate, "snapshotName: site-debian-13-block", 1)
+	managedFile(t, fleet, path, []byte(other))
+	if err := spec.resolve(fleet, target); err != nil || string(spec.candidates[0].selectBody) != other ||
+		spec.candidates[0].selectsOther != "site-debian-13-block" {
+		t.Fatalf("an operator's selection of another image must be kept as written: %v", err)
+	}
+	otherFleet := t.TempDir()
+	if err := copyTree(fleet, otherFleet); err != nil {
+		t.Fatal(err)
+	}
+	var printed strings.Builder
+	if err := writeCatalogBlockGoldens(otherFleet, target, *spec, &printed); err != nil {
+		t.Fatal(err)
+	}
+	otherLayer := readManagedFile(t, otherFleet, "clusters/"+target+"/"+catalogBlockGoldensOverlay+"/"+catalogSelectionLayerName("debian-13")+".yaml")
+	if strings.Contains(otherLayer, candidate+"-snapshot") || !strings.Contains(otherLayer, "/"+catalogSelectionLayerName("debian-13")+"/selection") ||
+		!strings.Contains(printed.String(), "Kept the Fleet's debian-13 Block selection") {
+		t.Fatalf("an operator's selection must not wait for or live with the candidate:\n%s\n%s", otherLayer, printed.String())
+	}
+	kept := filepath.Join(otherFleet, "clusters", target, catalogBlockGoldensOverlay, catalogSelectionLayerName("debian-13"), "selection", "selection.yaml")
+	if body, err := os.ReadFile(kept); err != nil || string(body) != other {
+		t.Fatalf("an operator's selection must be written under its family: %v", err)
+	}
+	// A file in the family's slot that is not a valid Block selection for it is
+	// refused here, before Flux or the CRD would refuse it.
+	for _, bad := range []string{
+		strings.Replace(selection, "family: debian-13", "family: debian-12", 1),
+		strings.Replace(selection, "mode: Block", "mode: block", 1),
+		strings.Replace(selection, "  snapshotName: "+candidate+"\n", "", 1),
+	} {
+		managedFile(t, fleet, path, []byte(bad))
+		if err := spec.resolve(fleet, target); err == nil || !strings.Contains(err.Error(), "Block GoldenImageSelection for family debian-13") {
+			t.Fatalf("expected a misfiled selection to be refused:\n%s\n%v", bad, err)
 		}
 	}
 	managedFile(t, fleet, path, []byte(selection))

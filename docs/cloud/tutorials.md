@@ -152,6 +152,7 @@ Create, connect to, and protect VMs.
 
 - [Create an Ubuntu VM in the console](tutorials/virtual-machines/ubuntu-vm-quickstart.md)
 - [Create a Windows VM next to your containers](tutorials/virtual-machines/windows-vm-quickstart.md)
+- [Create a Windows Server VM](tutorials/virtual-machines/windows-server-vm.md)
 - [Give a VM a public floating IP](tutorials/virtual-machines/vm-floating-ip.md)
 - [SSH into a VM from the browser](tutorials/virtual-machines/vm-ssh-from-browser.md)
 - [Add and resize a VM disk without downtime](tutorials/virtual-machines/vm-disk-add-resize.md)

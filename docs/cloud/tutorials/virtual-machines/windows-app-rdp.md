@@ -54,7 +54,7 @@ provider has disabled private RDP access, use the browser console or ask
 the provider about your access options. The remaining setup and cleanup
 steps for a public IP only apply if you choose to publish RDP.
 
-## Publish RDP on a public IP {#publish-rdp}
+## Publish RDP on a public IP
 
 Use this route when a client cannot run the `kube-dc` CLI. To publish RDP, create a dedicated public `EIp` and a `LoadBalancer` Service
 bound to it with `service.nlb.kube-dc.com/bind-on-eip`. The Service forwards a
@@ -126,6 +126,7 @@ Keep these points in mind:
 ## Related tutorials
 
 - [Create a Windows VM next to your containers](windows-vm-quickstart.md)
+- [Create a Windows Server VM](windows-server-vm.md)
 - [Open a non-HTTP port on a public address](../networking/load-balancer-tcp-port.md)
 - [Open the VNC console of a VM](vm-vnc-console.md)
 - [Public and floating IPs](../../public-floating-ips.md)

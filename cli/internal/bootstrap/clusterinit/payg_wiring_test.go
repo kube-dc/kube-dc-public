@@ -178,6 +178,10 @@ func TestPAYG_Round3Refusals(t *testing.T) {
 		{"payg.yaml: an extra substituteFrom", func(t *testing.T, _, d string) {
 			appendFile(t, filepath.Join(d, paygLayerFileName), "      - kind: ConfigMap\n        name: payg-overrides\n")
 		}, "differs from the layer"},
+		{"payg.yaml: a component outside platform/payg", func(t *testing.T, _, d string) {
+			p := filepath.Join(d, paygLayerFileName)
+			_ = os.WriteFile(p, []byte(strings.Replace(readFile(t, p), "  path: ./platform/payg\n", "  path: ./platform/payg\n  components:\n    - ../../clusters/evil\n", 1)), 0o644)
+		}, "not a platform/payg component"},
 		{"payg.yaml: a changed interval is a change too", func(t *testing.T, _, d string) {
 			p := filepath.Join(d, paygLayerFileName)
 			_ = os.WriteFile(p, []byte(strings.Replace(readFile(t, p), "interval: 10m", "interval: 1m", 1)), 0o644)
@@ -414,5 +418,23 @@ patches:
 	}
 	if _, err := findPAYGBaseCluster(fleet, "grafana-pg"); err == nil || !strings.Contains(err.Error(), "might select") {
 		t.Fatalf("a role-changing patch must be refused, got %v", err)
+	}
+}
+
+// The installation profile has operators add platform/payg components to
+// payg.yaml; such a layer is still the PAYG layer.
+func TestCheckPAYGLayer_AcceptsPlatformComponents(t *testing.T) {
+	with := strings.Replace(paygLayerYAML, "  path: ./platform/payg\n", "  path: ./platform/payg\n  components:\n    - ./components/metering-tasks\n    - ./components/metering-task-managed-fees\n", 1)
+	if with == paygLayerYAML {
+		t.Fatal("test setup: path line not found")
+	}
+	if err := checkPAYGLayer([]byte(with)); err != nil {
+		t.Fatalf("components refused: %v", err)
+	}
+	for _, bad := range []string{"    - ./components/../../x\n", "    - ./components/Upper\n", "    - {path: x}\n"} {
+		body := strings.Replace(paygLayerYAML, "  path: ./platform/payg\n", "  path: ./platform/payg\n  components:\n"+bad, 1)
+		if err := checkPAYGLayer([]byte(body)); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
 	}
 }
