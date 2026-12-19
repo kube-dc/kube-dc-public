@@ -5,8 +5,9 @@
 | HTTP or HTTPS hostname | Gateway route with the `expose-service` skill |
 | TLS passthrough with a valid backend certificate | Gateway TLSRoute |
 | Arbitrary TCP or UDP ports | EIP-backed LoadBalancer Service |
-| SSH or direct access to one VM interface | FIP |
-| Managed service from a workstation | Use the family's supported exposure method and plan entitlement; see [PostgreSQL external access](../../docs/cloud/postgresql-external-access.md) |
+| Private access from a laptop to Project workloads | [Connect through VPN](../../docs/cloud/vpn.md) when offered. Check [Project access](../../docs/cloud/vpn-management.md) before publishing any workload. |
+| Direct one-to-one access to a VM interface | FIP |
+| Managed service from a workstation without VPN | Use the family's supported exposure method and plan entitlement; see [PostgreSQL external access](../../docs/cloud/postgresql-external-access.md) |
 | Internal application-to-service traffic | Read the endpoint from the `ServiceBinding` Secret |
 | Whole Project VPC to approved corporate/datacenter prefixes | Organization-authorized Routed Network |
 | Selected workloads directly on a physical L2 segment | Datacenter VLAN |

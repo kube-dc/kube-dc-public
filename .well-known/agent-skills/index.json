@@ -46,7 +46,7 @@
     {
       "name": "manage-networking",
       "type": "archive",
-      "description": "Manage Kube-DC Project networking with EIp and FIp resources, Service exposure, and Organization-authorized Routed Network attachments to approved external destinations.",
+      "description": "Manage Kube-DC Project networking, VPN gateways and device access with WireGuard or OpenVPN, EIp and FIp resources, Service exposure and Routed Network attachments.",
       "url": "/skills/manage-networking/",
       "digest": "sha256:placeholder"
     },

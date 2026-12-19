@@ -1,14 +1,14 @@
 ---
 name: manage-networking
-description: Manage Kube-DC Project networking with EIp and FIp resources, Service exposure, and Organization-authorized Routed Network attachments to approved external destinations.
+description: Manage Kube-DC Project networking, VPN gateways and device access with WireGuard or OpenVPN, EIp and FIp resources, Service exposure and Routed Network attachments.
 ---
 
-## Prerequisites
+## Prerequisites for Project networking changes
 
 - The target Project is Ready.
 - Know its backing namespace: `{organization}-{project}`.
 - Check Organization public IPv4 quota before requesting a public address.
-- Confirm the provider offers the requested `public` or `cloud` pool.
+- For address allocation, confirm the provider offers the requested `public` or `cloud` pool.
 - For a Routed Network, confirm the platform has allocated it to the
   Organization and the caller is an Organization administrator.
 
@@ -39,8 +39,22 @@ also released. Budget any new Project router address separately.
 | HTTP/HTTPS hostname | Gateway route via the `expose-service` skill |
 | Selected TCP/UDP ports | LoadBalancer on the Project gateway address (`bind-on-default-gw-eip`); a dedicated EIP only on request |
 | Direct access to one VM interface | FIP with `vmTarget` |
-| Managed PostgreSQL workstation access | `spec.parameters.expose.type: loadbalancer` (PostgreSQL only; plan entitlement plus IPv4 quota) |
+| Private access from a device to a Service, database or VM | Use a VPN gateway when offered. Check the user’s effective access to the Project. |
+| External PostgreSQL access through a LoadBalancer | `spec.parameters.expose.type: loadbalancer` (PostgreSQL only; plan entitlement plus IPv4 quota) |
 | Whole Project reaches approved corporate prefixes | Routed Network attachment |
+
+## Connect through VPN
+
+- For an existing user, check **Account → VPN → Reaches** or, on a compatible CLI, `kube-dc vpn gateways`. A person can use an existing gateway without allocating an address or changing Project roles.
+- For team access, check **Manage organization → Networking → VPN → Gateways**. A Shared gateway belongs to one Organization. The platform shares its endpoint IP across Organizations on different ports. A Dedicated gateway has its own EIp. Its address Project still needs an attachment for workload access.
+- To extend an existing gateway, review who would qualify first. An Organization administrator can expand it, select **Attach Project** and choose a Project in that Organization with a distinct network range. Check **Project access** after attachment.
+- Check the gateway policy for each Project. A role-based gateway admits members with qualifying roles. Changing group roles can grant other Project permissions. A named grant requires active Project membership. Check all applicable grants, including group grants, for broader access. Delegated Project administrators can manage grants for their own Project on participating gateways.
+- Have the user download one profile per device. Keep keys and profiles private. On Apple devices, **Keep device DNS** preserves independent public name resolution. **Use VPN DNS** resolves permitted Service names and routes the tenant console through the gateway when enabled. Console sign-in and permissions still apply.
+- Check the handshake and an authorized destination. For a missing network, replace the WireGuard profile or reconnect OpenVPN. Routes alone grant no access. Revoking a device invalidates its profile. To remove future eligibility, review the user's grants and group membership.
+
+See [connect a device](https://docs.kube-dc.com/cloud/vpn),
+[manage access](https://docs.kube-dc.com/cloud/vpn-management) and
+[gateway examples](https://github.com/kube-dc/kube-dc-public/tree/main/examples/vpn).
 
 ## Create an EIP
 

@@ -1,6 +1,6 @@
 interface:
   display_name: Manage Networking
-  short_description: Manage Project IPs, exposure, and routed attachments
+  short_description: Manage VPN access, Project IPs, exposure and routing
   default_prompt: Help me choose and safely configure the right Kube-DC networking primitive.
   brand_color: '#0891B2'
 policy:
