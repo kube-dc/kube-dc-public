@@ -121,6 +121,8 @@ whole range is allocated to this cluster. These are calculated addresses,
 not addresses verified as free. The host-facing public anchor is an OVS
 internal port; do not create a competing Linux VLAN interface on the same tag.
 
+For remote access to private Project workloads, [plan the VPN address and routes](installation-vpn.md#choose-the-endpoint) separately. You can [offer a VPN path to the tenant console](vpn-console.md) alongside the platform access selected here.
+
 ## Review site-specific settings
 
 The following features need more than an interface suggestion:

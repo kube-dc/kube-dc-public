@@ -229,6 +229,8 @@ reserved in kube-ovn IPAM. Three rules are load-bearing:
 
 ## How many addresses a Project takes
 
+For [Shared VPN gateways](installation-vpn.md#choose-the-endpoint), budget the endpoint once in the platform edge Project. Each gateway uses its own ports on that address. A Dedicated gateway needs its own EIp in the selected Project.
+
 A Project's router has a port on every external network the Project is
 attached to, and each port holds one address of that network. kube-ovn records
 it as the `OvnEip` `<project namespace>-<network>` (type `lrp`). The Project

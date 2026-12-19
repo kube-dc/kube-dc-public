@@ -547,6 +547,9 @@ from the internet.
 
 ## Related documentation
 
+- [VPN gateway architecture and operations](vpn.md#how-it-fits-together)
+- [Direct and VPN paths to the tenant console](vpn-console.md)
+
 - [Service exposure](/cloud/service-exposure) - How to expose services
 - [Virtual Machines](/cloud/creating-vm) - VM networking
 - [User & Group Management](/cloud/team-management) - RBAC for network resources

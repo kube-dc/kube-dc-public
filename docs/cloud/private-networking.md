@@ -143,6 +143,8 @@ Kube-DC configures the Project route, SNAT, and cluster DNS. Workloads need no e
 
 ## Inbound access
 
+For team access from a laptop, [connect through VPN](vpn.md). An Organization administrator can [attach the Project and choose who may connect](vpn-management.md#attach-another-project-and-review-access). The workload can keep its private address.
+
 By default, your VMs and pods are **not accessible from the internet**. To enable inbound access, use one of these methods:
 
 | Method | Use Case | Guide |

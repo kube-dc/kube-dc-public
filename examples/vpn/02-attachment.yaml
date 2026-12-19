@@ -1,0 +1,10 @@
+# Attach the Project "backend" (namespace acme-backend) to the gateway "dev".
+# The attachment is named after its gateway: a Project holds at most one
+# attachment per gateway. It cannot be changed; detach by deleting it.
+apiVersion: kube-dc.com/v1
+kind: ProjectVPNAttachment
+metadata:
+  name: dev
+  namespace: acme-backend
+spec:
+  gatewayRef: dev

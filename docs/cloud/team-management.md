@@ -163,6 +163,8 @@ not offer **Delete user** for the Organization owner.
 
 ## Organization groups
 
+On role-based VPN gateways, the Project roles you assign to a group can also give members private network access. [Review the gateway’s Project access matrix](vpn-management.md#read-the-project-access-matrix) before and after a group change.
+
 Organization Groups define elevated access per Project. Each group connects a Keycloak group claim to Kubernetes RoleBindings in the selected Projects' backing namespaces.
 
 Use Organization Groups when you need to:

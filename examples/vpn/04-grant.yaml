@@ -1,0 +1,47 @@
+# Attach the Project "backend" (namespace acme-backend) to the gateway "prod"
+# and admit a directory group to it, until 1 March 2027. "prod" is in grants
+# mode, so only people and groups named in a grant may connect. groupRef.id is
+# the group's stable identifier, not its name. Use memberRef instead to name
+# one person.
+apiVersion: kube-dc.com/v1
+kind: ProjectVPNAttachment
+metadata:
+  name: prod
+  namespace: acme-backend
+spec:
+  gatewayRef: prod
+---
+apiVersion: security.kube-dc.com/v1alpha1
+kind: VPNAccessGrant
+metadata:
+  name: contractors
+  namespace: acme-backend
+spec:
+  gatewayRef: prod
+  groupRef:
+    id: 6f1c2a4e-0b7d-4c1e-9a3f-2d8e5b7c9a10
+  expiresAt: "2027-03-01T00:00:00Z"
+---
+# One person, limited to two targets of the Project instead of all of it:
+# the Service "api" (its cluster address, and its name in the gateway's DNS)
+# and one address block inside the Project's network. A VirtualMachine target
+# names a VM of the Project and reaches the Project address the platform
+# gave it while it runs. At most
+# 32 targets a grant; a gateway holds at most 64 different target lists.
+apiVersion: security.kube-dc.com/v1alpha1
+kind: VPNAccessGrant
+metadata:
+  name: alex-api
+  namespace: acme-backend
+spec:
+  gatewayRef: prod
+  # The console fills both from its people search; membershipGeneration ties
+  # the grant to the person's current membership of the Project.
+  memberRef:
+    subject: 0b8f2d1c-7e4a-4f6b-9c3d-1a2b3c4d5e6f
+    membershipGeneration: "3"
+  targets:
+    - kind: Service
+      name: api
+    - kind: CIDR
+      cidr: 10.0.28.64/26

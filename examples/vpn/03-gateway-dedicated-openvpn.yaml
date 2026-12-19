@@ -1,0 +1,28 @@
+# A gateway with an address of its own, taken from the Project "edge", serving
+# both engines. Only named people and groups may connect (grants mode): see
+# 04-grant.yaml.
+apiVersion: kube-dc.com/v1
+kind: VPNGateway
+metadata:
+  name: prod
+  namespace: acme
+spec:
+  engines: [wireguard, openvpn]
+  exposure:
+    type: Dedicated
+    dedicated:
+      projectRef: edge
+      # To use an EIp that already exists in that Project, for example one
+      # with externalNetworkType: cloud on an installation's internal
+      # network, name it here. Deleting the gateway keeps a named EIp.
+      # eipRef: office-vpn
+  access:
+    mode: grants
+  devices:
+    maxPerPerson: 2
+    appSessionHours: 8
+    profiles:
+      allowed: true
+      expiryDays: 7
+  openvpn:
+    transports: [udp, tcp]

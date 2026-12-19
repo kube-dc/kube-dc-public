@@ -248,6 +248,8 @@ API answers `/readyz`. They turn `Ready` during step 4.
 
 ## 4. Install the platform
 
+If tenants need remote access to private workloads, [plan VPN access](installation-vpn.md) and add `--vpn` to the `bootstrap init` command. Leave it out to keep VPN disabled.
+
 The installer generates the Fleet configuration for the platform, including
 Rook Ceph, system buckets and the S3 endpoint. Use your worksheet values
 in `dc1.env`. Set `KUBE_DC_INIT_REPO` to the same local directory as

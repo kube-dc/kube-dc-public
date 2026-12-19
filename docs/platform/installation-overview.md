@@ -160,6 +160,7 @@ upgrade.
 - plan Pod, Service, Project, and external-network ranges; Project VPCs may
   overlap, but overlapping ranges prevent straightforward future routing between
   them;
+- [choose the VPN endpoint and address pools](installation-vpn.md#choose-the-endpoint) if teams need remote access to private workloads;
 - reserve DNS names and any LoadBalancer or internal endpoint VIPs;
 - decide where each kind of data is stored, with the capacity numbers
   ([Plan the storage layout](installation-storage-layout.md));
@@ -241,6 +242,7 @@ Beyond what `accept` automates, confirm by hand the things only a human can:
 
 Enable these only after their prerequisites and recovery paths are understood:
 
+- [VPN access to Projects](installation-vpn.md) and optional [console access through VPN](vpn-console.md)
 - [Google SSO](sso-google-auth.md)
 - [Metal3 bare-metal workers](deploy-metal3-bare-metal-workers.md)
 - [Bare-metal server provisioning from a Metal3 bastion](provision-bare-metal-servers-metal3.md)

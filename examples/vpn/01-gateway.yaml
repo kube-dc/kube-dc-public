@@ -1,0 +1,22 @@
+# A VPN gateway for the Organization "acme", declared by an Organization admin
+# in the Organization namespace. Members holding the admin or developer role in
+# an attached Project may connect to that Project. Uses the installation's
+# shared address and WireGuard.
+apiVersion: kube-dc.com/v1
+kind: VPNGateway
+metadata:
+  name: dev
+  namespace: acme
+spec:
+  engines: [wireguard]
+  exposure:
+    type: Shared
+  access:
+    mode: roles
+    roles: [admin, developer]
+  devices:
+    maxPerPerson: 3
+    appSessionHours: 12
+    profiles:
+      allowed: true
+      expiryDays: 30

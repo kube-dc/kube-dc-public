@@ -1,0 +1,20 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: vpn-console
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: platform
+  interval: 30m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./platform/vpn-console
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-config

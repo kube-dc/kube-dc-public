@@ -982,6 +982,8 @@ the consumer-by-consumer verification matrix and recovery checks.
 
 ### 3.3 Run `kube-dc bootstrap init`
 
+If you plan to offer tenant VPN, [choose the shared address and client ports](installation-vpn.md#choose-the-endpoint) before the first run. Include `--vpn` in the command below. For an existing Fleet overlay, use the [existing installation procedure](installation-vpn.md#an-installation-that-exists).
+
 Run this from the bastion with `KUBECONFIG` pointing at the RKE2 cluster
 from Phase 2. Start with `--dry-run` to review the plan, then re-run with
 `--yes` to apply:
@@ -1049,6 +1051,7 @@ applying.
 | `--rook-osd-device` | For `rook-ceph-local`, use an empty disk or leave this unset for a loop device sized by `--rook-osd-size-gb`. A single OSD has no redundancy. |
 | `--ceph-storage-class` / `--ceph-osd-count` / `--ceph-osd-volume-size-gb` | `rook-ceph-pvc` only: the StorageClass backing the OSD PVCs (required), OSD PVC count (0 = fleet default 2) and size in GB (0 = fleet default 200). For servers that get their volumes from a storage array or a cloud volume service instead of raw disks. The class must be able to bind Block volumes while `init` runs: a CSI driver that already works, or static PersistentVolumes you create before `init`. See [Plan the storage layout](installation-storage-layout.md#ceph-on-volumes-from-an-array-rook-ceph-pvc) |
 | `CEPH_OSD_DEVICE_CLASS`, `CEPH_CAPACITY_OSD_*`, `CEPH_*_DEVICE_CLASS`, `CEPH_RGW_DATA_EC` | `rook-ceph-pvc` only, config-file keys (`--set` or `--config`). Split Ceph across two kinds of storage: `CEPH_OSD_DEVICE_CLASS` names the CRUSH class of the OSDs above (for example `ssd`). `CEPH_CAPACITY_OSD_STORAGE_CLASS`, `_COUNT` and `_VOLUME_SIZE_GB` add a second OSD set (class `CEPH_CAPACITY_OSD_DEVICE_CLASS`, default `hdd`; `CEPH_CAPACITY_OSD_PORTABLE=true` when its StorageClass can attach a volume on any node). `CEPH_BLOCK_POOL_DEVICE_CLASS`, `CEPH_RGW_METADATA_DEVICE_CLASS` and `CEPH_RGW_DATA_DEVICE_CLASS` pin `ceph-block`, the bucket index and the bucket data to a class. `CEPH_RGW_DATA_EC=K+M` (for example `4+2`) makes the bucket data pool erasure-coded; replicated pools need `CEPH_REPLICATION_SIZE` OSDs in their class and EC at least K+M, all on distinct hosts. EC **must be chosen before the first install**, because Ceph cannot convert an existing pool. Without these keys the overlay is unchanged. Which data to put on which set: [Plan the storage layout](installation-storage-layout.md#two-kinds-of-storage-in-one-ceph) |
+| `--vpn` | Optional for a new `kube-dc` installation with KubeVirt and managed SSH. Creates the shared VPN edge. Use `--set VPN_SHARED_NETWORK_TYPE=public` or `cloud` to choose its network and `--set VPN_ADVERTISED_HOST=vpn.example.com` for a hostname. See [Enable VPN access](installation-vpn.md). |
 | `--managed-ssh-images` / `--managed-ssh-images-release` | Managed SSH guest images. `auto` (default) adds the daily image build (`vm-ssh-site-images`) on an installation with KubeVirt, the prepared storage profile and image acceleration with object storage, `on` fails without them, `off` omits them. `--managed-ssh-images-release` selects a reviewed `managed-ssh-images.json` instead of building. Images alone do not enable managed SSH; see [Set up managed SSH for persistent VMs](managed-vm-ssh.md) |
 | `--no-kubevirt` | VMs are out of scope for this cluster (for example, a cluster that runs only Managed Clusters). It skips the KubeVirt-eligibility (`/dev/kvm`) preflight, so the install does not block on nodes with no nested virtualization. **Leave it off for any cluster that will host tenant VMs.** Distinct from `--allow-no-kubevirt-eligible`, which keeps the VM feature but bypasses the *eligibility gate* on a single non-KVM node |
 | `--site-components` | `LAYER=PATH` entries (comma-separated; `KUBE_DC_INIT_SITE_COMPONENTS` in a config file). Each attaches a Kustomize Component kept in the Fleet repository to the generated Flux Kustomization named `LAYER` (`infra-core`, `platform`, `infra-object-storage`, …), with the path made relative to that layer. Use it for site settings the starter does not express, instead of editing generated files. Entries for one layer are appended in order |
@@ -2054,6 +2057,8 @@ It reports one of three states:
 | `reconciling` | Flux has not settled. Wait and re-run. A settled installation also answers this for a short time after a push to the fleet repository, and while a Kustomization runs its periodic reconcile | 2 |
 | `converged` | Components are up, but something a user would hit is broken | 1 |
 | `usable` | Identity works, the front door is trusted, tenancy is installed | 0 |
+
+If you enabled VPN, check `vpn/shared-address` and [test a connection from outside the installation](vpn.md#verify). To route the tenant console through the tunnel as well, [add its private HTTPS listener](vpn-console.md).
 
 That distinction is the point. Everything else in this phase, plus `flux get
 kustomizations` and `kube-dc bootstrap status`, reports **convergence**, and a

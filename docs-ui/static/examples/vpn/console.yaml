@@ -1,0 +1,171 @@
+# A private TLS endpoint dedicated to the VPN. The ordinary edge, its
+# listeners and its external addresses do not participate in this path.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: vpn-console
+  namespace: envoy-gateway-system
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        name: vpn-console
+        type: ClusterIP
+      envoyDeployment:
+        replicas: 2
+  telemetry:
+    accessLog:
+      settings:
+        - sinks:
+            - type: File
+              file: {path: /dev/stdout}
+          format:
+            type: JSON
+            json:
+              time: "%START_TIME%"
+              route: "%ROUTE_NAME%"
+              status: "%RESPONSE_CODE%"
+              duration: "%DURATION%"
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: kube-dc-vpn-console
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: vpn-console
+    namespace: envoy-gateway-system
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vpn-console
+  namespace: envoy-gateway-system
+spec:
+  podSelector:
+    matchLabels:
+      gateway.envoyproxy.io/owning-gateway-name: vpn-console
+      gateway.envoyproxy.io/owning-gateway-namespace: envoy-gateway-system
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-dc-vpn}
+          podSelector:
+            matchLabels: {kube-dc.com/vpn-generated: "true"}
+      ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 10443}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: vpn-console
+  namespace: envoy-gateway-system
+spec:
+  gatewayClassName: kube-dc-vpn-console
+  listeners:
+    - name: console
+      port: 443
+      protocol: HTTPS
+      hostname: console.${DOMAIN}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - {kind: Secret, group: "", name: kube-dc-frontend-tls, namespace: kube-dc}
+      allowedRoutes:
+        kinds: [{kind: HTTPRoute}]
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels: {kubernetes.io/metadata.name: kube-dc}
+    - name: login
+      port: 443
+      protocol: HTTPS
+      hostname: ${KEYCLOAK_HOSTNAME}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - {kind: Secret, group: "", name: "${KEYCLOAK_HOSTNAME}-tls", namespace: keycloak}
+      allowedRoutes:
+        kinds: [{kind: HTTPRoute}]
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels: {kubernetes.io/metadata.name: keycloak}
+    - name: backend
+      port: 443
+      protocol: HTTPS
+      hostname: backend.${DOMAIN}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - {kind: Secret, group: "", name: kube-dc-backend-tls, namespace: kube-dc}
+      allowedRoutes:
+        kinds: [{kind: HTTPRoute}]
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels: {kubernetes.io/metadata.name: kube-dc}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: vpn-console-console
+  namespace: kube-dc
+spec:
+  parentRefs:
+    - name: vpn-console
+      namespace: envoy-gateway-system
+      sectionName: console
+  hostnames: ["console.${DOMAIN}"]
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /}
+      timeouts: {request: 1h, backendRequest: 1h}
+      backendRefs:
+        - {name: kube-dc-frontend, port: 8080}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: vpn-console-login
+  namespace: keycloak
+spec:
+  parentRefs:
+    - name: vpn-console
+      namespace: envoy-gateway-system
+      sectionName: login
+  hostnames: ["${KEYCLOAK_HOSTNAME}"]
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /realms}
+        - path: {type: PathPrefix, value: /resources}
+        - path: {type: PathPrefix, value: /.well-known}
+      timeouts: {request: 1h, backendRequest: 1h}
+      backendRefs:
+        - {name: keycloak, port: 80}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: vpn-console-backend
+  namespace: kube-dc
+spec:
+  parentRefs:
+    - name: vpn-console
+      namespace: envoy-gateway-system
+      sectionName: backend
+  hostnames: ["backend.${DOMAIN}"]
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /api/ui/v1}
+        - path: {type: PathPrefix, value: /api/project-console}
+        - path: {type: PathPrefix, value: /api/vpn}
+      timeouts: {request: 1h, backendRequest: 1h}
+      backendRefs:
+        - {name: kube-dc-backend, port: 8080}

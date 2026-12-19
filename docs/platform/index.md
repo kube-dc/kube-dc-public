@@ -17,6 +17,7 @@ run the management cluster.
 | Install the OS on bare-metal servers through their BMCs | [Provision bare-metal servers with a Metal3 bastion](provision-bare-metal-servers-metal3.md) |
 | Look up every installation option and recovery step | [Installation guide](installation-guide.md) |
 | Understand Organizations, Projects, and access | [Multi-tenancy and access control](architecture-multi-tenancy.md) |
+| Offer VPN to Organizations | [Enable VPN](installation-vpn.md), [operate gateways](vpn.md) and [provide console access](vpn-console.md) |
 | Design provider and Project networks | [Networking architecture](architecture-networking.md) |
 | Qualify client restrictions for exposed workloads | [Exposure source policies](exposure-source-policy.md) |
 | Operate internal platform endpoints | [Internal platform endpoints](internal-platform-endpoints.md) |

@@ -22,6 +22,7 @@ Kube-DC organization. For the operator documentation, see the
   with `kubectl`.
 - Provision a [Managed Cluster](provisioning-cluster.md) of your own for
   operators, custom resource definitions, and other cluster-scoped software.
+- [Connect to private workloads through VPN](vpn.md) when your provider offers it. Organization administrators can [manage gateway access](vpn-management.md).
 - Connect and expose workloads with a private network per Project, public and
   floating IPs, load balancers, and HTTPS ingress. See
   [Service exposure](service-exposure.md).

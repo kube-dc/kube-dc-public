@@ -16,6 +16,7 @@ the internet, how traffic flows, and which tools expose your services.
 
 | Resource | What It Does |
 |----------|-------------|
+| [**VPN gateway**](vpn.md) | Connect your device to permitted private Project resources. [Organization administrators control access](vpn-management.md). |
 | **VPC** | Isolated virtual network for your Project. Every VM and pod gets a private IP here |
 | **Subnet** | Private IP range chosen for the Project when it is created |
 | **EIP** (External IP) | Cloud-internal or public address used by a Project gateway or LoadBalancer Service |

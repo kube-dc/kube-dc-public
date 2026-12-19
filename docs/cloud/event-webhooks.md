@@ -75,6 +75,7 @@ before it.
 | `QuotaNearLimit`, `QuotaReached`, `QuotaNormal` | Organization quota (CPU, memory, storage, pods, public IPv4, object storage) at 80 %, at 100 %, back under 75 % |
 | `OrganizationSuspended`, `OrganizationResumed`, `WorkloadsStopped` | The Organization is suspended or resumed, or its workloads are stopped |
 | `PaymentPastDue`, `TrialEnding` | Only where your provider bills through Kube-DC's own billing |
+| `VPNSessionStarted`, `VPNSessionEnded` | A device connected to or disconnected from a gateway. See [VPN session events](#vpn-session-events). |
 
 The quota, Organization, payment and trial events belong to the whole
 Organization and carry no project. A condition (the `Workload*`, `JobFailed`,
@@ -83,6 +84,25 @@ Organization and carry no project. A condition (the `Workload*`, `JobFailed`,
 (`QuotaNormal` for quota). Previews of an Application (`<app>-pr-<n>`) send no
 `PreviewExpiring`, and a failed build of an Application sends no event; a
 rollout that fails sends `DeploymentFailed`.
+
+### VPN session events
+
+To keep an audit log, subscribe to `VPNSessionStarted` and `VPNSessionEnded`
+for the whole Organization. A webhook filtered by Project won't receive them.
+Allow about a minute for a connection to appear. Only Organization
+administrators can read these events in the Organization feed. The console
+doesn't show them as notifications.
+
+Both events include the following information in `details`.
+
+- The gateway, device ID and name, VPN engine and start time (`since`).
+- The person's Keycloak user ID (`person`) and, when available, `username` and `email`.
+- The client's public address (`source`), tunnel address and a comma-separated list of reachable Projects. A long list ends with `+N more`.
+
+The end event also reports `durationSeconds`, `bytesIn`, `bytesOut` and
+`endedBy` (`disconnected`, `reconnected` or `gateway deleted`). Byte counts
+are empty if the platform restarted during the session. Limit access to the
+destination because these records include personal information.
 
 ## What arrives
 
@@ -112,8 +132,7 @@ rollout that fails sends `DeploymentFailed`.
 }
 ```
 
-`severity` is `info`, `warning` or `critical`. Every member of the
-Organization can read the same events with
+`severity` is `info`, `warning` or `critical`. To list the events you can read in your Organization, run
 `kubectl get platformevents -n my-org -o yaml` (add `-w` to watch, or
 `--field-selector spec.type=DeploymentFailed`). The request has these
 headers, besides `Content-Type: application/json` and

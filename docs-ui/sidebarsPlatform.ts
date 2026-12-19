@@ -12,6 +12,7 @@ const sidebars: SidebarsConfig = {
         'installation-overview',
         'installation-guide',
         'installer-network-layouts',
+        'installation-vpn',
         'installation-storage-layout',
         'restricted-egress-operation',
         'provision-bare-metal-servers-metal3',
@@ -44,6 +45,8 @@ const sidebars: SidebarsConfig = {
         'tenant-vlan-attachment',
         'exposure-source-policy',
         'deploy-metallb-ha',
+        'vpn',
+        'vpn-console',
       ],
     },
     {
