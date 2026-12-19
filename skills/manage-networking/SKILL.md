@@ -52,6 +52,14 @@ also released. Budget any new Project router address separately.
 - Have the user download one profile per device. Keep keys and profiles private. On Apple devices, **Keep device DNS** preserves independent public name resolution. **Use VPN DNS** resolves permitted Service names and routes the tenant console through the gateway when enabled. Console sign-in and permissions still apply.
 - Check the handshake and an authorized destination. For a missing network, replace the WireGuard profile or reconnect OpenVPN. Routes alone grant no access. Revoking a device invalidates its profile. To remove future eligibility, review the user's grants and group membership.
 
+### Verify a gateway or attachment
+
+- VPN is off by default. For platform enablement follow [installation and upgrade](https://docs.kube-dc.com/platform/installation-vpn). Shared gateways offer WireGuard by default. If the operator enables Shared OpenVPN, check the assigned UDP and TCP ports in the gateway endpoint. Each transport has its own port on the shared IP.
+- Review `VPNGateway.spec.exposure.dedicated` before creation. The address Project (`projectRef`) and optional existing address (`eipRef`) are immutable. Plan a replacement gateway and new profiles if either reference must change.
+- Check the Ready condition and the controller-assigned `ProjectVPNAttachment.status.link.interface`. Diagnose a missing or pending link from the attachment conditions. Leave status and gateway networking to the controller.
+- For `spec.openvpn.ssoAtConnect: true`, use a compatible client such as OpenVPN Connect. Verify HTTPS access to the identity provider and backend callback before connecting. Confirm that the gateway trusts the issuer and the device owner can approve their own connection.
+- The platform sets `VPNDevice.spec.certificateSerial` once for an OpenVPN profile and maintains `VPNPeer.owner` for the owner check. Use device revocation and issue a replacement for a lost profile. Never edit device or peer records to change ownership or grant access.
+
 See [connect a device](https://docs.kube-dc.com/cloud/vpn),
 [manage access](https://docs.kube-dc.com/cloud/vpn-management) and
 [gateway examples](https://github.com/kube-dc/kube-dc-public/tree/main/examples/vpn).
