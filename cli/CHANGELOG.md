@@ -1,5 +1,20 @@
 # kube-dc CLI changelog
 
+## v0.9.40-rc3
+
+### Connect through an Organization VPN
+
+Run `kube-dc vpn gateways` to see which Projects you can reach, then
+`kube-dc vpn profile GATEWAY` to register a device. Import the file into
+WireGuard or select `--engine openvpn` for OpenVPN. On macOS, WireGuard uses
+system DNS by default. Choose `--dns vpn` for Project names and the private
+tenant console where the operator has enabled it. Replace older WireGuard
+profiles without an MTU or missing newly attached networks.
+
+Operators can add `--vpn` to a new `kube-dc bootstrap init` installation.
+For existing installations, use `bootstrap/vpn/README.md` in the matching
+Fleet starter. VPN remains off until enabled.
+
 ## v0.9.40-rc2
 
 This prerelease pairs the CLI with the `v0.9.40-rc2` Fleet starter.

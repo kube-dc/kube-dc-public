@@ -372,12 +372,12 @@ func TestVPNErrorWhenOff(t *testing.T) {
 	}
 }
 
-func TestVPNCommandIsHiddenUntilRelease(t *testing.T) {
+func TestVPNCommandIsVisible(t *testing.T) {
 	root := newRootCmd()
 	for _, c := range root.Commands() {
 		if c.Name() == "vpn" {
-			if !c.Hidden {
-				t.Fatal("kube-dc vpn must stay hidden until VPN access is released (VPN1.6)")
+			if !c.IsAvailableCommand() {
+				t.Fatal("kube-dc vpn must appear in help and completion")
 			}
 			return
 		}

@@ -29,13 +29,10 @@ import (
 // gateways. The CLI makes no
 // network interface: it downloads profiles for the stock WireGuard and
 // OpenVPN clients and shows what the caller can reach.
-//
-// Hidden until VPN access is released (VPN1.6).
 func vpnCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:    "vpn",
-		Short:  "Reach Project services from this computer through the Organization's VPN",
-		Hidden: true,
+		Use:   "vpn",
+		Short: "Reach Project services from this computer through the Organization's VPN",
 		Long: `VPN access connects this computer to the Projects you may use in an
 Organization, through a gateway the Organization admin runs. Download a
 profile and import it into the stock WireGuard or OpenVPN app.
@@ -162,9 +159,9 @@ func vpnProfileCmd() *cobra.Command {
 		Short: "Download a profile for the stock WireGuard or OpenVPN app",
 		Long: `Registers this computer with the gateway and writes a profile file for
 the stock WireGuard or OpenVPN app. The key is made here and written only
-into the file (mode 0600); keep the file private and delete it once
-imported. The profile reaches every Project of the gateway you may use,
-now and later, until it expires or is revoked.
+into the file (mode 0600). Keep the file private and delete it once
+imported. The gateway enforces current Project grants. Replace a WireGuard
+profile if it lacks routes for a newly attached Project network.
 
 On macOS, a WireGuard profile keeps system DNS by default. Use Project IP
 addresses or select --dns vpn for Service names. With VPN DNS on a Mac,
