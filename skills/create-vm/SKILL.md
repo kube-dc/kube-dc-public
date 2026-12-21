@@ -30,6 +30,19 @@ Project key to sign in as the image's cloud user, pass the selected offer's
 access only. If a shared key is required, stop and request a qualified
 image. Never guess a login from an alias.
 
+For first-boot data disks, check the selected persistent offer for a
+positive `maxDataDisks`. Use **Storage & guest** in the VM wizard or the
+Managed SSH provisioning API. The `vm_ssh` create action currently accepts
+only the root disk. If extra disks are required, do not silently omit them.
+
+For the API, prepare unused persistent volume claims in the same Project.
+Send `dataDisks` in attachment order, up to the advertised limit. Each entry
+needs the PVC's `claimName` and `claimUID`. For a DataVolume, read the UID
+of its backing PVC. Keep the order, claim identities and operation ID on
+retry. If creation stops, check the original operation and retained claims
+before allocating more storage. Verify devices inside the guest with
+`lsblk` and preserve existing data.
+
 Use the following steps for a classic VM.
 
 ## 1. Select from the live catalog
