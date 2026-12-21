@@ -60,6 +60,14 @@ path "+/+/metadata/*"           { capabilities = ["create","read","update","dele
 path "+/+/delete/*"             { capabilities = ["update"] }
 path "+/+/undelete/*"           { capabilities = ["update"] }
 path "+/+/destroy/*"            { capabilities = ["update"] }
+# Only the UID-bound Project GitOps coordinator may use these credentials.
+# The provisioning manager configures mounts and roles without data access.
+path "+/+/data/_kdc_gitops/*"     { capabilities = ["deny"] }
+path "+/+/metadata/_kdc_gitops/*" { capabilities = ["deny"] }
+path "+/+/delete/_kdc_gitops/*"   { capabilities = ["deny"] }
+path "+/+/undelete/_kdc_gitops/*" { capabilities = ["deny"] }
+path "+/+/destroy/_kdc_gitops/*"  { capabilities = ["deny"] }
+
 # Reserved managed-service credentials (kube-dc-svc-*): this controller must
 # NOT write them, in any Org or mount.
 #

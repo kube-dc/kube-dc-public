@@ -2,6 +2,22 @@
 
 ## v0.9.40-rc3
 
+This prerelease pairs the CLI with the numbered `v0.9.40-rc3` Fleet starter.
+
+### Prepare Project GitOps
+
+Project GitOps is an opt-in preview. The controller policy now reserves
+`_kdc_gitops/` for Project repository credentials. Before enrollment, check
+the prefix for existing uses and follow the [operator guide](https://docs.kube-dc.com/platform/project-gitops)
+to refresh OpenBao policy generation 9 and verify the installed rules.
+
+### Create a managed VM
+
+On installations that support first-boot disks, the console can attach
+Project data disks when a managed VM starts. The request keeps the identity
+of each disk across retries. If the request stops, check **Block storage**
+for retained volumes before creating more disks.
+
 ### Connect through an Organization VPN
 
 Run `kube-dc vpn gateways` to see which Projects you can reach, then

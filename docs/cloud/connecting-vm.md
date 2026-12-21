@@ -56,6 +56,34 @@ To paste text, enter it in the **Type or paste text for the guest…** box under
 
 ---
 
+## Project keys and local keys
+
+The QEMU guest agent can sync the Project key for the image login, such as
+`ubuntu`, even when **Enable managed SSH** is off. Named managed SSH accounts
+have a separate access policy. Use [personal SSH keys](managed-vm-ssh.md)
+for those accounts.
+
+To check the image login, run this inside the VM as that user. Use the
+client address and host name for your connection if the server has
+connection-specific rules.
+
+```bash
+sudo sshd -T -C "user=$(id -un),host=localhost,addr=127.0.0.1" | grep -i '^authorizedkeysfile '
+```
+
+- If the output includes `/home/kdc-project-ubuntu/.ssh/authorized_keys` for
+  `ubuntu`, the guest agent updates that separate file. Keep local keys in
+  `~/.ssh/authorized_keys`, one public key per line.
+- On older images the agent can replace `~/.ssh/authorized_keys` on every
+  sync, even if you added a newline. Use `~/.ssh/authorized_keys2` for local
+  keys only if it appears in the output. Otherwise ask the guest administrator
+  to configure a separate key file.
+
+Keep the current session open until you verify the new login in a second
+session. Remove local keys separately when revoking access. Project key
+rotation leaves them in place. Updating the platform does not change a VM's
+existing root disk.
+
 ## SSH access through a floating IP
 
 For direct SSH access from your local machine, assign a [Floating IP](public-floating-ips.md) to your VM:
@@ -279,7 +307,7 @@ The connection methods compare as follows:
 ### SSH connection refused
 
 - Verify guest agent is running: `kubectl get vmi ubuntu -o jsonpath='{.status.conditions[?(@.type=="AgentConnected")].status}'`
-- Check if SSH keys are injected: `virtctl console ubuntu` and verify `~/.ssh/authorized_keys`
+- Check Project key sync with `kubectl get vmi ubuntu -o jsonpath='{.status.conditions[?(@.type=="AccessCredentialsSynchronized")].status}'` and [check the SSH key files](#project-keys-and-local-keys).
 - Confirm SSH daemon is running inside the VM: `systemctl status sshd`
 
 ### VNC console black screen

@@ -5,7 +5,7 @@ description: Where each managed SSH image build keeps its data, how much space i
 
 # Managed SSH image storage
 
-An installation that builds its own managed SSH images (the `vm-ssh-site-images` job, see [Set up managed SSH](managed-vm-ssh.md)) adds a new **generation** each time it rebuilds its configured families. Depending on the build image, they can include Debian 12, Debian 13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 9, AlmaLinux 10, Oracle Linux 10 and Fedora 45. This page explains where a generation is stored, how much space it takes, and why older generations stay. For the path from build to VM, see [How managed SSH images reach a VM](managed-ssh-image-flow.md).
+An installation that builds its own managed SSH images (the `vm-ssh-site-images` job, see [Set up managed SSH](managed-vm-ssh.md)) adds a new **generation** each time it rebuilds its configured families. Depending on the build image, they can include Debian 12, Debian 13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 9, AlmaLinux 10, Oracle Linux 9, Oracle Linux 10 and Fedora 45. This page explains where a generation is stored, how much space it takes, and why older generations stay. For the path from build to VM, see [How managed SSH images reach a VM](managed-ssh-image-flow.md).
 
 ## When a new generation is built
 

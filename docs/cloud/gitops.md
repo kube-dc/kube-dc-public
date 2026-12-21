@@ -18,7 +18,7 @@ If your installation offers Project syncs, use the built-in workflow below. You 
 
 ## Project syncs on enabled installations
 
-Project GitOps is an opt-in alpha. The **GitOps** section appears on installations that offer it. Each sync belongs to one Project and follows one GitHub.com repository, exact branch and non-root folder. The platform operates Flux for you. You can keep several Projects in one repository.
+Project GitOps is an opt-in alpha. The **GitOps** section appears on installations that offer it. Each sync belongs to one Project and follows one Git repository, exact branch and non-root folder. The platform operates Flux for you. You can keep several Projects in one repository.
 
 ```text
 org/
@@ -29,16 +29,22 @@ org/
     settings.yaml
 ```
 
-The example uses the optional internal Application profile for Project A. The default profile can use an internal Service and a stateless Deployment in that directory. The example maps `org/projectA` to the payments Project and `org/projectB` to reports. Choose the destination in the console. Directory names do not route deployments. Review repository access first. GitHub App access can cover the entire repository. A branch writer can change every Project that follows that branch. Use protected branches, required reviewers and CODEOWNERS. Use separate repositories if the teams must have separate read or write access.
+The example uses the optional internal Application profile for Project A. The default profile can use an internal Service and a stateless Deployment in that directory. The example maps `org/projectA` to the payments Project and `org/projectB` to reports. Choose the destination in the console. Directory names do not route deployments. Review repository access first. Repository credentials can cover the whole repository. GitLab sign-in can also grant read access to other repositories visible to your account. A branch writer can change every Project that follows that branch. Use protected branches, required reviewers and CODEOWNERS. Use separate repositories if the teams must have separate read or write access.
 
 ### Connect and activate
 
-1. Open the destination Project, choose **GitOps** and **New sync**. Sign in with an account that administers the GitHub repository. The site's GitOps App must be installed on that repository. Connecting an Application is a separate operation.
+1. Open the destination Project, choose **GitOps** and **New sync**. Choose an available connection method. Connecting an Application is a separate operation.
+   - For **GitHub App**, install the site's GitOps App on the repository and sign in as a repository administrator.
+   - For **GitLab sign-in**, check the displayed server and sign in as a Maintainer or Owner. Use a dedicated account with limited memberships.
+   - For **HTTPS credentials**, choose an approved repository and branch, enter the Git username and a read-only token or password, then choose **Verify repository**.
+   - For **SSH deploy key**, register a dedicated public key for read-only access on that repository. Choose the repository and branch, choose the matching unencrypted private key file and choose **Verify repository**. Keep your personal SSH key separate.
 2. Select the repository, exact branch, directory and check interval. The default is five minutes. Review the source and create the paused sync. The sign-in window expires after ten minutes. If a draft already exists, choose **Connect repository** on its card.
 3. Review the commit and the inventory. Check the files in Git, including images, resource requests, labels and ports. Preview lists planned objects. Quota, admission and runtime checks can still fail during activation.
 4. Choose **Approve and activate** where execution is enabled. Later changes on that branch apply automatically. If the folder changed while you were reviewing, request a fresh preview. A newer commit outside the folder can advance the checked revision without redeploying anything.
 
 A Project admin can connect and control syncs. Developers with read access can inspect revisions and activity. A Git-only contributor needs repository access and the ordinary pull request workflow. Keep credentials, private keys and secret values out of the folder.
+
+The picker keeps GitLab and direct credentials in memory for up to ten minutes. Authorization stores them in Project-specific OpenBao storage. To rotate access, pause the sync, revoke its connection and reconnect. Remove old tokens and deploy keys or revoke OAuth access at the Git server too.
 
 ### Declare the draft with IaC
 
@@ -58,6 +64,8 @@ spec:
   interval: 5m
   suspend: true
 ```
+
+The example uses the GitHub App. For other servers, add `server: git.example.test` and `method: gitlab`, `method: https` or `method: ssh` inside `spec.source`. Set `repository` to the exact path such as `acme/team/iac`, without a URL, credentials or `.git` suffix. A Project admin authorizes the paused draft in the console. Use small IaC repositories because these methods fetch a shallow snapshot of the repository, including changes outside the selected folder.
 
 Preview-only installations reject activation, including through the Kubernetes API. When activation becomes available, request a new preview and review it before approving.
 

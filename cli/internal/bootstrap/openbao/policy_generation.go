@@ -87,7 +87,9 @@ import (
 //     pki mount kube-dc-vpn-ca (named, so the SSH CA's roles and issue
 //     paths stay closed): root generation, roles device and server, and
 //     issue/server; never sign/ (2026-12-11).
-const PolicyGeneration = 8
+//   - Generation 9 removes manager data access under the reserved
+//     _kdc_gitops directory for Project repository credentials.
+const PolicyGeneration = 9
 
 // AnnotationPolicyGeneration stores the last-stamped generation
 // number on svc/openbao. Distinct from AnnotationControllerAuthInstalled

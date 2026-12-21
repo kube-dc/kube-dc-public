@@ -36,9 +36,17 @@ before enrolling a Project.
    `organization`, `project`, `projectUID` and `namespaceUID`. Verify the
    Project's Ready state, namespace attestation and owning Organization. Do
    not reuse pins after a namespace or Project has been replaced.
+   A namespace that predates the creation marker can keep preview access
+   with `legacyPreview: true` on that Project entry. First verify the
+   Project's namespace UID in status and its manager-owned UID annotation
+   against the live namespace. Keep the original creation metadata intact.
+   A missing marker requires both matching UID pairs in the enrollment
+   ConfigMap. An empty or conflicting marker denies access. Legacy
+   Projects remain preview-only even when other Projects execute.
 5. Start with `enabled: true` and `execution: false`. Preview uses the
    controller and isolated renderer. Exercise access, tenant boundaries,
-   rejected inputs, sign-in and preview. Use separate GitHub App credentials.
+   rejected inputs, sign-in and preview. Configure [GitLab or direct credentials](#optional-gitlab-and-direct-credentials)
+   where needed. When GitHub is enabled, use separate GitHub App credentials.
    The App requires metadata, contents and Actions variables read access.
    Configure the exact callback `https://console.example.test/api/ui/v1/gitops/callback`
    on the origin serving the console. The host-only session cookie must reach
@@ -48,15 +56,228 @@ before enrolling a Project.
    authoritative. Use one controller replica. Restarting it cancels pending
    browser connections.
 6. For an authorized execution test, first verify the conditions below on
-   the specific site. Supply the verified registry and trust settings. Only
-   after review set `fleetQualified: true` and `execution: true`. Increment
-   `executionEpoch` to a new positive integer each time execution is enabled.
-   Keep the last value on disable. A replaced enrollment ConfigMap requires
+   the specific site. Supply the verified registry and trust settings. Keep
+   execution disabled while upgrading the platform admission policy first,
+   then the matching coordinator image, chart and console. Verify existing
+   previews and the deny-all writer policy. Never use an older site-wide
+   coordinator for a mixed installation.
+7. Only after review set `fleetQualified: true` and `execution: true` at the
+   site and set `execution: true` on each approved `projects[]` entry. The
+   default for an omitted Project option is preview only. Select one to
+   eight attested Projects. The admission policy and coordinator compare
+   the selection to each Project UID and namespace UID. The chart grants
+   workload patch and writer binding rights only in selected namespaces.
+   Other Projects retain previews and do not receive signed push wakeups.
+8. Increment `executionEpoch` to a new positive integer on enable and on
+   any change to the selected Projects or their pins. The epoch is shared.
+   Pause all active syncs before the change. Disconnect departing syncs
+   and verify cleanup while the old role bindings still exist. Generate
+   and approve a fresh preview for every sync that will execute after the
+   change. Previews outside the selection cannot authorize a write. Keep
+   the last epoch on disable. Replacing the enrollment ConfigMap requires
    new grants even when the number is unchanged. Enabling execution
    installs the private Flux pair and writer webhook. Test the webhook and
    native controls together before granting access to tenants. Leave
    `applications` off until the platform Application controller and its
    generated child policy have passed integration tests.
+
+## Optional GitLab and direct credentials
+
+These opt-in paths are pending acceptance. Keep execution disabled during
+qualification. Existing GitHub App sources omit `server` and `method`.
+For an installation without GitHub, set `githubApp: false` and
+`githubProxy.enabled: false` in the Project GitOps chart. Keep the existing
+`callbackURL` on the console origin, even then. The coordinator derives the
+separate GitLab URL from it.
+
+### Enroll a Project
+
+1. Enable the platform's per-Organization OpenBao integration and Kubernetes
+   auth at `auth/k8s-host`. Check for uses of the reserved `_kdc_gitops/`
+   prefix across KV mounts. Generation 9 explicitly denies the provisioning
+   manager direct data and metadata operations there. Refresh the installed
+   policy with `kube-dc bootstrap openbao setup-controller-auth <cluster> --repo <fleet-repo> --refresh-policy`.
+   Check the installed policy and the `kube-dc.com/openbao-policy-generation`
+   annotation on `openbao/service/openbao`. Editing the annotation alone
+   leaves older permissions in effect.
+2. Select the live Project UID from the enrollment in `projects`. Add it to
+   the platform chart. Set `gitLabOrigin` only for GitLab OAuth. Use the
+   canonical HTTPS origin including any non-default port, without a path
+   or trailing slash.
+
+```yaml
+# charts/kube-dc
+projectGitOps:
+  enabled: true
+  controlNamespace: kdc-project-sync
+  repositoryProjectUIDs:
+    - "12345678-1234-1234-1234-123456789abc"
+  gitLabOrigin: https://git.example.test
+```
+
+3. For GitLab sign-in, register one **public** application on a root-mounted
+   [self-managed GitLab instance](https://docs.gitlab.com/integration/oauth_provider/).
+   Turn off Confidential, select only `read_api` and `read_repository`,
+   and register exactly `https://console.example.test/api/ui/v1/gitops/gitlab/callback`
+   with the real tenant console origin. Configure the public application
+   ID below. The [authorization code flow with PKCE](https://docs.gitlab.com/api/oauth2/)
+   uses S256, one-use state and a browser proof. There is no client secret
+   setting. Protect callback queries and login bodies from logs, traces and
+   session recording.
+4. Add approved Git peers to the Project GitOps chart. This fragment
+   supplements the normal UID, admission, TLS and image settings. Replace
+   the documentation addresses and placeholders. Omit both SSH fields
+   until you verify the server public key through a trusted channel.
+
+```yaml
+# charts/project-gitops
+execution: false
+callbackURL: https://console.example.test/api/ui/v1/gitops/callback
+repositoryAccess:
+  baoServerName: bao.example.test
+  manageBaoIngress: false
+  servers:
+    - host: git.example.test
+      ip: 192.0.2.7
+      httpsPort: 443
+      gitLabClientID: public-application-id
+      sshPort: 22
+      sshHostKey: "ssh-ed25519 <base64-host-public-key>"
+      projects:
+        "12345678-1234-1234-1234-123456789abc":
+          - acme/team/iac
+```
+
+A Project UID in the server map enables GitLab discovery if the server
+has a client ID. Discovery considers the first 300 active membership results
+with at least Maintainer access. The coordinator checks the user, role,
+repository and namespace IDs and current path again during authorization.
+GitLab's user token can read more repositories than the selected sync.
+Use a dedicated account with narrow membership or an individual deploy key
+where this matters.
+
+The repository list restricts **direct** access only. Use an empty list for
+OAuth alone. Omit `gitLabClientID` for a direct-only host. Up to 16 servers
+can provide HTTPS Basic and SSH under the `git` account. Keep the serialized
+server list below 96 KiB. Each needs a stable
+IPv4 address and supports the Git upload-pack protocol at `/group/repo.git`.
+Use host-relative paths without the suffix, including any subgroups.
+Never put deploy keys, passwords, user tokens or a GitLab client secret in
+Helm, Git, an Application, a ProjectSync or the tenant SecretStore.
+
+### Self-service clone URLs
+
+Enable `repositoryAccess.publicGit` for selected Project UIDs to let their
+admins connect a publicly reachable Git service. Repository visibility
+may be public or private. Each Project still needs its own enrollment,
+quota, OpenBao mount and explicit authorization. This setting grants no
+workload permissions. An empty Project list switches it off.
+
+```yaml
+repositoryAccess:
+  baoServerName: bao.example.test
+  publicGit:
+    projectUIDs:
+      - "12345678-1234-1234-1234-123456789abc"
+    excludedDomains: [cloud.example.com]
+    excludedCIDRs: [203.0.113.32/28]
+    knownHosts: {}
+```
+
+Replace the example addresses. Include all public infrastructure ranges
+and DNS domains used for cluster management and internal services.
+Optionally set `knownHosts` to a map of approved DNS names to verified
+SSH host public keys. Configured `servers` retain their separate repository
+lists, ports and trust settings. Self-service access cannot override them.
+
+1. Open **GitOps → New sync**. Choose **HTTPS credentials** and enter
+   `https://git.example.com/group/project.git`. Enter a read-only username
+   and token, or select **Read a public repository without credentials**.
+   Failed authentication never falls back to anonymous access.
+2. For SSH choose **SSH deploy key**. Enter `git@git.example.com:group/project.git`
+   or `ssh://git@git.example.com/group/project.git`. If prompted, paste the
+   server public key in OpenSSH format (key type and base64 data) from a
+   verified provider source. Upload a separate, unencrypted, read-only
+   deploy key. Never send the server's private key.
+3. Check the displayed host and branch before verification. Select a folder
+   and review the draft before granting access. For an IaC draft set
+   `source.server` to the DNS name, `source.method` to `https` or `ssh` and
+   `source.repository` to the host-relative path without `.git`. Keep
+   credentials out of the manifest. Revoke before changing server trust.
+
+A dedicated tokenless egress pod accepts DNS-name connections only from
+the coordinator. It resolves absolute names for each connection, rejects
+mixed or excluded IPv4 answers and dials a checked numeric address.
+The reader validates TLS or the SSH host key end to end. Only TCP 443
+and 22 are supported. A private CA, private routing or a custom port
+requires an operator-configured server. Require an enforcing CNI and
+verify the site's exclusions before enabling this option. The pod requests
+10m CPU and 32 MiB memory. The regular Git pack and render limits apply.
+
+### Trust, storage and cleanup
+
+For configured servers the coordinator dials the pinned Git IP and port directly, verifies TLS
+against the host name and rejects redirects. SSH verifies the pinned server
+key. The GitHub proxy is independent. Use `servers[].ca` and `baoCA` for
+private CA bundles in PEM. The OpenBao service is
+`openbao-active.openbao.svc:8200` with TLS verified against `baoServerName`.
+For deployments terminating TLS at an existing Envoy Gateway, set
+`repositoryAccess.baoGateway` to an object with its `service`, `namespace`,
+Gateway `name` and HTTPS `targetPort`. The client dials Service port 443
+with the OpenBao hostname for SNI and routing. This mode replaces direct
+OpenBao egress. Leave `manageBaoIngress` off for gateway deployments.
+If the gateway uses host networking, verify TLS from the coordinator's
+network on every backend. Some CNIs require a separate egress policy
+for the exact host addresses and HTTPS port. Scope it to the coordinator
+and review the addresses whenever the Gateway endpoints change.
+For native TLS allow only the coordinator pods. Enable `manageBaoIngress` only when there
+is already an OpenBao ingress allowlist covering its other clients. A first
+NetworkPolicy could otherwise isolate those pods. Verify service translation
+and both directions of the network policy on the target CNI.
+
+The manager provisions a dedicated `kube-dc-git-<ProjectUID>`
+[KV v2 mount](https://openbao.org/docs/apis/secret/kv/kv-v2/) inside the
+Organization namespace. The coordinator uses its projected
+`kube-dc-project-gitops` audience token to obtain short-lived per-Project
+leases. The role permits individual data reads and writes plus metadata
+deletion for cleanup. The provisioning manager remains privileged over
+mounts and policy configuration. A compromised coordinator could access
+credentials across enrolled Projects. Protect both identities and backups.
+
+The picker holds credentials in memory for up to ten minutes. Authorization
+first creates a disabled private grant, then stores a single KV version
+with compare-and-set and finally activates the grant. Kubernetes stores
+a random reference. The coordinator refreshes GitLab tokens using version
+checks. If refresh succeeds at GitLab but persistence fails, reconnect.
+Credentials are bound to the grant and server trust settings. Revoke and
+reconnect when changing a pin or rotating a credential.
+
+Revocation disables the grant before deleting all versions. Failed storage
+cleanup stays queued. Disconnect and confirm cleanup before removing server
+settings, Project enrollment or coordinator access. Project deletion also
+retires its owned mount. Revoke tokens, OAuth access and deploy keys at the
+provider separately. Removing local credentials does not invalidate external
+copies or historical backups.
+
+### Resource limits and acceptance
+
+Suspended syncs require a manual **Preview** after a push. Active GitLab
+and direct sources poll branches. A changed commit anywhere in the
+repository can trigger a depth-one fetch and another reconciliation. Directory
+browsing also fetches a snapshot. Use small IaC repositories. Each coordinator
+runs one reader subprocess at a time with an 18-second budget including
+queueing. The 112 MiB Go memory target is soft. The pod limit also covers
+the parent. The reader bounds the pack to 12 MiB, 12,000 objects, 24 MiB
+of inflated data including delta results and 5 MiB per object. The selected
+folder still has the 250-file and 5 MiB total limits. Symlinks, submodules
+and executable files in that folder fail closed.
+
+Before enabling a site, exercise GitLab sign-in, token rotation, SSH and
+HTTPS against disposable repositories. Check invalid CAs and SSH pins,
+cross-Project denial, loss of membership, replay, quota and pack limits.
+Inspect request logs and tenant objects for credential exposure. Disconnect
+during an OpenBao outage, restore it, confirm cleanup and repeat with a
+deleted and re-created Project. Verify existing GitHub callbacks separately.
 
 ## Required infrastructure
 
@@ -64,11 +285,11 @@ before enrolling a Project.
 |---|---|
 | `project-gitops-tls` | `tls.crt` and `tls.key` for `project-gitops.<control>.svc`. The API server and the backend must trust the chain. Set `admissionCABundle` to base64 PEM. |
 | `renderer-tls`, `renderer-client` | Renderer service certificate and key for `renderer.<control>.svc`, plus `client-ca.crt`. Issue the controller its own client certificate and key and `ca.crt`. Use dedicated trust roots. The renderer has no service account token or egress. |
-| `gitops-github` | `GITHUB_APP_ID`, `private-key.pem`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and optionally a random `GITOPS_WEBHOOK_SECRET` of at least 32 bytes. Grant access only to selected repositories. |
+| `gitops-github` when GitHub is enabled | `GITHUB_APP_ID`, `private-key.pem`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and optionally a random `GITOPS_WEBHOOK_SECRET` of at least 32 bytes. Grant access only to selected repositories. |
 | `artifact-publisher`, `artifact-reader` | Write credentials `REGISTRY_USER`, `REGISTRY_PASSWORD` for one private repository. Use a distinct read-only dockerconfigjson Secret for source-controller. Keep authentication challenges on the registry origin. |
-| `registry-ca`, `artifact-signer`, `artifact-verification` | Registry `ca.crt`, an ECDSA P-256 private key in `tls.key`, and the corresponding public key in `cosign.pub`. Only the publisher needs signing material. Rotate by trusting both public keys first and re-signing active bundles before retiring the old key. |
+| `registry-ca`, `artifact-signer`, `artifact-verification` | Registry `ca.crt` trusted only by the publishing client and the Flux source. Supply the complete CA chain for the registry host. Use an ECDSA P-256 private key in `tls.key`, and the corresponding public key in `cosign.pub`. Only the publisher needs signing material. Add a second [`.pub` key](https://fluxcd.io/flux/components/source/ocirepositories/#cosign), rotate the publisher and re-sign all active and staged bundles before retiring the old key. Verify both old and new artifacts during overlap. |
 | Workload identities | SPIFFE CSI socket at `/identity/agent.sock`. Issue exact `spiffe://<trustDomain>/ns/<control>/sa/source-controller` and `.../sa/kustomize-controller` identities. Prove denial to an unrelated client. |
-| Networking | Use enforced NetworkPolicy, explicit API, DNS, registry and proxy host CIDRs, and a filtering CONNECT proxy allowing only GitHub API and OAuth endpoints. Set `admissionSourceCIDRs` to the observed API-server source addresses. Verify ingress separately from the outbound `apiCIDR`, service NAT and private CA behavior on the target CNI. Restrict all other access to control services. |
+| Networking | Use enforced NetworkPolicy, explicit API, DNS, registry and proxy host CIDRs, and, for the GitHub App, a filtering CONNECT proxy allowing only GitHub API and OAuth endpoints. Set `admissionSourceCIDRs` to the observed API-server source addresses. Verify ingress separately from the outbound `apiCIDR`, service NAT and private CA behavior on the target CNI. Restrict all other access to control services. |
 | Registry lifecycle | Encrypt private objects and backups. Exclude current and staged digests and their signature tags from garbage collection. Configure and verify cleanup of unreferenced artifacts within 24 hours before enrollment. This requires registry-side tooling. |
 
 The alpha controller currently holds both GitHub and signing credentials.
@@ -112,8 +333,14 @@ Check reachability after prefix changes. Do not broaden egress on failure.
 
 ## Check capacity and failures
 
-The alpha permits at most eight connected syncs per site, three per Project,
-and 100 desired and 100 retained objects per sync. The controller estimates
+A site allows up to 16 enrolled Projects and 16 connected syncs in total.
+At most eight Projects may execute. Their connected syncs reserve up to
+eight slots in total, including paused grants. Preview-only Projects do
+not use these slots. Before selecting Projects count their existing grants.
+The controller checks the limits at consent and again at initial activation.
+Excess grants must be revoked or disconnected before activation. Each
+Project allows up to three syncs. Each sync allows 100 desired and 100
+retained objects. For execution the controller estimates
 worst-interval recurring reads per GitHub installation, limits enrollment
 to 2,250 estimated requests per hour and rate-limits provider reads at 3,500
 per hour. Actual usage varies with directory depth, changes, retries and
@@ -151,7 +378,9 @@ before retrying. Never bypass verification or relax admission to recover.
 
 ## Stop and rollback
 
-Pause each sync or revoke its grant. Check the execution permit is closed
+For a planned rollback, pause each sync or revoke its grant. Disconnect
+the syncs whose Projects will lose execution rights, preserving workloads.
+Check the execution permit is closed
 and both the impersonation and target RoleBindings are absent. If the
 controller is unavailable, block the private writer identities first,
 stop the tenant pair, verify denial, then restore the controller to finish

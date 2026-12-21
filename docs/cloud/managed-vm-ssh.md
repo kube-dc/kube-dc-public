@@ -62,11 +62,23 @@ images when your Project has an approved root snapshot.
 3. Keep **Also allow the Project SSH key** checked to add the Project SSH
    key for the image's login user, such as `ubuntu`. That user then has a
    terminal with the Project key when managed SSH is unavailable. Clear the
-   box for managed SSH only. You cannot add the key to a managed VM later.
-4. Set CPU, memory, and root disk capacity. Use the storage class and minimum
-   size shown for the selected image. Keep automatic Project networking and
+   box for managed SSH only. You can also request the Project key later
+   from **Access** when the image and your permissions allow it.
+4. Set CPU, memory, and root disk capacity. The VM uses the approved
+   snapshot and storage class for its persistent root disk. Check the VM
+   limits against your Project quota and allow for launcher overhead.
+   Managers that set explicit limits reserve 10% above guest memory. A
+   24 GiB guest then has a VM limit of about 26.4 GiB before that overhead.
+   Earlier managers, including v0.9.40-rc3, can inherit a higher default.
+   Keep automatic Project networking and
    start the VM on creation so the guest can enroll.
-5. Submit the request. Use **Check progress** to resume the same request until
+5. When the image supports first-boot data disks, use **Storage & guest**
+   to create an empty disk or select an unused Project disk. The console
+   creates new volumes before submitting the VM request. They count toward
+   storage quota and remain in **Block storage** if creation stops. The VM
+   starts with the selected disks attached. Inside Linux, check them with
+   `lsblk` before formatting or mounting any new disk.
+6. Submit the request. Use **Check progress** to resume the same request until
    the guest applies its SSH policy. Open the VM and confirm that **Access**
    shows **Managed SSH enabled**.
 
@@ -75,6 +87,11 @@ methods shown in **Connect** after enrollment. On a VM with the Project key,
 **Connect** also offers **Terminal with Project key**, and you can sign in
 from a workstation with the private key in the Project's
 `ssh-keypair-default` Secret.
+
+For personal SSH access, register a key for your named account. If you also
+manage keys inside the image's login account, check
+[how the image stores Project keys](connecting-vm.md#project-keys-and-local-keys)
+before editing its files.
 
 The root disk and its files survive a restart. Use the VM configuration
 controls to edit CPU, memory, and shutdown grace when your Project role
