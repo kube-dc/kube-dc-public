@@ -20,7 +20,7 @@ Set up an installation in this order: check the prerequisites, build the guest i
 
 ## Prepare the guest images
 
-Each installation builds its own managed SSH images. The default way is a daily job on the installation. It downloads pinned vendor images of Debian 12, Debian 13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 9, AlmaLinux 10, Oracle Linux 9, Oracle Linux 10 and Fedora 45, installs the managed SSH agent of your Kube-DC release, and seals the disks. The baker boots two clones under KVM. Its managed-login test gives a clone a larger disk and checks that both the root partition and its mounted filesystem grow. On Oracle Linux the root is an LVM logical volume; the agent grows the partition, the physical volume and the root volume, and the test checks that no space stays unallocated. It also opens a named SSH session and writes a temporary file in the user's home directory. A failed check prevents publication of that image. Fedora and AlmaLinux guests run the agent with SELinux enforcing. The job then imports each disk as a Block/ReadWriteMany golden image with a retained snapshot and selects the set for the Project image catalog. New VMs start from copy-on-write clones of those snapshots. A generic catalog image or a successful OS boot alone does not establish support. [How the images reach a VM](managed-ssh-image-flow.md)
+By default a daily job builds managed SSH images locally. The builder version and site policy determine which families it offers. The builder can include pinned vendor images for Debian 12, Debian 13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 9, AlmaLinux 10, Oracle Linux 9, Oracle Linux 10 and Fedora 45. It installs the managed SSH agent of your Kube-DC release, and seals the disks. The baker boots two clones under KVM. Its managed-login test gives a clone a larger disk and checks that both the root partition and its mounted filesystem grow. On Oracle Linux the root is an LVM logical volume; the agent grows the partition, the physical volume and the root volume, and the test checks that no space stays unallocated. It also opens a named SSH session and writes a temporary file in the user's home directory. A failed check prevents publication of that image. Fedora and AlmaLinux guests run the agent with SELinux enforcing. The job then imports each disk as a Block/ReadWriteMany golden image with a retained snapshot and selects the set for the Project image catalog. New VMs start from copy-on-write clones of those snapshots. A generic catalog image or a successful OS boot alone does not establish support. [How the images reach a VM](managed-ssh-image-flow.md)
 
 1. Choose the storage profile. The built-in Ceph profile uses `rbd-vm` and the `rbd-vm-golden` snapshot class. For an external CSI backend, configure all four `VM_PREPARED_*` settings, including the Flux Kustomization that supplies the classes. Verify Block/ReadWriteMany restore, `Immediate` binding, `Delete` volume reclaim, and `Retain` snapshot deletion on that driver. Qualify live migration separately if you intend to offer it. [External CSI profile and qualification](vm-storage-tiers.md#use-a-qualified-external-csi-class)
 2. On a fresh install, run your normal `kube-dc bootstrap init` with `--dry-run`. With the default `--managed-ssh-images=auto`, the plan adds `vm-ssh-site-images.yaml` and `vm-ssh-managed-goldens` when the installation has KubeVirt, the storage profile and image acceleration with object storage. `--managed-ssh-images=on` fails instead of skipping them, and `--managed-ssh-images=off` leaves them out. When the registry depot is installed, the job also pushes each image there as a ContainerDisk. [Installation guide](installation-guide.md)
@@ -32,7 +32,7 @@ Each installation builds its own managed SSH images. The default way is a daily 
    kubectl -n kube-dc logs -f job/vm-ssh-site-images-first
    ```
 
-   A family that fails keeps its previous image, and the job never selects a set that drops a family the current selection offers. A later run rebuilds a family only when its inputs change, such as after a Kube-DC upgrade.
+   A failed family keeps its previous image. Routine runs reuse unchanged, available disks. Use [Managed SSH in Admin](managed-ssh-image-flow.md#manage-images-in-admin) to check the build, enable a supported family, force a rebuild or retire a family.
 
 5. Check the candidates and the selection. Each DataVolume has succeeded, each claim uses the intended class and access mode, and each snapshot reports `readyToUse: true`. The ConfigMap's `security.kube-dc.com/vm-ssh-release` annotation names the selected build.
 
@@ -104,7 +104,7 @@ Check these before you enable managed SSH. The installation creates the journal 
      vmSSH:
        enabled: true
        certificateSigner: true
-       pilotOrganizations:
+       organizations:
          - ORGANIZATION
        operatorManagedSSORealms: []
        launcherAudience: urn:kube-dc:vm-ssh-INSTALLATION
@@ -116,11 +116,13 @@ Check these before you enable managed SSH. The installation creates the journal 
 
    Use `operatorManagedSSORealms: []` when the manager reconciles every SSO
    provider. On upgrades, list any existing operator-managed realms
-   explicitly before changing the pilot Organization list.
+   explicitly before changing the Organization list.
+
+   Replace `ORGANIZATION` with an Organization name. The default `organizations: all` includes all Organizations. A nonempty deprecated `pilotOrganizations` list takes precedence, so migrate that list to `organizations` and clear the old setting together. To stop new managed VM creation for one Organization while keeping existing access, set the annotation `security.kube-dc.com/vm-ssh: disabled` on that Organization.
 
    `launcherAudience` must be unique to this installation. `ephemeralCreateOrigin` also serves persistent guest enrollment. Set `persistentSnapshotControllerUsername` to the service account of your CSI snapshot controller when it differs from the chart default. `certificateSigner` needs the OpenBao policy refresh of the previous section; leave it `false` to offer public keys and browser sessions only. On an external CSI profile, also set `projectCatalog.storageClass` and `projectCatalog.snapshotClass` to your prepared classes; otherwise the catalogs stay `Preparing`.
 
-2. Reconcile and wait until the Project image catalogs list the images. In `shadow` mode the manager builds a catalog and protected mirrors for each eligible Project, and nothing offers them yet. A Project is eligible when its Organization is in `pilotOrganizations` and its namespace was created for the Project. The manager attests older Project namespaces of a pilot Organization itself.
+2. Reconcile and wait until the Project image catalogs list the images. In `shadow` mode the manager builds a catalog and protected mirrors for each eligible Project, and nothing offers them yet. The Organization must be in scope and the manager must verify the namespace belongs to the Project.
 
    ```sh
    kubectl get vmsshprojectimagecatalogs -A
@@ -129,7 +131,7 @@ Check these before you enable managed SSH. The installation creates the journal 
 
 3. Set `projectCatalog.mode: "dynamic"`. New persistent VMs in eligible Projects then resolve from their catalog, and a newly selected release reaches them without further changes.
 4. Optional: to let tenants choose a VM's address in the Project VPC, in the console and in managed SSH creation, set `ovnSteeringGuard.projectVMStaticIPv4: true`. The manager's admission webhook then checks each requested address against the Project subnet, its gateway, excluded and allocated addresses.
-5. Test as an ordinary member of a pilot Organization, not as a platform administrator. Create a VM on each OS family from the wizard or the hosted MCP tool, and check that it reaches **managed** within a few minutes. Sign in with a named key and verify the host fingerprint. On Fedora and AlmaLinux, also check that `getenforce` reports `Enforcing` and that `sudo ausearch --input-logs -m AVC,USER_AVC -ts boot` finds no denial. Test a Project of another Organization to verify the scope.
+5. Test as an ordinary member of an in-scope Organization. Create a VM on each OS family from the wizard or the hosted MCP tool, and check that it reaches **managed** within a few minutes. Sign in with a named key and verify the host fingerprint. On Fedora and AlmaLinux, also check that `getenforce` reports `Enforcing` and that `sudo ausearch --input-logs -m AVC,USER_AVC -ts boot` finds no denial. Test a Project of another Organization to verify the scope.
 
 ### Approve a root by hand
 
@@ -143,7 +145,7 @@ With `projectCatalog.mode: "off"`, only the roots you list in `backend.vmSSH.per
 1. To stop new dynamic catalog creates, set `projectCatalog.mode: "paused"`. Dynamic image offers are withdrawn and accepted creations finish. Set `retained: true` on any static persistent roots. Let in-flight ephemeral creates release their VMs for enrollment before clearing the ephemeral image and pull-secret maps. The manager blocks unstarted or held ephemeral VMs when their image approval is removed. Keep the launcher audience, origin, directory Secret and journal: a managed VM may have no other way in, and enrolling VMs need them.
 2. List pending creations and managed VMs, and agree a recovery path for each before you remove anything.
 3. To leave `dynamic` mode for `off`, set `shadow` first. The manager then removes the `security.kube-dc.com/vm-ssh-root-catalog` label from each Project namespace. Set `off` only when no namespace carries the label and no creation from the catalog is still in progress. `paused` keeps the label, so do not go from `paused` straight to `off`. Do not remove the `backend.vmSSH` values in one step.
-4. To return to the images selected before the last build, run `kubectl -n kube-dc create job --from=cronjob/vm-ssh-site-images-rollback <name>`. The daily build then stays on hold until the next Kube-DC image arrives, or until you remove the `security.kube-dc.com/vm-ssh-site-hold` annotation from the ConfigMap. With a Fleet-selected release, run `kube-dc bootstrap managed-ssh-images` with the earlier release instead. The catalogs retain the newer entries that accepted creations still use.
+4. For a local builder, review the entire previous family list in [Managed SSH in Admin](managed-ssh-image-flow.md#manage-images-in-admin). Queue **Roll back release**, verify the selected release and Project catalogs, then use **Resume builds** when ready. On an older installation, first verify that the previous release satisfies current retirement and storage policy. The legacy command is `kubectl -n kube-dc create job --from=cronjob/vm-ssh-site-images-rollback <name>`. It places a hold on the current builder digest. For a Fleet-selected release, run `kube-dc bootstrap managed-ssh-images` with the earlier approved release. The catalogs retain entries that accepted creations still use.
 
 ## Authorize and verify a connection
 
@@ -177,7 +179,7 @@ For example, these `vm_ssh` arguments discover the approved roots in the `dev` P
 | Import or snapshot stays pending | Inspect the Flux Kustomization conditions, CDI import events, HTTP checksum, driver, StorageProfile, and retained snapshot class. Verify that the candidate namespace can reach and authenticate to the image source. |
 | A persistent creation receipt stays pending | Inspect its stage, the reserved destination PVC, and the snapshot and content bindings. Keep the receipt and its source available while investigating. |
 | The VM boots but enrollment stays pending | Check the guest's configuration and bootstrap volume mounts, backend TLS trust, launcher audience, guest service state, and a generated host public key. Without a login to the guest, read the launcher Pod's `guest-console-log` container: a missing "Started kube-dc-vm-ssh.service" line means the agent never started. On the guest, use `systemctl status kube-dc-vm-ssh.service`, and on Fedora or AlmaLinux also `sudo ausearch --input-logs -m AVC -ts boot`. |
-| No managed image appears in a Project | Check the Project's `vmsshprojectimagecatalog`: its conditions name the reason, such as `NotEligible` for a Project outside the pilot Organizations or with an unattested namespace, or `Preparing` while the mirrors are created. |
+| No managed image appears in a Project | Check the Project's `vmsshprojectimagecatalog`: its conditions name the reason, such as `NotEligible` for a Project outside the configured Organization scope or with an unattested namespace, or `Preparing` while the mirrors are created. |
 | AlmaLinux 10 does not boot | The x86_64 AlmaLinux 10 build needs x86-64-v3 CPUs, including AVX2. Check the node CPU labels. |
 | Enrollment succeeded but a login is denied | Check the person's current membership, SSH method, key attachment or certificate validity, block state, directory continuity, and guest policy acknowledgement. Stop and investigate any host fingerprint mismatch. |
 | A replacement image fails verification | Retire the candidate from new creation and restore the previous approved Project root. Retain source snapshots and catalog entries needed by accepted requests. Existing VM root disks have their own lifecycle. |

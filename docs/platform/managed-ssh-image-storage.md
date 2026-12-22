@@ -9,10 +9,11 @@ An installation that builds its own managed SSH images (the `vm-ssh-site-images`
 
 ## When a new generation is built
 
-The job runs every day, but it rebuilds a family only when that family's inputs change. The inputs are the vendor image checksum, the guest package checksum, the recipe and test versions, and the digest of the qga-bake image. A run with no changes only checks the existing images and stores nothing.
+The scheduled job normally reuses a disk while its inputs stay the same and the disk remains available. The inputs are the vendor image checksum, the guest package checksum, the recipe and test versions, and the digest of the qga-bake image. A routine run with no changes can update build status without storing another disk.
 
 In practice, a new generation comes from:
 
+- an [Enable or Rebuild request in Admin](managed-ssh-image-flow.md#manage-images-in-admin). It targets one family even if its inputs match.
 - a Kube-DC release that pins a new qga-bake image (`VM_SSH_SITE_IMAGE`). This rebuilds the configured families once.
 - a new vendor image pinned in qga-bake. This rebuilds that family only.
 - a disk missing from the bucket. The job checks the selected disk's URL on every run and rebuilds the family if the disk is gone.

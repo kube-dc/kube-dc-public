@@ -21,6 +21,7 @@ The counts on the page measure different things.
 | View | What it counts or shows | What to check |
 |---|---|---|
 | **Overview** | One row per OS family ID across the reported sources, excluding retained-only history | Compare the regular disk sources with the managed SSH release. |
+| **[Managed SSH](managed-ssh-image-flow.md#manage-images-in-admin)** | Selected release, guest agent, test results, schedule and Project catalog state | Check a Project by namespace. On compatible installations, queue a family change or a site-wide rollback. |
 | **Catalog** | OS families in the mirror catalog, including source locations and checksums | **Listed** means a catalog record exists. A catalog import writes a new disk for the VM. The tenant list can also include snapshot-only images supplied by the installation. |
 | **Block selections** | Regular Block snapshots named by `GoldenImageSelection` objects | Check the source state, selection name, and scope. **Project only** names the Project namespace. A site selection can have a Project override. |
 | **Other snapshots** | Other labeled or scheduled golden snapshots, including older Block and legacy Filesystem images | **Retained** marks an older scheduled import. Check dependencies before removing a snapshot. |

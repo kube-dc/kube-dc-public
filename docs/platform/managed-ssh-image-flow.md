@@ -12,7 +12,44 @@ import {
 
 # How managed SSH images reach a VM
 
-A managed SSH VM starts from a prepared root disk: a vendor cloud image with the managed SSH guest agent of your Kube-DC release installed and tested. This page follows such a disk from the vendor download to the root disk of a VM. It explains what each stage creates, where it lives and how to check it. To set the feature up, see [Set up managed SSH](managed-vm-ssh.md). For space usage and cleanup, see [Managed SSH image storage](managed-ssh-image-storage.md).
+Kube-DC starts with a vendor cloud image, installs its managed SSH guest agent, then tests and publishes the disk. When a tenant creates a managed VM, the platform clones the approved disk and enrolls the first administrator. It doesn't build a new image for each VM.
+
+A regular catalog entry or prepared snapshot can exist without a managed SSH image. For example, a Project might offer both kinds of Ubuntu disk and only a regular Gentoo disk. Adding Gentoo to the OS mirror alone won't enable managed SSH.
+
+## Manage images in Admin
+
+As a platform superadmin, open **Platform administration → Compute → OS images → Managed SSH**. Start with the family row, then check the target Project. The page separates three decisions.
+
+| Question | Where to look |
+| --- | --- |
+| Can this installation build the family? | A compatible local builder reports its supported families. For a missing family, check the pinned builder's sources, compatible guest package and boot and login tests. Adding a new distribution requires a qualified builder release. |
+| Which disk will the site offer? | **Selected** identifies a family in the current release. **Agent / tests** describes that disk. **Last build** shows when a disk was built and the latest attempt, which can fail while an older tested disk stays selected. A dash means no build time was reported. |
+| Has the Project received it? | Enter the **Project namespace** and choose **Check Project**. **Active** means the Project catalog has an active entry for that family. **Retained** preserves an older entry. **Preparing** means the catalog isn't ready. Check [Organization scope and catalog mode](managed-vm-ssh.md#enable-managed-ssh) and verify the wizard as a Project member before promising access. |
+
+### Change the site offer
+
+**All actions apply across the installation.** Checking a Project only filters the information you see. Changing a managed image leaves existing VM disks, user accounts and ordinary OS images in place.
+
+1. Check the selected release, the schedule and the latest site job. Review the affected families in the confirmation dialog, then choose **Queue request**.
+2. Wait for the next full run of `vm-ssh-site-images`. The builder checks one request against the release and policy you reviewed. The request takes the place of that run's routine build.
+3. Refresh the page. **Queued** means the builder hasn't recorded a decision yet. **Applied** confirms the change. **Rejected** means the request no longer fits the release or policy. **Failed** means the builder couldn't qualify the change. For either problem, check the job logs and the selected release before retrying.
+4. After the manager reconciles, check the Project again. A successful job alone doesn't confirm tenant access.
+
+| Action | What the builder does |
+| --- | --- |
+| **Enable** | Builds and tests a supported, unselected family. A retired family rejoins routine builds only after it qualifies. |
+| **Rebuild** | Builds and tests the selected family again even with unchanged inputs. A failure leaves the selected release in place. |
+| **Retire** | Removes the family from new managed VM offers and subsequent routine builds. At least one family must remain. |
+| **Roll back release** | Checks the previous release and its candidate snapshots, then restores the entire previous family set and retirement policy. This pauses routine builds for the current builder digest. |
+| **Resume builds** | Lifts the rollback hold. The following routine run can select new images. Changing the builder digest also ends the hold. |
+
+### When controls are unavailable
+
+- For a **Fleet retired** family, change the explicit retirement policy in Fleet first. For example, `--retire-family debian-12` keeps Debian 12 out of new managed offers even when the builder supports it.
+- A [Fleet-selected release](managed-vm-ssh.md#prepare-the-guest-images) is managed through Fleet. Older installations can also show the release without controls.
+- For local builds, pin a compatible `VM_SSH_SITE_IMAGE` in Fleet and let a full run finish. A new builder digest can rebuild every enabled family once. Check [storage capacity](managed-ssh-image-storage.md) first. The builder reports its supported families and results in `site-admin.json` in the selection ConfigMap. Admin queues a request in `site-request.json`. Only the builder selects the disks.
+- If the page stays read-only, check that the scheduled builder, retirement policy and storage classes match its report, the schedule is active, and no build or request is in progress. The backend must be able to read the schedule and jobs and patch the named selection ConfigMap. Keep the view read-only where policy restricts writes.
+- Manage the schedule, storage profile, vendor sources and builder version in Fleet. For initial setup, see [Set up managed SSH](managed-vm-ssh.md).
 
 ## The whole path
 
@@ -39,7 +76,7 @@ flowchart TD
 <ManagedSshImageOverviewDiagram />
 
 1. **Inputs.** For each OS family, the qga-bake image pins a vendor cloud image and the guest package (`.deb` or `.rpm`) of the Kube-DC release. Available families depend on the pinned build image. Examples include Debian 12, Debian 13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, AlmaLinux 9, AlmaLinux 10, Oracle Linux 9, Oracle Linux 10 and Fedora 45.
-2. **Build.** The `vm-ssh-site-images` CronJob in `kube-dc` runs every day at 01:30 UTC on a KVM node. It builds a family again only when that family's inputs have changed.
+2. **Build.** The `vm-ssh-site-images` CronJob in `kube-dc` runs on a KVM node. The default schedule is 01:30 daily in the controller's time zone. Admin shows the configured schedule.
 3. **Store.** The job uploads each new disk to the `cdi-os-images` bucket. When the registry depot is installed, it also pushes a ContainerDisk copy to the depot.
 4. **Import.** CDI downloads the disk from the bucket into a **candidate** in the `vm-ssh-image-candidates` namespace. A candidate is a Block, ReadWriteMany PVC on the prepared VM class (`rbd-vm` by default), plus a VolumeSnapshot on a snapshot class with the Retain deletion policy (`rbd-vm-golden` by default).
 5. **Select.** The job writes the new set of images into the ConfigMap `vm-ssh-image-candidates/vm-ssh-managed-images`. The manager uses only the selected record in it, `managed-ssh-images.json`.
@@ -68,7 +105,7 @@ flowchart LR
 
 For each family, the job goes through these steps:
 
-1. **Check.** It computes an input key from the vendor image checksum, the guest package checksum, the recipe and test versions, the qga-bake image digest and the publishing target. If the selected or pending entry has the same key and its disk is still in the bucket, the job reuses that entry and builds nothing.
+1. **Check.** It computes an input key from the vendor image checksum, the guest package checksum, the recipe and test versions, the qga-bake image digest and the publishing target. On a routine run, if the selected or pending entry has the same key and its disk is still in the bucket, the job reuses that entry and builds nothing.
 2. **Bake.** It downloads the vendor image, from `VENDOR_MIRROR` when set, installs the guest package and seals the disk.
 3. **Test.** It boots two clones of the disk under KVM. The managed login test gives a clone a larger disk and checks that the root partition and its filesystem grow. It also opens a named SSH session and writes a file in the user's home directory. Fedora and AlmaLinux run the test with SELinux enforcing. If a test fails, that disk is not published.
 4. **Publish.** It uploads the qcow2 disk and its `manifest.json` to `<family>/managed-ssh/sha256/<disk sha256>/` in the bucket, then pushes the ContainerDisk copy when a registry is configured. Then it records the new entry in `pending.json` in the selection ConfigMap. That record protects the entry from collection while it is imported.
@@ -78,7 +115,7 @@ For each family, the job goes through these steps:
 The job protects the current selection:
 
 - A family that fails at any step keeps its previous image.
-- The job never selects a set that drops a family the current selection offers.
+- A failed build cannot retire a family. Removing an offer requires an explicit retirement or a release change.
 - A build never overwrites a selection that changed while it ran.
 - The job never uses a candidate that the manager is collecting.
 
@@ -108,7 +145,7 @@ flowchart LR
 
 A VM's disk claim can restore only from a VolumeSnapshot in its own namespace, so each Project gets its own mirror of the candidate snapshot. Mirrors copy no data:
 
-1. The manager reads the selection and, for each eligible Project, records every selected image in the Project's `VMSSHProjectImageCatalog` named `vm-ssh-images`. A Project is eligible when its Organization is in `backend.vmSSH.pilotOrganizations` and its namespace was created for the Project. With `projectCatalog.mode: off`, the manager builds no catalogs.
+1. The manager reads the selection and, for each eligible Project, records every selected image in the Project's `VMSSHProjectImageCatalog` named `vm-ssh-images`. The Organization must be in scope under `backend.vmSSH.organizations` and the manager must verify the Project namespace. With `projectCatalog.mode: off`, the manager builds no catalogs.
 2. For each image, it creates a pre-provisioned VolumeSnapshotContent, `kdc-vm-ssh-mirror-<id>`. The content is cluster-scoped, has the Retain deletion policy and uses the candidate snapshot's handle. It then binds a VolumeSnapshot, `kdc-vm-ssh-source-<id>`, to that content in the Project namespace.
 3. The catalog entry becomes **Active**. When a newer generation is selected, the entry turns **Retained**: new VMs no longer get it, but VMs created from it keep working. The manager removes a Retained entry and its mirror after 30 days. An emergency block makes an entry **Blocked**. It is offered again only after it is qualified again.
 4. In `dynamic` mode, the VM wizard and the hosted MCP tool offer the Active images. On a create, the managed SSH service creates the VM with a root disk claim `kdc-vm-ssh-root-<VM UID>` whose data source is the mirror snapshot.
