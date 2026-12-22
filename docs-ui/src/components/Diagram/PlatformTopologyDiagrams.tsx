@@ -197,7 +197,7 @@ export function OsImageOperationsDiagram(): React.JSX.Element {
   return (
     <ExplainerDiagram
       caption="Linux starts with an installed cloud image. Windows starts with an installer ISO. Both paths produce a snapshot that operators test before making it available to Projects."
-      description="CDI imports a Linux image for conversion to a block disk. A Windows build runs Setup and Sysprep, verifies the seal, then exports a qcow2 disk for import. Operators test a snapshot clone, promote the golden image and publish it to Projects for VM root disks."
+      description="CDI imports a pinned Linux image into a Block volume. A Windows build runs Setup and Sysprep, verifies the seal, then exports a qcow2 disk for import. Operators test a snapshot clone, promote the golden image and publish it to Projects for VM root disks."
       diagramId="os-image-operations-explainer"
       title="From OS images to Project VM disks"
       viewBox="0 0 900 604"
@@ -215,7 +215,7 @@ export function OsImageOperationsDiagram(): React.JSX.Element {
       <DiagramSectionLabel label="PREPARE THE SOURCE DISKS" lineTo={878} x={22} y={28} />
       <DiagramNode tile x={22} y={68} width={180} height={88} title="Linux" detail="Cloud image" icon={Cloud} tone="external" />
       <DiagramNode tile icon={Settings2} x={266} y={68} width={172} height={88} title="CDI import" detail="Pinned image" />
-      <DiagramNode tile icon={BlockStorage} x={502} y={68} width={172} height={88} title="Convert disk" detail="Block PVC" />
+      <DiagramNode tile icon={BlockStorage} x={502} y={68} width={172} height={88} title="Block volume" detail="Shared VM disk" />
       <DiagramNode tile x={22} y={200} width={180} height={88} title="Windows" detail="Installer ISO" icon={VirtualMachine} tone="external" />
       <DiagramNode tile icon={VirtualMachine} x={266} y={200} width={172} height={88} title="Build VM" detail="Setup and Sysprep" />
       <DiagramNode tile icon={CircleCheck} x={502} y={200} width={172} height={88} title="Verify seal" detail="Export qcow2" />

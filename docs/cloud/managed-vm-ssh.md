@@ -58,11 +58,14 @@ images when your Project has an approved root snapshot.
 1. Open **Virtual machines** and click **Create virtual machine**.
 2. Select an operating system. When your Project has an approved managed
    image, the wizard checks **Enable managed SSH** and shows **Approved
-   managed snapshot** as the image source.
+   managed snapshot** as the image source. This disk includes the managed SSH
+   agent. If you see only **Prepared snapshot image**, check the
+   [image choices for your Project](creating-vm.md#choose-the-image-and-compute).
 3. Keep **Also allow the Project SSH key** checked to add the Project SSH
    key for the image's login user, such as `ubuntu`. That user then has a
    terminal with the Project key when managed SSH is unavailable. Clear the
-   box for managed SSH only. You can also request the Project key later
+   box for managed SSH only. Otherwise, anyone with an authorized Project
+   key can sign in as the shared guest user. You can request the Project key later
    from **Access** when the image and your permissions allow it.
 4. Set CPU, memory, and root disk capacity. The VM uses the approved
    snapshot and storage class for its persistent root disk. Check the VM

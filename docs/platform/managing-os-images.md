@@ -2,21 +2,17 @@ import {ImageCatalogDiagram} from '@site/src/components/Diagram/PlatformTopology
 
 # Manage OS images in Kube-DC
 
-This guide is for **cluster operators**. It explains how Kube-DC's
-OS-image pipeline works, how to add or modify a family in the
-default catalog, how multi-version discovery works under the hood,
-and what to look at when things break.
+Use this guide to configure the OS files the mirror imports and refreshes.
+For a family-by-family comparison in **Admin → OS images**, see
+[Read the OS inventory](os-image-operations.md#read-the-os-inventory).
+For the choices in a Project, see [Choose the image and compute](/cloud/creating-vm#choose-the-image-and-compute).
 
-For the **tenant-facing** view of the same pipeline (UI version
-dropdown, choosing OS+version when creating a VM), see
-[Creating a VM](/cloud/creating-vm).
+## What the mirror provides
 
-## TL;DR
-
-- All catalog OS images are mirrored onto the cluster's own S3
-  bucket (`cdi-os-images` on the local RGW). Tenants pull from
-  `https://s3.<DOMAIN>/cdi-os-images/...`, never from the upstream
-  CDN.
+- The mirror copies vendor files into the installation's `cdi-os-images`
+  bucket. A VM created with **Catalog image (registry or HTTP)** imports a
+  file or a registry image. Prepared and managed snapshots follow separate
+  publication steps.
 - A weekly CronJob refreshes the mirror. Each Linux family has a
   **discovery adapter** that queries the upstream (streams JSON,
   releases JSON, or autoindex HTML) for new versions; up to

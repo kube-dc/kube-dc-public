@@ -4,11 +4,11 @@ This page is for a Project member who runs virtual machines in Kube-DC. After yo
 
 ## Before you begin
 
-You need:
-
-- A Kube-DC [Project](first-project.md).
-- [CLI access](cli-kubeconfig.md) configured, with `kubectl` working against your Project.
-- Optional: the [`virtctl`](https://kubevirt.io/user-guide/user_workloads/virtctl_client_tool/) plugin for VM console access.
+Open a Kube-DC [Project](first-project.md) where you can create VMs.
+For the manifest examples, configure [CLI access](cli-kubeconfig.md) and
+check that `kubectl` can reach your Project. You can also install
+[`virtctl`](https://kubevirt.io/user-guide/user_workloads/virtctl_client_tool/)
+for console access.
 
 ## VM components
 
@@ -44,24 +44,36 @@ To move between steps, click **Continue** and **Back** at the bottom of the shee
 
 ### Choose the image and compute
 
-1. In **VM name**, enter a name. Use lowercase letters, numbers, and hyphens. The name must be unique in the Project.
-2. In **Operating system**, select an image from your installation's OS catalog.
-3. In **Image source**, select where the root disk comes from. The options are listed after this procedure.
-4. In **vCPU cores**, enter the number of virtual CPUs. The hint under the field shows the image minimum.
-5. In **Memory (GiB)**, enter the memory size. The hint under the field shows the image minimum.
-6. Click **Continue**. The **Storage & guest** step opens.
+Choose **Operating system** first. **Image source** determines how
+Kube-DC creates your root disk. **Enable managed SSH** determines whether
+Kube-DC manages individual SSH accounts on the VM.
 
-![Image & compute step with the VM name, operating system, image source, vCPU, and memory fields](images/vm-creation-step1.png)
+| Image source | How the VM gets its disk | How to sign in |
+|---|---|---|
+| **Approved managed snapshot** | Kube-DC clones an approved disk with the managed SSH agent installed. | You become the first SSH administrator. You can also allow the Project key where offered. |
+| **Prepared snapshot image** | Kube-DC clones a ready disk, also called a *golden*. Choose the snapshot under **Prepared image**. | Use the configured guest login and Project key on supported Linux images. Windows has its own [sign-in options](#windows-11). |
+| **Catalog image (registry or HTTP)** | Kube-DC imports the selected image into a new disk. This can take longer than cloning a snapshot. | Check the guest login and first-boot settings for that image. |
+| **Custom image URL** | Enter a bootable qcow2 or raw image URL without credentials in **Disk image URL**. | Check that the image supports the login method you plan to use. |
+| **Clone an existing project disk** | Choose a bound volume in **Source disk**. The VM gets a copy. | Check the accounts and keys already on that disk. |
 
-**Image source** offers these options:
+If your Project offers managed SSH for Ubuntu, the form selects **Enable
+managed SSH** and fixes the source to **Approved managed snapshot**.
+Clearing **Also allow the Project SSH key** keeps managed SSH enabled.
+Clearing **Enable managed SSH** switches to the regular image sources
+where available. A prepared Gentoo snapshot can appear without that
+checkbox because managed SSH requires a separate approved image.
 
-- **Catalog image (registry or HTTP)**: imports the image that the OS catalog lists for the operating system.
-- **Custom image URL**: imports a bootable qcow2 or raw image from the HTTP or HTTPS address that you enter in **Disk image URL**. The address must not contain credentials.
-- **Clone an existing project disk**: copies a Bound volume of your Project that you select in **Source disk**.
-- **Prepared snapshot image**: restores the root disk from a prepared snapshot of the operating system that you select in **Prepared image**. The option shows `unavailable` when your installation has no prepared image for that operating system.
+1. Enter a unique **VM name** using lowercase letters, numbers, and hyphens.
+2. Select the operating system. For named accounts, follow
+   [Create a managed VM](managed-vm-ssh.md#create-a-managed-vm-with-a-persistent-disk).
+3. For a VM without managed SSH, check **Image source**. The form prefers a
+   qualified Block snapshot when available. Choose **Catalog image (registry
+   or HTTP)** to import a fresh disk when the OS supports import.
+4. Set **vCPU cores** and **Memory (GiB)** to at least the displayed minimums.
+5. Click **Continue** to open **Storage & guest**. Before creation, confirm
+   the source, root disk, and sign-in method in **Review**.
 
-The wizard uses the image sources available in your Project. When managed SSH
-is enabled, **Approved managed snapshot** supplies the root disk.
+![Image and compute step showing the operating system, image source, CPU, and memory](images/vm-creation-step1.png)
 
 ### Choose storage and guest settings
 
@@ -537,7 +549,13 @@ Windows cloud images must be prepared with the VirtIO drivers and the QEMU guest
 
 ## Root disk storage
 
-The main storage decision for a VM is where its root disk lives. You make it in **Storage class** on the **Storage & guest** step. Each option shows what the class supports:
+For a prepared image, **Block** means the VM uses a disk device directly.
+**Filesystem** means the disk is a file on a volume. Both can start from
+a snapshot. These labels describe how the platform stores the disk.
+The guest can use its own filesystem in either case.
+
+The snapshot can fix the storage class. When you can choose a **Storage
+class** under **Storage & guest**, use these labels to compare the options.
 
 | Label on the option | What you get | Trade-off |
 |---|---|---|
@@ -545,13 +563,26 @@ The main storage decision for a VM is where its root disk lives. You make it in 
 | **Snapshots** | Replicated storage that supports volume snapshots. | Higher durable-write latency for fsync-heavy workloads. |
 | **Live migration** | Replicated storage that can hold a live-migratable VM. | Higher durable-write latency for fsync-heavy workloads. |
 
-The decision comes down to one question: do you want the fastest disk writes, or the shared-storage features (snapshots and live migration)? A node-local disk cannot live migrate, because it belongs to one node. That limit is inherent, not a policy.
-
-A VM is live-migratable only when you create it from a prepared snapshot image in `Block` volume mode and select a CPU compatibility pool. A GPU VM is never live-migratable.
+For live migration, choose a compatible **Block** snapshot and CPU pool
+and enable migration when you create the VM. The storage label alone
+doesn't enable it. A VM with a dedicated GPU can't live migrate.
 
 Operators find the cluster-side mechanics (storage tiers, enabling RBD, migration pools, and the CPU-headroom rule) in [VM storage tiers and live migration](/platform/vm-storage-tiers).
 
 ### Create a live-migratable VM
+
+Check **Image source** first. If you see only **Approved managed snapshot**,
+the managed SSH creation form has no live migration option. The storage class
+alone cannot enable it. The steps below apply only when your installation
+offers **Prepared snapshot image** and a compatible Block image. If the
+image allows it, clearing **Enable managed SSH** reveals the other image
+sources. This creates a VM without managed SSH. Check how you will sign in
+before you continue.
+
+For a VM without live migration, plan for downtime when the operator drains
+its node. The VM stops. Its restart depends on its run strategy, available
+hosts and storage. A node-local disk stays on its original host. Coordinate
+shutdown and restart with the operator.
 
 1. Open the **Create virtual machine** sheet. See [Open the creation sheet](#open-the-creation-sheet).
 2. In **Operating system**, select the operating system.
@@ -565,7 +596,9 @@ Operators find the cluster-side mechanics (storage tiers, enabling RBD, migratio
 10. Click **Continue**. The **Review** step opens.
 11. Click **Create virtual machine**.
 
-The checkbox is unavailable when the platform reports no CPU compatibility pool, or when you selected a GPU profile. The VM comes up live-migratable. During node maintenance, Kube-DC can live migrate it to another compatible node. Application availability still depends on the health of the guest, the storage, the network, and the migration.
+Selecting this option at creation requires no permission to start a migration. An operator handles migration during maintenance.
+
+The checkbox is unavailable when the platform reports no CPU compatibility pool, or when you selected a GPU profile. During node maintenance, Kube-DC can live migrate the VM to another compatible node. Application availability still depends on the health of the guest, the storage, the network, and the migration.
 
 :::warning CPU headroom for migration
 A live migration briefly runs **two copies** of the VM (source and target) while memory
@@ -587,7 +620,7 @@ truth. You can write the same manifest by hand:
 ```yaml
 # Root disk: an RWX Block clone of the OS's Block golden snapshot.
 # accessModes: ReadWriteMany + volumeMode: Block + storageClassName: rbd-vm
-# are what make the disk (and therefore the VM) live-migratable.
+# provide the shared disk. Also check CPU compatibility and VM settings.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

@@ -5,33 +5,99 @@ description: How OS images and golden images are mirrored, produced, distributed
 
 import {OsImageOperationsDiagram} from '@site/src/components/Diagram/PlatformTopologyDiagrams';
 
-# OS-image operations: canonical operator guide
+# OS-image operations
 
-This is the operator-facing guide to how a tenant gets a working VM disk. It covers
-both halves of the system and both producers. The S3 mirror machinery itself
-(discovery adapters, refresh/gc CronJobs, bucket layout) is documented separately in
-[Managing OS images](managing-os-images.md); this page is about the pipeline that turns
-those images into something a tenant can boot in seconds.
+Open **Platform administration → Compute → OS images** to compare the
+sources for each operating system. Start with **Overview**. To verify
+what a particular tenant can use, open **Create virtual machine** in the
+target Project and check [Image source](/cloud/creating-vm#choose-the-image-and-compute).
 
-## The two halves, and why both exist
+## Read the OS inventory
 
-**The mirror** copies upstream OS images into the platform's own S3 bucket (`cdi-os-images`) on a
-schedule and rebuilds the catalog the UI dropdown reads. It exists so that creating a VM
-never depends on quay.io or a distro mirror being up, so restricted and air-gapped
-installs work at all.
+A *golden* is a prepared disk snapshot that Kube-DC can clone for a VM.
+A family can have multiple snapshots and a separate managed SSH image.
+The counts on the page measure different things.
 
-**The goldens** turn those images into **ready-to-clone snapshots** on compatible CSI storage. Creating a
-VM is then not a download: it is a snapshot clone, near-instant, costing almost no space
-until the guest starts writing.
+| View | What it counts or shows | What to check |
+|---|---|---|
+| **Overview** | One row per OS family ID across the reported sources, excluding retained-only history | Compare the regular disk sources with the managed SSH release. |
+| **Catalog** | OS families in the mirror catalog, including source locations and checksums | **Listed** means a catalog record exists. A catalog import writes a new disk for the VM. The tenant list can also include snapshot-only images supplied by the installation. |
+| **Block selections** | Regular Block snapshots named by `GoldenImageSelection` objects | Check the source state, selection name, and scope. **Project only** names the Project namespace. A site selection can have a Project override. |
+| **Other snapshots** | Other labeled or scheduled golden snapshots, including older Block and legacy Filesystem images | **Retained** marks an older scheduled import. Check dependencies before removing a snapshot. |
+| **Converter jobs** | Jobs in `golden-images-block` from the legacy conversion workflow | A completed job records a conversion. Check **Block selections** for publication. The managed SSH builder runs separately. |
 
-You need both. The mirror alone still leaves every VM creation waiting on a multi-GiB
-disk write. The goldens alone leave you depending on the internet to rebuild them.
+**Ready** describes the source snapshot. It doesn't establish that the Project
+mirror exists or that the VM can live migrate. **Pending** means the snapshot
+isn't ready. For **Missing**, **Deleting**, or **Error**, inspect the named
+source. For **Mismatch**, compare the volume mode, family, and release
+digest with the selection. For **Conflict**, check for duplicate selections within
+one family and scope. **Unknown** means a read failed or the backend didn't
+report that inventory.
+
+### Check managed SSH separately
+
+**In release** means the family appears in the site's selected managed SSH
+manifest. **No entry** means the selected manifest omits it. **No release**
+means the site has no managed release ConfigMap. Check Project eligibility
+and approval before promising managed access.
+
+The site builder installs and tests the guest agent on a pinned vendor image.
+The manager reads `managed-ssh-images.json` from the
+`vm-ssh-image-candidates/vm-ssh-managed-images` ConfigMap and publishes
+eligible images to Project catalogs. A regular **Prepared snapshot image**
+can boot even when the Project lacks an **Approved managed snapshot**.
+See [How managed SSH images reach a VM](managed-ssh-image-flow.md).
+
+For example, Ubuntu can have both images. With **Enable managed SSH**
+selected, the wizard uses the approved managed disk. Clear the checkbox
+to inspect the regular sources. Gentoo can have a ready Block snapshot
+and no managed SSH entry. Rebuilding the regular snapshot won't enable
+managed SSH.
+
+## Bootstrap VM images
+
+1. On a KubeVirt installation, check [prepared VM storage](vm-storage-tiers.md#select-the-prepared-vm-storage-class).
+   Use Ceph or a qualified external CSI driver that supports shared Block
+   restores. For a local-only installation, keep catalog imports available.
+2. Run your usual `kube-dc bootstrap init` with `--dry-run`,
+   `--vm-storage-mode=auto`, and `--managed-ssh-images=auto`. Check the
+   plan before applying it. The two options control separate image paths.
+3. For regular images, check which Block families the Fleet starter
+   supplies. Use `--vm-golden-block` to restrict the set. For named SSH
+   access, verify the managed image prerequisites and follow
+   [Set up managed SSH](managed-vm-ssh.md). An automatic plan can skip
+   managed image preparation when prerequisites are missing.
+4. After reconciliation, check the selection and release in Admin. In a
+   test Project, verify each intended image source, boot a disposable VM,
+   and confirm the intended login. For a Project-only selection, check a
+   second Project to confirm the scope.
+
+### Decide which snapshots to keep
+
+Use **Block** for prepared disks on compatible storage. The VM uses a disk
+device directly. **Filesystem** stores a virtual disk file on a volume.
+It remains a compatibility path for older installations. Both can use
+`rbd-vm`, so check the volume mode as well as the storage class.
+
+You can omit Filesystem goldens on a fresh installation when all required
+prepared images have verified Block replacements. Keep the **Catalog**
+import path for independent imports and local disks. Before retiring
+older snapshots or converter jobs, verify replacement coverage in every
+affected Project, including snapshot-only operating systems. Check clone
+dependencies and rollback requirements with the storage operator. Changing
+the default doesn't convert existing VM disks. Keep the `golden-images`
+namespace because it also holds Block selections.
+
+## Prepare regular golden images
+
+The diagram shows the regular image path. For a per-VM import, see
+[Manage OS images](managing-os-images.md).
 
 <details data-github-only>
 <summary>Image preparation and promotion</summary>
 
 ```text
-Linux cloud image → CDI import → block conversion ─────────┐
+Linux cloud image → CDI import → Block volume ─────────────┐
                                                           ├→ Ready snapshot
 Windows ISO → Setup and Sysprep → verify → export → import ┘
 Ready snapshot → test a clone → promote → Project snapshot → VM root disk
@@ -41,33 +107,30 @@ Ready snapshot → test a clone → promote → Project snapshot → VM root dis
 
 <OsImageOperationsDiagram />
 
-## The golden contract: the one thing that must not drift
+## Identify golden snapshots
 
-A golden is a **Ready `VolumeSnapshot`** carrying:
+A versioned Block selection points to a candidate in `golden-images-block`.
+The source carries the `kube-dc.com/golden-candidate-family` label and
+`kube-dc.com/golden-release-digest` annotation. The Project mirror has a
+`kdc-golden-release-` name. The manager also recognizes regular snapshots
+with these labels and annotations.
 
 | Key | Kind | Meaning |
 |---|---|---|
 | `kube-dc.com/golden-os` | label | OS family id (also accepted as the `os-family-id` annotation) |
 | `kube-dc.com/os-family-id` | annotation | canonical family id, matches the chart catalog entry |
 | `kube-dc.com/os-name` | annotation | display name on the Admin → OS Images page |
-| `kube-dc.com/golden-mode` | label/annotation | `Block` (RWX-Block, live-migratable) or `Filesystem` (default; assumed if absent) |
+| `kube-dc.com/golden-mode` | label/annotation | `Block` for a block device or `Filesystem` for a disk file. Older snapshots can omit the mode and default to Filesystem. |
 | `kube-dc.com/golden-active` | label | Blue/green selector. See [Promotion](#promotion-through-the-golden-active-label-legacy) |
 | `kube-dc.com/clone-min-size` | annotation | stamped by the per-project seeder; the floor a clone PVC must request |
 
-They live in `golden-images` (Filesystem) and `golden-images-block` (Block).
-
-`ui/backend/controllers/goldenImages.js` is a *pure transform* over exactly this. It has
-no idea how any golden was produced. That separation is the design: **producers vary
-enormously; the contract does not.** A Windows golden built by a two-hour VM installation
-and a Debian golden built by a five-minute `qemu-img convert` appear identically in the
-UI and the create-VM flow, and neither required a line of UI change.
-
-If you add a producer, produce this. Do not extend the contract to describe your
-producer.
+The regular source namespaces are `golden-images` for Filesystem and
+`golden-images-block` for Block. For scheduled imports, the platform follows
+the DataImportCron's DataSource to identify the current snapshot.
 
 ## Prepare a Block catalog release
 
-On a supported Ceph and KubeVirt installation, the installer prepares Block/RWX
+On a KubeVirt installation with qualified storage, the installer prepares Block/RWX
 roots from the sources in the Fleet starter. To add a candidate to an existing
 installation, run this command from your Fleet checkout and review the changes.
 
@@ -81,15 +144,15 @@ Flux waits for each checksum-verified HTTPS or digest-pinned OCI import to bind
 its Block/RWX PVC before taking a retained snapshot. Boot a disposable clone
 and verify the guest access method before changing the selection.
 
-Use [a selection](#promotion-prefer-a-goldenimageselection) to make that
-prepared image the default for new VMs. Managed SSH requires a guest image and
+Use [a selection](#promotion-prefer-a-goldenimageselection) to publish the
+regular prepared image. Verify the default in the target Project. Managed SSH requires a guest image and
 Project approval qualified for managed enrollment.
 
 ## Linux conversion pipeline
 
-Distros publish *cloud images*: already installed, already generalised. The pipeline only
-changes format and snapshots them. Three chained Flux Kustomizations over
-`platform/rbd-vm-block/incluster/`, with a per-cluster overlay choosing which OSes:
+Older installations use three chained Flux Kustomizations under
+`platform/rbd-vm-block/incluster/`. The **Converter jobs** tab shows the
+conversion step. For new images, use [a Block catalog release](#prepare-a-block-catalog-release).
 
 ```
 import    CDI DataVolume from a digest-pinned containerdisk   wait:true
@@ -97,9 +160,7 @@ convert   Block PVC + privileged qemu-img Job                 dependsOn import
 snapshot  VolumeSnapshot                                      dependsOn convert
 ```
 
-Adding an OS is three files in `clusters/<cluster>/rbd-vm-block/{import,convert,snapshot}`.
-Distribution is a *rebuild per cluster* from immutable inputs. Nothing large crosses a
-network boundary, and every cluster converges on an equivalent result.
+The per-cluster overlay specifies which operating systems to convert.
 
 ## Enable prepared images on a CSI StorageClass
 
@@ -110,7 +171,7 @@ classes must use the same CSI driver. The CSI driver must support restoring a
 PVC from a pre-provisioned snapshot that references an existing snapshot handle.
 Existing Ceph installations can continue to use the implicit `rbd-vm` setup.
 
-For a Linux Filesystem image, use CDI to import a generalized cloud image over
+If an older installation still requires a Linux Filesystem image, use CDI to import a generalized cloud image over
 HTTPS to a PVC on the selected class. After the DataVolume succeeds, snapshot
 that PVC into `golden-images` using the configured snapshot class and apply the
 golden labels above. Keep the source disk and snapshot while projects use the
@@ -400,7 +461,7 @@ plus a namespaced `VolumeSnapshot` bound to it.
 `kube-dc.com/golden-active` label **cannot express a promotion atomically**. For what
 each intermediate state does, see
 [Promotion through the golden-active label (legacy)](#promotion-through-the-golden-active-label-legacy). One object per
-(family, mode) makes promotion a single reviewed write, and makes "which image is this
+(family, mode, scope) makes promotion a single reviewed write, and makes "which image is this
 cluster serving?" answerable from Git rather than from labels somebody has to remember
 to move in the right order.
 
@@ -408,12 +469,12 @@ to move in the right order.
 apiVersion: kube-dc.com/v1
 kind: GoldenImageSelection
 metadata:
-  name: windows-11-golden-filesystem
+  name: windows-11-golden-block
   namespace: golden-images
 spec:
-  family: windows-11-golden          # matches kube-dc.com/golden-os on the snapshots
-  mode: Filesystem                   # Filesystem or Block: Kubernetes' volumeMode spelling
-  snapshotName: golden-windows-11-20260828-f0dea74da9c5
+  family: windows-11-golden
+  mode: Block
+  snapshotName: catalog-windows-11-golden-f0dea74da9c54ba4
   releaseDigest: "sha256:f0dea74da9c54ba4728b2f4841316490cadd66b7ab1ed10de46549d457eb5018"
 ```
 
@@ -433,7 +494,7 @@ rollout.
 
 **`releaseDigest` is optional and never blocks seeding.** Platform administrators own
 these images; the digest is a record of what was imported. A Block snapshot built by
-the managed image pipeline carries matching release metadata
+the regular catalog pipeline carries matching release metadata
 (`kube-dc.com/golden-candidate-family`, `kube-dc.com/golden-release-digest`, a
 retained snapshot of the original import), and Projects get a versioned release
 mirror of it. Any other snapshot named by the selection, such as one you imported

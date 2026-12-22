@@ -12,7 +12,7 @@ may serve which disk see [Storage classes](/platform/storage-classes).
 | Tier | StorageClass / mode | Best for | Trade-off |
 |---|---|---|---|
 | **Local disk** | `local-path` (Filesystem, RWO) | Single-node and write-sensitive VMs | Node-local storage with fast durable writes |
-| **Shared Filesystem** | `rbd-vm` (Filesystem, RWO) | Fast boot from an existing Filesystem golden | Shared storage with single-writer access |
+| **Shared Filesystem** | `rbd-vm` (Filesystem, RWO) | Compatibility with legacy Filesystem goldens | Shared storage with single-writer access |
 | **Shared Block** | `rbd-vm` (Block, RWX) | Default root for a qualified catalog image | Shared storage supports live migration when the VM and nodes meet the migration requirements |
 
 **`rbd-vm` is an HA / mobility tier, not a universal performance tier.** On a
@@ -23,7 +23,8 @@ throughput are competitive. If the workload depends on low write latency, select
 
 ## Create a VM from the catalog
 
-When the selected OS has a qualified Project snapshot and the storage class
+With managed SSH enabled, the approved snapshot determines the root disk.
+For regular VM creation, when the selected OS has a qualified Project snapshot and the storage class
 supports Block/RWX, the console selects that prepared image and restores its
 root as a Block PVC with `ReadWriteMany` access. Other available image sources
 include Filesystem snapshots, an image URL, and an existing PVC. Review the
@@ -86,16 +87,12 @@ Managed SSH enrollment on a supported image. Enable live migration after a
 VM migrates between the intended hosts with its boot disk attached.
 [Storage class metadata](storage-classes.md) · [Image promotion](os-image-operations.md)
 
-### 1. The `rbd-vm` StorageClass + FS instant-clone
+### Prepare and select a Block golden
 
-Wire the `rbd-vm` component as its own Flux Kustomization (it is intentionally
-excluded from the shared platform path so clusters opt in). The http golden images
-resolve their S3 host from the cluster config, so the Kustomization **must** enable
-`postBuild.substituteFrom` the cluster-config ConfigMap. After you apply it, the platform's
-per-project seeder makes each project a same-namespace snapshot of every golden, and
-VM creation from a matching OS becomes a ~1s copy-on-write clone.
-
-### 2. Prepare and select a Block golden
+For the bootstrap options, source inventory, and legacy storage checks, see
+[Bootstrap VM images](os-image-operations.md#bootstrap-vm-images).
+On installations with existing Filesystem images, keep the source disks and
+snapshots until you have checked all clone and rollback dependencies.
 
 The current pipeline imports a checksum-pinned HTTPS image or an OCI digest
 into a CDI Block/RWX volume and takes a retained snapshot after the import
