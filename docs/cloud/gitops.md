@@ -31,6 +31,55 @@ org/
 
 The example uses the optional internal Application profile for Project A. The default profile can use an internal Service and a stateless Deployment in that directory. The example maps `org/projectA` to the payments Project and `org/projectB` to reports. Choose the destination in the console. Directory names do not route deployments. Review repository access first. Repository credentials can cover the whole repository. GitLab sign-in can also grant read access to other repositories visible to your account. A branch writer can change every Project that follows that branch. Use protected branches, required reviewers and CODEOWNERS. Use separate repositories if the teams must have separate read or write access.
 
+### Explore live infrastructure
+
+Open **Overview** → **Infrastructure map** for your Project. You can explore resources without a Git connection. The map uses the same Project permissions and inventory as search. Select **Pod activity** to see Pod creation history. In a Project with GitOps enabled, you can also open **GitOps** → **Live infrastructure**.
+
+1. In **Overview**, expand a group, then use the arrow beside a resource to see its children. Each group or branch previews six resources. Choose **Show all** for up to 50 siblings or **Filter in List** for larger sets. Counts flag problems and work in progress even while a branch is closed.
+2. Follow an Application through its Deployment and ReplicaSet to a Pod. Expand a virtual machine to see linked snapshots. On a managed Kubernetes cluster with a dedicated datastore, expand the etcd StatefulSet to see its Pods and mounted volume claims.
+3. Filter by name, kind, or status to see matching objects and their parent paths. Select an object to inspect its status, relationships, and link to its resource page. For example, search for a Pod and check which ReplicaSet created it.
+4. Switch to **List** for group filters, page numbers, and bulk selection. The list shows 25 objects per page.
+
+Select **Changing**, **Warnings**, or **Differs from Git** to narrow the map. A summary can flag a problem on an owner even if the affected child is folded. Select the summary to inspect the affected resource. In an Application's health grid, each square represents a visible descendant. Hover over a square or use the arrow keys to identify it. Select it to inspect the resource. The Application overview also shows the grid when you can see linked children.
+
+With **Highlight links** on, hover or focus a resource to highlight its linked rows and groups. Select it to keep links visible when you move away. Choose **Show linked resources** to find dependencies inside collapsed groups. For example, an external IP can lead through a floating IP to a VM. A ConfigMap can point back to the Deployment using it. Hover over a shortened name or open the details to read it in full.
+
+**Managed** and **Drifted** reflect the current Project sync inventory. **Unverified** means the console cannot confirm the current state. **Unmanaged** marks a review candidate outside visible sync inventories. The checkbox indicates you can select it for review. Review still checks the live resource and permissions. A dependency alone does not grant Git control.
+
+Overview shows visible relationships. A shared volume can appear under **Storage** with several users in its details. Snapshots without a visible source stay in **Snapshots**. A child can appear at the top level if you can't read its parent. Expanding a resource leaves its controller and Git ownership unchanged.
+
+**Live** means the console receives change notifications for common resource kinds. The console groups rapid changes and requests a fresh inventory using your permissions. It also checks once a minute while the tab is visible. **Auto · 1m** means the console is relying on periodic checks. **Refresh** requests a new observation. **Partial inventory** means a list was unavailable or reached its limit. Check the resource's own page before concluding that it is missing. The view covers the indexed infrastructure kinds you can read. It excludes Secrets. Progress indicators respect your device's reduced motion setting.
+
+### Trace connections and compare with Git
+
+1. Select **Graph**. If the Project has syncs, select one to trace its repository, folder and inventory. Select a resource to follow owners, children and dependencies. **Back to graph** returns to the project view.
+2. Select **Networking** to trace external addresses, Gateway routes, Ingress backends and Service selectors. Choose **External access** to hide internal connections. The graph previews up to four Pods matching every selector term. Select the Service to inspect more targets.
+3. In an enrolled Project, open **GitOps** → **Git and live**. Select a sync, then a state count to filter the table. Select an object to compare its reported sync state and live status. **Live only** shows review candidates outside all visible sync inventories. An object with a reused name needs a matching identifier before the map links it to an inventory entry.
+4. Check **Sync activity** and the checked and applied revisions. A preview describes proposed changes. **Unverified** means the console cannot confirm the current state. The map keeps file contents and manifest values private.
+
+A Service can accept HTTPS through a Gateway while its Kubernetes type remains `ClusterIP`. Select the hostname beside the Application to follow the route to its Service and matching Pods. **Published** is the Service controller's report for the current hostname. **Waiting** and **Refused** describe requests the controller has yet to publish.
+
+A direct LoadBalancer shows its assigned IP or hostname and TCP or UDP listeners. A Service can have both paths. Select an entry to see the ports and any configured source restriction. **No visible targets** means the map found no matching Pods you can see. Choose **View in Networking** to check the [Service exposure](service-exposure.md) and backend readiness. The graph describes configuration. It does not measure requests or prove external reachability.
+
+Active reconciliation can undo edits to fields controlled by Git. To keep a change, update the source in your repository and review the commit. If you have write access, **Reconcile now** requests a check of the selected sync as a whole. It can apply other changes from the same folder. **Pause** stops reconciliation and leaves existing resources running. Review and approve activation in **Project syncs**.
+
+### Move existing resources to Git
+
+You need Project admin access, read access to the selected objects, a local Git checkout and permission to push a review branch. To complete the handoff, the Project must allow execution, a workload editor must have Kubernetes patch access, and a Project admin must approve the preview. The repository connection stays read-only.
+
+You can export simple public ConfigMaps, restricted stateless Deployments and internal ClusterIP Services. Select each Deployment with its referenced ConfigMaps and Services. The selector must use a single `app` label. Check whether other workloads use those ConfigMaps or selectors. They can be affected by future commits. Leave managed services, clusters, Secrets, operator-owned objects and unsupported workloads under their current management.
+
+1. In **Live infrastructure**, select up to 100 objects and choose **Export to Git**. Enter a new directory outside other syncs, such as `org/projectA`. Choose **Read selected resources**. If the review rejects any resource, remove it and any dependent resources or correct the live configuration before retrying.
+2. Review every proposed file. The patch adds one YAML file per resource and a `kustomization.yaml`. It omits status, server identifiers and allocated network addresses. A ConfigMap can still contain private values that automated checks miss. If you see any, stop and remove the ConfigMap from the selection.
+3. Confirm the review and download the patch. In a clean checkout of the intended base branch, verify the remote and run the first command block at the repository root. Inspect the staged changes. Run the second block to commit and push a new `review/project-…` branch with your Git credentials. Open a pull request and merge it after review.
+4. [Connect a new paused sync](#connect-and-activate) to the merged branch and folder. An ownership conflict is expected for existing objects. Return to **Live infrastructure**, select the same resources and repeat the review with the same folder. On **Publish**, choose the paused sync under **Authorize existing objects**. Skip the branch commands this time.
+5. Verify the repository, branch, Project and Kubernetes context. The workload editor runs the generated `kubectl` commands. Each command checks the UID and resource version before adding `gitops.kube-dc.com/adopt` for this sync. If a command fails, earlier marks may remain. Refresh and review again. To withdraw an unused mark, verify the object and remove that label with your Kubernetes client.
+6. In **Project syncs**, choose **Preview**. Verify the revision and the full inventory. **Every intended object must say Adopt.** If the preview shows **Create**, a different set of names or an unexpected revision, stop and check the folder and live resources. Approve activation only after the inventory matches.
+7. Confirm that the same resources remain in the Project and that the revision becomes **Healthy**. Use pull requests for future changes. [Track the rollout](#track-a-rollout) after each merge.
+
+Handoff preserves existing selectors. The first accepted configuration must match the live objects. Put new resources and configuration changes in later commits. The controller rejects an attempt to redirect an adopted Service or replace a missing adopted object. Pausing stops reconciliation. Disconnecting leaves workloads running and charges can continue.
+
+
 ### Connect and activate
 
 1. Open the destination Project, choose **GitOps** and **New sync**. Choose an available connection method. Connecting an Application is a separate operation.
@@ -45,6 +94,19 @@ The example uses the optional internal Application profile for Project A. The de
 A Project admin can connect and control syncs. Developers with read access can inspect revisions and activity. A Git-only contributor needs repository access and the ordinary pull request workflow. Keep credentials, private keys and secret values out of the folder.
 
 The picker keeps GitLab and direct credentials in memory for up to ten minutes. Authorization stores them in Project-specific OpenBao storage. To rotate access, pause the sync, revoke its connection and reconnect. Remove old tokens and deploy keys or revoke OAuth access at the Git server too.
+
+### Track a rollout
+
+Open **GitOps** → **Project syncs** in the destination Project. You need read access to the sync. To inspect a Deployment and its children, you also need permission to read the Deployment and list ReplicaSets and Pods in that Project.
+
+1. Find your sync and compare the revisions. **Checked** shows the branch commit that GitOps inspected. **Applied** shows the commit that reached the Project. **Last healthy** shows the most recent commit that passed the resource checks. A commit outside the selected folder can advance **Checked** alone.
+2. Select **Graph** to follow the folder through the ProjectSync to its resources. Select **List** to scan the entire inventory. The preview shows planned changes. After activation, a sync can show **Applied** while **Resource health** still shows **Progressing**.
+3. Select a Deployment to check its ready, updated and available replicas. Expand **ReplicaSets and Pods** to find a Pod that still needs attention. If the Deployment reports a failed rollout, correct the configuration in Git and push the fix to the tracked branch.
+4. Open **Activity** to review recent state changes. Confirm that **Applied** and **Last healthy** show the expected revision and **Resource health** shows **Healthy**.
+
+The console refreshes automatically. **Refresh** reads the latest reported state. **Reconcile** asks GitOps to check Git again. If the status is **Stale** or **Unknown**, wait for a successful check before relying on the inventory.
+
+**Drifted** means the live configuration differs from the managed configuration. **Retained resources** remain in the Project after you remove them from Git. A healthy Service has a cluster IP. Test application traffic separately.
 
 ### Declare the draft with IaC
 
@@ -81,7 +143,7 @@ Use the merge commit on the tracked branch for a revision wait. A timeout does n
 
 ### Files and recovery
 
-Use plain YAML or a local Kustomization. The initial profile accepts string ConfigMaps, restricted stateless Deployments, internal ClusterIP Services that select a Deployment from the same sync, and internal image Applications where enabled. Workload selectors are scoped to this sync. Keep them out of external selectors. The profile rejects Secrets, RBAC, direct Flux configuration, other namespaces, remote bases, symlinks, executable files, nested syncs and empty directories. Use unique names. A sync cannot take over an existing object or an Application's generated children.
+Use plain YAML or a local Kustomization. The initial profile accepts string ConfigMaps, restricted stateless Deployments, internal ClusterIP Services that select a Deployment from the same sync, and internal image Applications where enabled. New workload selectors are scoped to this sync. Keep them out of external selectors. The profile rejects Secrets, RBAC, direct Flux configuration, other namespaces, remote bases, symlinks, executable files, nested syncs and empty directories. Use unique names. Existing objects need an [explicit handoff](#move-existing-resources-to-git). An Application's generated children always stay with its controller.
 
 The source limits are 250 files and 5 MiB. The result can contain up to 100 objects, 256 KiB each and 2 MiB total. The installation can restrict enrollment further. Deployments need explicit CPU and memory requests and limits, an unprivileged pod configuration and disabled token automount.
 

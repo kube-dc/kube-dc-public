@@ -81,10 +81,20 @@ before enrolling a Project.
    `applications` off until the platform Application controller and its
    generated child policy have passed integration tests.
 
+### Change the repository or workload profile
+
+The site binds grants to the installation UID, GitHub App ID and
+Application setting. Changing either setting invalidates existing grants,
+including direct Git connections. Before switching profiles, inventory all
+grants, confirm that owners can reconnect, pause the syncs and verify that
+their writers have stopped. Rehearse reauthorization, preview, approval
+and rollback in a disposable Project first. Preserve existing workload
+UIDs and check their ownership before resuming.
+
 ## Optional GitLab and direct credentials
 
-These opt-in paths are pending acceptance. Keep execution disabled during
-qualification. Existing GitHub App sources omit `server` and `method`.
+Qualify each transport on the target installation. Start with a preview
+and test execution in an isolated Project. Existing GitHub App sources omit `server` and `method`.
 For an installation without GitHub, set `githubApp: false` and
 `githubProxy.enabled: false` in the Project GitOps chart. Keep the existing
 `callbackURL` on the console origin, even then. The coordinator derives the
@@ -299,6 +309,12 @@ GitHub credential.
 
 ## Select transport options
 
+For a multi-server API, put the first backend host in `apiCIDR` and up to
+seven others in `additionalAPICIDRs`. Use a separate IPv4 /32 or IPv6 /128
+per host. All use `apiPort`. Verify post-translation destinations and test
+each endpoint when API servers change. Configure the inbound webhook
+sources separately in `admissionSourceCIDRs`.
+
 Schedule the plane on workers separate from API servers. The chart excludes
 nodes labelled as control-plane, master or etcd. Check node roles independently
 and repeat the test after changes to scheduling or CNI. Kubernetes
@@ -333,7 +349,8 @@ Check reachability after prefix changes. Do not broaden egress on failure.
 
 ## Check capacity and failures
 
-A site allows up to 16 enrolled Projects and 16 connected syncs in total.
+A site allows up to 64 enrolled Projects. Enrollment by itself reserves no
+sync slots. The site still allows up to 16 connected syncs in total.
 At most eight Projects may execute. Their connected syncs reserve up to
 eight slots in total, including paused grants. Preview-only Projects do
 not use these slots. Before selecting Projects count their existing grants.

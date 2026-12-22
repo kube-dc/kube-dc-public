@@ -1,0 +1,19 @@
+apiVersion: gitops.kube-dc.com/v1alpha1
+kind: ProjectSync
+metadata:
+  name: payments
+  namespace: acme-payments
+spec:
+  source: {repository: acme/iac, branch: main, path: org/projectA}
+  interval: 5m
+  suspend: true
+---
+apiVersion: gitops.kube-dc.com/v1alpha1
+kind: ProjectSync
+metadata:
+  name: reports
+  namespace: acme-reports
+spec:
+  source: {repository: acme/iac, branch: main, path: org/projectB}
+  interval: 5m
+  suspend: true

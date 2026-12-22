@@ -1,0 +1,11 @@
+apiVersion: apps.kube-dc.com/v1alpha1
+kind: Application
+metadata:
+  name: web
+spec:
+  source:
+    image:
+      reference: nginxinc/nginx-unprivileged:1.27
+  run:
+    port: 8080
+    public: false
