@@ -56,9 +56,11 @@ If clients can reach the platform address directly, start with the defaults. The
 | **External port** | The port clients contact on the router. Leave blank to use the platform port. WireGuard and OpenVPN need different UDP ports on the same address. |
 | **Tunnel MTU** and **TCP MSS** | Optional limits in bytes. Keep MSS at least 40 bytes below MTU. The gateway can lower either limit to fit its links. |
 | **Allowed OpenVPN ciphers** | Check the ciphers your clients may use. The defaults are AES-256-GCM and ChaCha20-Poly1305. Add AES-128-GCM if needed. Enable AES-256-CBC or AES-128-CBC only for clients that require CBC. |
-| **Authentication hash** | For OpenVPN CBC, choose SHA256, SHA384 or SHA512. **Automatic** uses SHA256 for CBC. GCM and ChaCha20-Poly1305 authenticate data directly. |
+| **Authentication hash** | CBC uses one hash per gateway. Choose SHA256, SHA384 or SHA512 and use the same hash on clients. **Automatic** uses SHA256. The selector stays disabled when only GCM or ChaCha20-Poly1305 is selected. These ciphers authenticate data directly. |
 
 OpenVPN negotiates a cipher on each connection. The console puts GCM and ChaCha20-Poly1305 before CBC regardless of the order you check the boxes. If the client supports none of the allowed ciphers, the connection fails. WireGuard uses a fixed cipher suite.
+
+For slower devices, try **AES-128-GCM** as the only allowed cipher if every client supports it. Adding it alongside AES-256-GCM still lets the server select AES-256-GCM. Test a representative device before changing the gateway for everyone.
 
 ### Forward ports through a router
 
@@ -74,7 +76,9 @@ For the same example in Git, see the [VPNGateway manifest](/platform/vpn#forward
 
 ### Apply changes to an existing gateway
 
-Saving can interrupt active connections. Check the router rules after changing ports. Ask members to [replace profiles](vpn.md#replace-a-profile-after-a-gateway-change) marked **Gateway connection settings changed** under **Account → VPN**.
+If another administrator changes the settings while you edit, the console keeps your draft and pauses saving. Note the changes you want to keep. Choose **Discard draft and reload settings**, review the latest values and reapply your changes. Routine status updates do not require a page refresh.
+
+Saving connection settings can interrupt active connections. Check the router rules after changing ports. Ask members to [replace profiles](vpn.md#replace-a-profile-after-a-gateway-change) marked **Gateway connection settings changed** under **Account → VPN**.
 
 To remove an override, clear its field. To reset the OpenVPN selections, choose **Restore cipher and hash defaults**. Save the gateway and wait for **Ready** before reconnecting.
 

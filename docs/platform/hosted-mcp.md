@@ -140,6 +140,14 @@ To read less, `get_logs` takes `grep`, `sinceSeconds` and `previous`;
 `connect_repository` and `registry_login`, see
 [GitHub App](github-app.md).
 
+## Manage VPN access
+
+Use the [manage-vpn skill](https://github.com/kube-dc/kube-dc-public/tree/main/skills/manage-vpn) or read `kube-dc://skill/manage-vpn` on the signed-in endpoint. The VPN lists cover the Organization even on a Project URL.
+
+- Members can call `list` with `kind: vpn_gateways` to check their access or `kind: vpn_devices` to check device status. Both work in read-only sessions. Device results omit private keys and profiles.
+- Organization administrators can call `list` with `kind: vpn_admin` to see gateway settings, attached Projects and available options. On a write-enabled endpoint, use `apply_manifest` with an explicit `vpnOperation` of `create`, `update` or `attach`. Attaching a Project does not grant a member access by itself.
+- For updates, copy the gateway’s `resourceVersion` to `manifest.metadata.resourceVersion` and `editVersion` to the top-level `vpnEditVersion`. Review any conflict before retrying. Read `kube-dc://skill/manage-vpn/references/gateways.md` for examples.
+
 ## App registration
 
 AI apps register in each Organization realm. The manager sets the rules for

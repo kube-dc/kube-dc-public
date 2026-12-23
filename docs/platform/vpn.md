@@ -157,6 +157,12 @@ To exclude one Organization, set `metadata.annotations["security.kube-dc.com/vpn
 4. Confirm that the second test Service is unavailable by IP and name. If the private console path is enabled, [verify both HTTPS paths](vpn-console.md#verify-both-paths).
 5. Revoke the test device. Confirm that it cannot reconnect and that the device slot becomes available. Remove temporary grants and test accounts.
 
+## Update a gateway through the API
+
+An Organization administrator can read `GET /api/manage-organization/vpn` on the backend and find the gateway in `data.gateways`. Send its `resourceVersion` and `editVersion` with the changed fields to `PATCH /api/manage-organization/vpn/gateways/{name}`. A status update can change `resourceVersion` while the settings stay the same. Supplying both versions lets the backend handle that case. On HTTP 409, read the gateway again and review the current settings before applying any changes.
+
+Wait for `status.observedGeneration` to match `generation` and `status.phase` to show `Ready`. Check [client profiles and forwarding rules](/cloud/vpn-management#apply-changes-to-an-existing-gateway) after a connection change. If sessions continue to drop with a stable generation, compare the disconnect times with gateway pod restarts, session records and client logs. Keep private keys and profiles out of support requests.
+
 ## Troubleshoot a gateway
 
 | Symptom or reason | Check and action |
