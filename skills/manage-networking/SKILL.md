@@ -57,7 +57,7 @@ also released. Budget any new Project router address separately.
 - VPN is off by default. For platform enablement follow [installation and upgrade](https://docs.kube-dc.com/platform/installation-vpn). Shared gateways offer WireGuard by default. If the operator enables Shared OpenVPN, check the assigned UDP and TCP ports in the gateway endpoint. Each transport has its own port on the shared IP.
 - Review `VPNGateway.spec.exposure.dedicated` before creation. The address Project (`projectRef`) and optional existing address (`eipRef`) are immutable. Plan a replacement gateway and new profiles if either reference must change.
 - On a `VPNGateway`, use `spec.ports` for platform ports and `spec.endpoint.host` and `spec.endpoint.ports` for the client-facing IPv4 address or DNS name and translated ports. Both port objects use `wireguard`, `openvpnUDP`, and `openvpnTCP` for enabled transports. Check the Shared range first. Configure external forwarding separately using `status.endpoint.serviceHost` and `servicePorts`.
-- Treat `spec.mtu` and `spec.mss` as byte limits. Keep MSS at least 40 below MTU. Set ordered `spec.openvpn.dataCiphers` and CBC `spec.openvpn.auth` only for OpenVPN. Keep the default authenticated ciphers unless a client requires a different policy. After a change, wait for the observed generation and Ready condition, confirm forwarding, and replace affected profiles.
+- Treat `spec.mtu` and `spec.mss` as byte limits. Keep MSS at least 40 below MTU. OpenVPN selects the first mutually supported entry in `spec.openvpn.dataCiphers`. CBC uses one matching `spec.openvpn.auth` per gateway. GCM and ChaCha20 authenticate their own data. Keep the default authenticated ciphers unless a client requires a different policy. After a change, wait for the observed generation and Ready condition, confirm forwarding, and replace affected profiles.
 - Check the Ready condition and the controller-assigned `ProjectVPNAttachment.status.link.interface`. Diagnose a missing or pending link from the attachment conditions. Leave status and gateway networking to the controller.
 - For `spec.openvpn.ssoAtConnect: true`, use a compatible client such as OpenVPN Connect. Verify HTTPS access to the identity provider and backend callback before connecting. Confirm that the gateway trusts the issuer and the device owner can approve their own connection.
 - The platform sets `VPNDevice.spec.certificateSerial` once for an OpenVPN profile and maintains `VPNPeer.owner` for the owner check. Use device revocation and issue a replacement for a lost profile. Never edit device or peer records to change ownership or grant access.
@@ -125,6 +125,8 @@ conflict rules. Billing quota addons do not expand a full physical routed pool.
 
 ```bash
 # EIP readiness and allocated address
+
+For WireGuard or OpenVPN, use [Manage VPN](../manage-vpn/SKILL.md) for gateway settings, router forwarding, Project access and profile changes. Hosted MCP exposes it at `kube-dc://skill/manage-vpn`.
 kubectl get eip {eip-name} -n {backing-namespace} \
   -o jsonpath='{.status.ready}{"\t"}{.status.ipAddress}{"\n"}'
 

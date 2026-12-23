@@ -44,6 +44,13 @@
       "digest": "sha256:placeholder"
     },
     {
+      "name": "manage-vpn",
+      "type": "archive",
+      "description": "Configure Kube-DC Shared or Dedicated WireGuard and OpenVPN gateways, attach Projects, review VPN access, diagnose connections and replace device profiles.",
+      "url": "/skills/manage-vpn/",
+      "digest": "sha256:placeholder"
+    },
+    {
       "name": "manage-networking",
       "type": "archive",
       "description": "Manage Kube-DC Project networking, VPN gateways and device access with WireGuard or OpenVPN, EIp and FIp resources, Service exposure and Routed Network attachments.",

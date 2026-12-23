@@ -40,6 +40,7 @@ Master catalog for AI agents. Read this first, then dive into specific files as 
 | `manage-database-credentials` | Deliver a managed service credential role to a workload with `ServiceBinding`, rotate it now with a `RotateCredentials` operation or on a schedule with `ServiceCredentialPolicy`. Pair with `create-database`. | SKILL.md, binding-template.yaml, rotation-policy-template.yaml, rotate-operation-template.yaml |
 | `expose-service` | Expose service via Gateway Route or Direct EIP | SKILL.md, envoy-gateway-examples.yaml, eip-loadbalancer-examples.yaml |
 | `manage-cluster` | Scale workers, upgrade K8s version, access kubeconfig | SKILL.md, scale-workers.md, upgrade-version.md, kubeconfig-access.md |
+| `manage-vpn` | WireGuard and OpenVPN gateways, Project access, device profiles, forwarding and hosted MCP | SKILL.md, references/gateways.md |
 | `manage-networking` | Manage VPN access, EIPs, FIPs and Project networking | SKILL.md, eip-template.yaml, fip-template.yaml, decision-guide.md |
 | `manage-storage` | S3 buckets (OBC), DataVolumes, PVCs | SKILL.md, obc-template.yaml, datavolume-template.yaml |
 | `manage-access` | OrganizationGroup RBAC, user management (UI-only) | SKILL.md, org-group-template.yaml, rbac-roles.md |

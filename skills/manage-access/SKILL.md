@@ -5,6 +5,8 @@ description: Manage Kube-DC Organization Groups and Project RBAC. Use Organizati
 
 # Manage Project Access
 
+For VPN-only access, check [VPN gateway policy and Project grants](../manage-vpn/SKILL.md) before changing any Project role.
+
 Identity and workload authorization are separate:
 
 - An **Organization** owns its identity realm, members, billing, and shared quota.

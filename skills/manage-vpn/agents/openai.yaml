@@ -1,0 +1,7 @@
+interface:
+  display_name: "Manage Kube-DC VPN"
+  short_description: "Configure VPN gateways, access and profiles"
+  default_prompt: "Use $manage-vpn to review my Kube-DC VPN settings and verify who can reach each Project."
+  brand_color: "#0891B2"
+policy:
+  allow_implicit_invocation: true

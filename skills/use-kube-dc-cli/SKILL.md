@@ -5,6 +5,8 @@ description: Install and use the kube-dc CLI for Organization login, Project con
 
 # Use the Kube-DC CLI
 
+For `kube-dc vpn gateways`, device profiles, DNS modes and safe replacement, see [Manage VPN](../manage-vpn/SKILL.md).
+
 `kube-dc` uses browser-based OAuth with PKCE, caches tokens locally, and writes
 one kubeconfig context for every accessible Project. The context keeps the
 user-facing Project and its backing namespace aligned.

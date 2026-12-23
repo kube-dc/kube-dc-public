@@ -1,6 +1,6 @@
 {
   "name": "kube-dc",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Kube-DC — Kubernetes-native data center platform skills for managing projects, VMs, databases, clusters, networking, storage, RBAC, secrets, KMS, and certificates.",
   "author": {
     "name": "Shalb",
@@ -15,6 +15,7 @@
     "virtual-machines",
     "databases",
     "networking",
+    "vpn",
     "kubevirt",
     "multi-tenancy",
     "secrets",
