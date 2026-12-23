@@ -1,4 +1,4 @@
-import {VpnSharedDiagram} from '@site/src/components/Diagram/VpnDiagrams';
+import {VpnForwardingDiagram, VpnSharedDiagram} from '@site/src/components/Diagram/VpnDiagrams';
 
 # Manage VPN gateways and access
 
@@ -25,7 +25,10 @@ If you manage `VPNGateway` resources in Git, you can select an existing EIp in t
 
 1. Open **Manage organization → Networking → VPN → Gateways** and choose **Create gateway**.
 2. Enter a name, such as `team`. For Shared, leave **Own address in a Project** clear. For Dedicated, select it and choose **Project that holds the address**.
-3. Choose the **Clients** you need. If you select OpenVPN, choose UDP, TCP or both. The client types and Shared or Dedicated choice are fixed after creation.
+3. Choose the **Clients** you need. If you select OpenVPN, choose UDP, TCP or both. The client types and Shared or Dedicated choice are fixed after creation. For a router, custom ports, or a specific client policy, open [Advanced connection settings](#change-connection-settings).
+
+   ![Gateway step for team with WireGuard and OpenVPN selected, both UDP and TCP enabled for OpenVPN, and the address set to Shared](images/vpn-create-clients.png)
+
 4. Under **Who may connect**, choose one policy for the whole gateway.
 
    | Policy | How the gateway decides for each attached Project |
@@ -37,6 +40,43 @@ If you manage `VPNGateway` resources in Git, you can select an existing EIp in t
 6. Review the settings and choose **Create gateway**. Continue with the first attachment. A gateway with no attached Project gives members no Project access.
 
 Changing the access policy on an existing gateway re-evaluates all devices. Review who will retain access before you choose **Save gateway**. In role mode the gateway ignores existing named grants.
+
+## Change connection settings
+
+On the **Gateway** step, expand **Advanced connection settings**. To change an existing gateway, open its row menu, choose **Edit settings** and expand the same section.
+
+If clients can reach the platform address directly, start with the defaults. The example below uses a router at `vpn.example.com` and enables WireGuard and both OpenVPN transports. It also adds AES-128-GCM to the two default ciphers. The MTU and MSS values illustrate a path with extra encapsulation. Leave both blank for automatic sizing.
+
+![Advanced connection settings for vpn.example.com with three pairs of ports, MTU 1200, MSS 1160, three allowed OpenVPN ciphers and automatic authentication hash](images/vpn-gateway-settings.png)
+
+| Setting | What to enter |
+| --- | --- |
+| **Advertised endpoint** | The IPv4 address or DNS name clients use, without a scheme or port. Leave blank to use the provider’s endpoint. |
+| **Platform port** | The port on the platform address. For Shared, choose a different free port in the displayed range for each transport or let Kube-DC allocate them. |
+| **External port** | The port clients contact on the router. Leave blank to use the platform port. WireGuard and OpenVPN need different UDP ports on the same address. |
+| **Tunnel MTU** and **TCP MSS** | Optional limits in bytes. Keep MSS at least 40 bytes below MTU. The gateway can lower either limit to fit its links. |
+| **Allowed OpenVPN ciphers** | Check the ciphers your clients may use. The defaults are AES-256-GCM and ChaCha20-Poly1305. Add AES-128-GCM if needed. Enable AES-256-CBC or AES-128-CBC only for clients that require CBC. |
+| **Authentication hash** | For OpenVPN CBC, choose SHA256, SHA384 or SHA512. **Automatic** uses SHA256 for CBC. GCM and ChaCha20-Poly1305 authenticate data directly. |
+
+OpenVPN negotiates a cipher on each connection. The console puts GCM and ChaCha20-Poly1305 before CBC regardless of the order you check the boxes. If the client supports none of the allowed ciphers, the connection fails. WireGuard uses a fixed cipher suite.
+
+### Forward ports through a router
+
+Set **Advertised endpoint** to your router’s public IPv4 address or a DNS name that points to it. This example uses `vpn.example.com`. Choose an available external port for each transport. Kube-DC adds these ports to client profiles. You manage the router and DNS record.
+
+<VpnForwardingDiagram />
+
+1. Save the gateway. Expand its row and find **Forward to**. Copy the destination address and the platform ports shown there. This includes any ports that Kube-DC assigned automatically.
+2. On the router, forward each external port to the corresponding platform port. For example, forward OpenVPN TCP `443` to TCP `52002` at the **Forward to** address. Skip any transports you left disabled.
+3. Wait for **Ready**, then test each enabled transport from outside the router with a fresh profile. **Ready** confirms the platform side only.
+
+For the same example in Git, see the [VPNGateway manifest](/platform/vpn#forward-ports-on-an-external-router).
+
+### Apply changes to an existing gateway
+
+Saving can interrupt active connections. Check the router rules after changing ports. Ask members to [replace profiles](vpn.md#replace-a-profile-after-a-gateway-change) marked **Gateway connection settings changed** under **Account → VPN**.
+
+To remove an override, clear its field. To reset the OpenVPN selections, choose **Restore cipher and hash defaults**. Save the gateway and wait for **Ready** before reconnecting.
 
 ## Attach another Project and review access
 

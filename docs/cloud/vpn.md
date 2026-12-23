@@ -104,6 +104,12 @@ The gateway enforces your access for each device. A [limited grant](vpn-manageme
 
 The tunnel blocks access to other Organizations, unauthorized Projects, other clients, the Kubernetes API and unrelated platform services. Workloads cannot initiate connections to your computer through it.
 
+## Replace a profile after a gateway change
+
+If **Account → VPN** shows **Gateway connection settings changed**, download a fresh profile for each listed device. Import it, switch to the new profile, and verify your connection. Then revoke the old device. If you're at your device limit, revoke an unused profile first.
+
+The warning covers endpoint changes, WireGuard MTU changes, and OpenVPN cipher or hash changes. Reconnect for a new OpenVPN tunnel MTU. The gateway applies TCP MSS limits to new TCP connections.
+
 ## Update a profile after a Project is attached
 
 **Account → VPN** shows **Update your WireGuard profile** when a Project you can use has a network missing from the downloaded routes. For older profiles the console compares download and attachment dates. It can't inspect a file you edited or imported.

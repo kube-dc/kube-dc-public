@@ -28,7 +28,7 @@ The installer creates an internal Organization named `platform-vpn` and a Projec
 | --- | --- | --- | --- |
 | Internet clients, directly | `public` | Empty for the EIp, or a dedicated DNS name | Route the public EIp and permit the Shared ports. |
 | Company network only | `cloud` | Usually empty | Route the private EIp from client networks. |
-| Outside clients behind a forwarding firewall | `cloud` | Firewall address or DNS name | Forward the Shared ports to the private EIp without changing their numbers. |
+| Internet clients via a forwarding firewall | `cloud` | Firewall address or DNS name | Forward the Shared range or translate individual ports to the private EIp. |
 
 The network type is fixed when the EIp is created. If you omit the override, the installer follows `DEFAULT_EIP_NETWORK_TYPE`. The `public` choice requires a declared public network. For a fresh public attachment, have **two free addresses** in the pool. The shared EIp uses the router's address and the allocator keeps one in reserve. Earlier allocator versions can consume an additional address. See [address planning](networking-external.md#how-many-addresses-a-project-takes).
 
@@ -36,16 +36,23 @@ The network type is fixed when the EIp is created. If you omit the override, the
 
 | Destination | Allow from client networks |
 | --- | --- |
-| Shared EIp or forwarding firewall | UDP `51820–52819` by default. Allow TCP over the same range if you offer Shared OpenVPN over TCP. Use your actual `vpn.shared.portRange` if customized. |
-| Dedicated EIp | UDP `51820` for WireGuard. UDP or TCP `1194` for the configured OpenVPN transports. |
+| Shared EIp | UDP `51820–52819` by default. Allow TCP over the same range if you offer Shared OpenVPN over TCP. Use your actual `vpn.shared.portRange` if customized. |
+| Dedicated EIp | By default, UDP `51820` for WireGuard and UDP or TCP `1194` for OpenVPN. Open any custom platform ports instead when configured. |
 
-Forward the Shared range once for the installation. Keep the same destination port on both sides. A Dedicated profile always names its EIp. Clients must be able to route to that address. The Shared host override doesn't apply to Dedicated gateways.
+Shared gateways inherit `vpn.shared.advertisedHost` when configured. Dedicated gateways default to their EIp.
+
+If a router sits in front of the platform, choose how it forwards traffic.
+
+- **One rule for the Shared range.** Preserve port numbers across the range and point the advertised hostname at the router.
+- **Individual rules per gateway.** Open the advertised ports on the router and forward them to the platform ports on the EIp. See the [port forwarding example](vpn.md#forward-ports-on-an-external-router).
+
+Test each enabled transport from outside the router before distributing profiles.
 
 ### Set up DNS for the endpoint
 
 An empty advertised host puts the address in the profile. For a stable hostname, create an explicit A record for `vpn.example.com` pointing to the EIp or forwarding firewall. Enter the hostname without a scheme or port. The installation’s wildcard record typically points to the HTTPS entry point and can silently send VPN traffic to the wrong address.
 
-If both internal and external users connect through the same name, make sure it works from both networks. For example, return the internal EIp to internal clients and the firewall address to outside clients. This name must resolve **before** the tunnel connects.
+The endpoint name must resolve **before** the tunnel connects. If people use the same profile inside and outside the company network, check the advertised port from both locations. With matching port numbers, internal DNS can return the private EIp and public DNS can return the firewall address. With port translation, internal clients also need a route through a router that translates the port. For example, a profile that uses TCP `443` cannot reach a gateway listening on TCP `52002` through a DNS change alone.
 
 ## A new installation
 

@@ -8,6 +8,7 @@ import {LinearFlowDiagram} from './FlowDiagram';
 import {
   DiagramBoundary, DiagramCallout, DiagramEdge, DiagramNode, DiagramSectionLabel, ExplainerDiagram,
 } from './index';
+import styles from './styles.module.css';
 
 export function VpnConnectDiagram(): React.JSX.Element {
   return (
@@ -50,6 +51,58 @@ export function VpnSharedDiagram(): React.JSX.Element {
       <DiagramNode x={658} y={192} width={192} height={72} title="Analytics" icon={Boxes} detail="Project" />
       <DiagramNode x={354} y={357} width={210} height={86} title="Ops gateway" icon={Router} tone="accent" detail={['Birch devices', 'and access rules']} />
       <DiagramNode x={658} y={364} width={192} height={72} title="Production" icon={Server} detail="Project" />
+    </ExplainerDiagram>
+  );
+}
+
+export function VpnForwardingDiagram(): React.JSX.Element {
+  const rules = [
+    {client: 'WireGuard', external: 'UDP 51820', platform: 'UDP 52000'},
+    {client: 'OpenVPN', external: 'UDP 1194', platform: 'UDP 52001'},
+    {client: 'OpenVPN', external: 'TCP 443', platform: 'TCP 52002'},
+  ];
+  return (
+    <ExplainerDiagram
+      diagramId="vpn-port-forwarding"
+      title="Three ports on one VPN gateway"
+      description="Clients connect to vpn.example.com. The router forwards WireGuard from UDP 51820 to UDP 52000, OpenVPN from UDP 1194 to UDP 52001 and OpenVPN from TCP 443 to TCP 52002 on the team gateway."
+      caption="Each row is one forwarding rule. Use the address shown under Forward to for all three destinations. Keep UDP or TCP the same on both sides."
+      viewBox="0 0 840 336"
+      minWidth={840}
+      compact={
+        <div className={styles.stack} data-diagram-stack>
+          <strong>EXTERNAL PORT → PLATFORM PORT</strong>
+          <div style={{display: 'grid', gap: 8}}>
+            {rules.map(({client, external, platform}) => (
+              <div className={styles.step} data-tone="default" key={external}>
+                <div className={styles.stepIcon}>
+                  <Router aria-hidden="true" size={20} />
+                </div>
+                <div>
+                  <strong>{client}</strong>
+                  <span>{external} → {platform}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      }
+    >
+      <DiagramSectionLabel label="DEVICE PROFILE" x={24} y={28} lineTo={248} />
+      <DiagramSectionLabel label="EXTERNAL PORT" x={320} y={28} lineTo={520} />
+      <DiagramSectionLabel label="PLATFORM PORT" x={592} y={28} lineTo={816} />
+      {rules.map(({client, external, platform}, index) => {
+        const y = 60 + index * 90;
+        return (
+          <React.Fragment key={external}>
+            <DiagramEdge points={[[248, y + 36], [320, y + 36]]} kind="data" />
+            <DiagramEdge points={[[520, y + 36], [592, y + 36]]} kind="data" />
+            <DiagramNode x={24} y={y} width={224} height={72} title={client} detail="vpn.example.com" icon={Laptop} />
+            <DiagramNode x={320} y={y} width={200} height={72} title={external} detail="Router" icon={Router} tone="external" />
+            <DiagramNode x={592} y={y} width={224} height={72} title={platform} detail="team gateway" icon={Server} tone="accent" />
+          </React.Fragment>
+        );
+      })}
     </ExplainerDiagram>
   );
 }

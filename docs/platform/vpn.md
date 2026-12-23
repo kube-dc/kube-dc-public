@@ -1,4 +1,4 @@
-import {VpnPolicyDiagram} from '@site/src/components/Diagram/VpnDiagrams';
+import {VpnForwardingDiagram, VpnPolicyDiagram} from '@site/src/components/Diagram/VpnDiagrams';
 
 # Operate VPN access
 
@@ -72,6 +72,56 @@ vpn:
 | `gatewayImage` | Release-pinned image | Use a compatible gateway, manager and access sidecar. |
 
 For example, one Shared WireGuard gateway with three attached Projects uses four `/29` links, one `/26` client range and one UDP port. Adding a person consumes a device slot for each new profile, without allocating a new Project link or port.
+
+### Forward ports on an external router
+
+Use `spec.ports` for the platform Service and `spec.endpoint` for the address and ports in client profiles. These overrides work on Shared and Dedicated gateways. The EIp stays on the platform. You manage the router, firewall, and public DNS.
+
+<VpnForwardingDiagram />
+
+This manifest matches the [advanced settings in the console](/cloud/vpn-management#change-connection-settings). It requires both engines on Shared gateways and three free ports in the configured range. Replace `acme` with the Organization namespace and `vpn.example.com` with the router's DNS name. Use the actual ports from your installation. Omit `mtu` and `mss` for automatic sizing.
+
+```yaml
+apiVersion: kube-dc.com/v1
+kind: VPNGateway
+metadata:
+  name: team
+  namespace: acme
+spec:
+  engines: [wireguard, openvpn]
+  exposure:
+    type: Shared
+  ports:
+    wireguard: 52000
+    openvpnUDP: 52001
+    openvpnTCP: 52002
+  endpoint:
+    host: vpn.example.com
+    ports:
+      wireguard: 51820
+      openvpnUDP: 1194
+      openvpnTCP: 443
+  openvpn:
+    transports: [udp, tcp]
+    dataCiphers: [AES-256-GCM, CHACHA20-POLY1305, AES-128-GCM]
+  mtu: 1200
+  mss: 1160
+```
+
+1. Inspect the endpoint. Client profiles use `host` and `ports`. The console shows `serviceHost` and `servicePorts` under **Forward to**.
+
+   ```bash
+   kubectl -n acme get vpngateway team -o jsonpath='{.status.endpoint}'
+   ```
+
+2. Forward UDP `51820` to UDP `52000`, UDP `1194` to UDP `52001`, and TCP `443` to TCP `52002` on `serviceHost`. Keep the transport the same. A port on the router can fall outside the Shared range.
+3. Wait for **Ready** and test the advertised endpoint from an outside network. Check each transport separately. A conflicting Shared port reservation leaves the existing Service in place. Choose a free port or remove the request for automatic allocation.
+
+When you set `spec.openvpn.dataCiphers` in YAML, list the preferred ciphers first. OpenVPN selects the first entry that the client also supports. The console applies its own order when you change the selected ciphers, placing CBC last.
+
+For OpenVPN clients that require CBC, append `AES-256-CBC` or `AES-128-CBC` to `spec.openvpn.dataCiphers`. Set `spec.openvpn.auth` to `SHA256` (the CBC default), `SHA384`, or `SHA512`. Verify that the client supports negotiation of the chosen algorithms.
+
+Changing cipher, hash, MTU, or MSS settings rolls the gateway pods. The gateway caps MTU at the size its links support and clamps TCP MSS in both directions. Allow for reconnects. After changing connection details, [replace affected profiles](/cloud/vpn#replace-a-profile-after-a-gateway-change).
 
 ### Manage Organization eligibility
 
