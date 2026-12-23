@@ -121,7 +121,7 @@ Make the changes in the target cluster’s Fleet overlay. The examples assume th
 Review the `vpn` values in the same HelmRelease before applying the overlay.
 
 - The starter sets `privateConsole: auto`. [Verify the private listener](vpn-console.md#verify-the-listener-before-switching-dns) and test the console using VPN DNS. For a staged rollout use `prepare` followed by `enabled`. To opt out set `disabled`. Sites with a Fleet listener keep their existing `consoleHosts` configuration.
-- To change the default resolver or offer per-gateway choices, [configure DNS upstreams](vpn.md#tunnel-dns-upstream) with `dnsUpstream` and `allowedDNSServers`. A public answer can work when clients already have a direct path. A private console needs its own HTTPS route.
+- To change the default resolver or offer per-gateway choices, [configure DNS upstreams](vpn.md#tunnel-dns-upstream) with `dnsUpstream` and `allowedDNSServers`. To allow manual entry of private resolvers outside Kube-DC, set `privateDNSOrganizations` and `privateDNSExcludedCIDRs`. A public answer can work when clients already have a direct path. A private console needs its own HTTPS route.
 
 ## Verify the installation
 

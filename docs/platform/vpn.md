@@ -69,6 +69,8 @@ vpn:
 | `sleepAfter` | `720h` | Use at least `10m`, or `0` to disable sleep. |
 | `dnsUpstream` | `[]` | Use the pod resolver or [set up to four resolvers](#tunnel-dns-upstream). |
 | `allowedDNSServers` | `[]` | [Offer approved upstreams](#tunnel-dns-upstream) to Organization admins. |
+| `privateDNSOrganizations` | `[]` | Organizations whose administrators can enter their own private IPv4 resolvers. |
+| `privateDNSExcludedCIDRs` | `[]` | Node and infrastructure networks to protect. Required when enabling manual entry. |
 | `privateConsole` | `auto` | VPN installs and uses the [private console listener](vpn-console.md) on standard installations. Use `disabled` to opt out or `prepare` to verify the listener first. |
 | `consoleHosts` | `[]` | Three names for an externally managed listener only. |
 | `gatewayImage` | Release-pinned image | Use a compatible gateway, manager and access sidecar. |
@@ -201,7 +203,19 @@ vpn:
   allowedDNSServers: ["9.9.9.9", "1.1.1.1"]
 ```
 
-Offer only resolvers suitable for **all participating Organizations**, reachable from gateway pods over UDP and TCP port 53. Check the resolver ACL against the actual gateway pod or egress source. Each resolver can see forwarded queries. A resolver specific to an isolated Project is unsuitable for a site-wide list. An empty list disables custom choices.
+Offer only resolvers suitable for **all participating Organizations**, reachable from gateway pods over UDP and TCP port 53. Check the resolver ACL against the actual gateway pod or egress source. Each resolver can see forwarded queries. A resolver specific to an isolated Project is unsuitable for a site-wide list. An empty list offers no preset servers.
+
+To let specific Organizations use internal DNS servers outside Kube-DC, set both of the following values. Replace the example with the actual Organization names and all node, management and other protected infrastructure networks. Keep manual entry off for Organizations that should only use presets.
+
+```yaml
+vpn:
+  privateDNSOrganizations: ["acme"]
+  privateDNSExcludedCIDRs: ["10.60.0.0/16", "192.168.20.0/24"]
+```
+
+Admins in these Organizations can enter RFC1918 addresses on port 53. The platform also excludes the Service and VPN pools. The API checks all current Kube-OVN subnets, including other Projects, before it saves a manual address. The manager repeats this check on reconciliation. If a new subnet overlaps a manual resolver, change the resolver or restore site DNS to recover the gateway. Explicit site presets remain available even inside excluded networks.
+
+Verify that gateway pods can reach the resolver through the platform network. Forwarded queries come from the gateway or its egress address. This setting adds no routes for clients and preserves private answer filtering.
 
 An Organization admin can select up to four distinct IPv4 addresses under [Custom DNS servers](/cloud/vpn-management#change-connection-settings). The gateway tries them in order on transport failures. A DNS refusal counts as an answer. The ordered list replaces the default entirely. Filtering and private console routing stay in effect. Changing a selection replaces that gateway’s pods and can briefly disconnect users. Existing profiles with VPN DNS retain their gateway address.
 

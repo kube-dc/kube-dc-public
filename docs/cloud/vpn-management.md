@@ -51,13 +51,15 @@ If clients can reach the platform address directly, start with the defaults. The
 
 | Setting | What to enter |
 | --- | --- |
-| **Custom DNS servers** | Select a primary and up to three fallback resolvers from the provider’s list. Choose **Restore site DNS** to clear the override. |
+| **Custom DNS servers** | Select a primary and up to three fallback resolvers. Where enabled, choose **Enter a private IP address…** in any slot and type your DNS server’s IPv4 address. Choose **Restore site DNS** to clear the override. |
 | **Advertised endpoint** | The IPv4 address or DNS name clients use, without a scheme or port. Leave blank to use the provider’s endpoint. |
 | **Platform port** | The port on the platform address. For Shared, choose a different free port in the displayed range for each transport or let Kube-DC allocate them. |
 | **External port** | The port clients contact on the router. Leave blank to use the platform port. WireGuard and OpenVPN need different UDP ports on the same address. |
 | **Tunnel MTU** and **TCP MSS** | Optional limits in bytes. Keep MSS at least 40 bytes below MTU. The gateway can lower either limit to fit its links. |
 | **Allowed OpenVPN ciphers** | Check the ciphers your clients may use. The defaults are AES-256-GCM and ChaCha20-Poly1305. Add AES-128-GCM if needed. Enable AES-256-CBC or AES-128-CBC only for clients that require CBC. |
 | **Authentication hash** | CBC uses one hash per gateway. Choose SHA256, SHA384 or SHA512 and use the same hash on clients. **Automatic** uses SHA256. The selector stays disabled when only GCM or ChaCha20-Poly1305 is selected. These ciphers authenticate data directly. |
+
+For your own DNS server, use an address from `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16` outside Kube-DC and Project networks. Enter the address without a port. You can mix site resolvers and your own addresses. The gateway must have a route to the server, and the server must accept the gateway’s queries over UDP and TCP port 53. Saving the setting does not test connectivity or grant access to a private network.
 
 Custom DNS applies to this gateway’s WireGuard and OpenVPN connections that use VPN DNS. The gateway answers authorized Project names and any private console names locally. For other names, it tries your selected servers in order if a server fails to respond. It still filters private answers outside the device’s access. Ask the provider to offer a missing resolver or to [enable a private console route](/platform/vpn-console). A DNS change can briefly interrupt connections. Existing profiles keep the same tunnel DNS address.
 
