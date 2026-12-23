@@ -68,7 +68,9 @@ vpn:
 | `limits` | Values shown above | The Shared device limit counts active devices across the Organization's Shared gateways. Each gateway also enforces its per-person limit. |
 | `sleepAfter` | `720h` | Use at least `10m`, or `0` to disable sleep. |
 | `dnsUpstream` | `[]` | Use the pod resolver or [set up to four resolvers](#tunnel-dns-upstream). |
-| `consoleHosts` | `[]` | Enable the [private console path](vpn-console.md) only after its listener is ready. |
+| `allowedDNSServers` | `[]` | [Offer approved upstreams](#tunnel-dns-upstream) to Organization admins. |
+| `privateConsole` | `auto` | VPN installs and uses the [private console listener](vpn-console.md) on standard installations. Use `disabled` to opt out or `prepare` to verify the listener first. |
+| `consoleHosts` | `[]` | Three names for an externally managed listener only. |
 | `gatewayImage` | Release-pinned image | Use a compatible gateway, manager and access sidecar. |
 
 For example, one Shared WireGuard gateway with three attached Projects uses four `/29` links, one `/26` client range and one UDP port. Adding a person consumes a device slot for each new profile, without allocating a new Project link or port.
@@ -190,7 +192,20 @@ The manager checks pod activity on port 9100 before sleeping. If it can't read a
 
 The gateway resolves Service names from the Projects and targets each device can use. It also forwards public names for active peers because some clients send all DNS queries through the tunnel. It filters private answers and protects cluster names, single labels and private reverse lookups. The [private console names](vpn-console.md) are an explicit local exception.
 
-If cluster DNS returns internal addresses for public sites, choose trusted resolvers that return reachable answers. Set `vpn.dnsUpstream` to a list of up to four IP addresses or `IP:port` values. Changing it replaces gateway pods. Compare a permitted Service, a denied test Service and a public name after the rollout. For Apple clients, document the [device DNS option](/cloud/vpn#wireguard-dns).
+If cluster DNS returns internal addresses for public sites, choose trusted resolvers that return reachable answers. Set `vpn.dnsUpstream` to a list of up to four IP addresses or `IP:port` values. Changing it replaces pods on gateways that use the installation default. Compare a permitted Service, a denied test Service and a public name after the rollout. For Apple clients, document the [device DNS option](/cloud/vpn#wireguard-dns).
+
+To let Organization admins choose resolvers per gateway, set `vpn.allowedDNSServers`. This list is independent of `vpn.dnsUpstream`. The example offers two choices and leaves the default unchanged.
+
+```yaml
+vpn:
+  allowedDNSServers: ["9.9.9.9", "1.1.1.1"]
+```
+
+Offer only resolvers suitable for **all participating Organizations**, reachable from gateway pods over UDP and TCP port 53. Check the resolver ACL against the actual gateway pod or egress source. Each resolver can see forwarded queries. A resolver specific to an isolated Project is unsuitable for a site-wide list. An empty list disables custom choices.
+
+An Organization admin can select up to four distinct IPv4 addresses under [Custom DNS servers](/cloud/vpn-management#change-connection-settings). The gateway tries them in order on transport failures. A DNS refusal counts as an answer. The ordered list replaces the default entirely. Filtering and private console routing stay in effect. Changing a selection replaces that gateway’s pods and can briefly disconnect users. Existing profiles with VPN DNS retain their gateway address.
+
+Before retiring a server, inspect `kubectl get vpngateways -A -o custom-columns='ORG:.metadata.namespace,NAME:.metadata.name,DNS:.spec.dnsServers'` and migrate affected gateways. Admission rejects unapproved selections. If a configured address loses approval, the manager stops that gateway with `InvalidDNSServers` until its list is corrected or cleared.
 
 ## OpenVPN certificates
 
@@ -269,4 +284,4 @@ To retire VPN, coordinate removal of tenant grants, attachments and gateways whi
 
 ## Offer the tenant console through the VPN
 
-Follow [Set up console access through VPN](vpn-console.md) to install the private listener, verify sign-in alongside direct access and roll back the optional path independently.
+Follow [Set up console access through VPN](vpn-console.md) to check the default private listener, verify sign-in alongside direct access and switch off the private path independently.

@@ -2,7 +2,7 @@ import {VpnConnectDiagram, VpnConsoleDiagram} from '@site/src/components/Diagram
 
 # Reach your Projects through VPN
 
-Connect your computer or phone to a private Service, database or virtual machine (VM) without publishing it on the internet. Use a separate profile for each device. If your provider offers console access through VPN, you can also sign in at the usual console URL through the tunnel.
+Connect your computer or phone to a private Service, database or virtual machine (VM) without publishing it on the internet. Use a separate profile for each device. Standard installations also let you sign in at the usual console URL through VPN DNS. Look for **Console via VPN DNS** on your gateway.
 
 <VpnConnectDiagram />
 
@@ -142,7 +142,7 @@ To retire a device, open **Your devices**, find the matching tunnel IP and confi
 
 - On a Mac, choose **Keep device DNS** for independent internet name resolution. You can also clear **DNS servers** on a disconnected profile to keep the existing keys and routes.
 - If an IP works but a Service name fails, check [WireGuard DNS](#wireguard-dns). Plain OpenVPN on Linux requires separate DNS integration. Use NetworkManager if the gateway permits it, or configure the appropriate resolver integration for your distribution.
-- The gateway answers permitted Project names and forwards public queries. It filters names and private answers outside the device's permitted networks. For a private console, confirm that your provider enabled the [console path](#open-the-console-through-the-vpn).
+- The gateway answers permitted Project names and forwards public queries to the servers selected by the Organization administrator or the provider. Keep your profile pointed at the gateway when using VPN DNS. It filters names and private answers outside the device's permitted networks. For a private console, confirm that your provider enabled the [console path](#open-the-console-through-the-vpn).
 
 ### Short Project names
 

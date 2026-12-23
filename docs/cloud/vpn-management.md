@@ -25,7 +25,7 @@ If you manage `VPNGateway` resources in Git, you can select an existing EIp in t
 
 1. Open **Manage organization → Networking → VPN → Gateways** and choose **Create gateway**.
 2. Enter a name, such as `team`. For Shared, leave **Own address in a Project** clear. For Dedicated, select it and choose **Project that holds the address**.
-3. Choose the **Clients** you need. If you select OpenVPN, choose UDP, TCP or both. The client types and Shared or Dedicated choice are fixed after creation. For a router, custom ports, or a specific client policy, open [Advanced connection settings](#change-connection-settings).
+3. Choose the **Clients** you need. If you select OpenVPN, choose UDP, TCP or both. The client types and Shared or Dedicated choice are fixed after creation. For a router, custom ports, custom DNS servers or a specific client policy, open [Advanced connection settings](#change-connection-settings).
 
    ![Gateway step for team with WireGuard and OpenVPN selected, both UDP and TCP enabled for OpenVPN, and the address set to Shared](images/vpn-create-clients.png)
 
@@ -51,12 +51,15 @@ If clients can reach the platform address directly, start with the defaults. The
 
 | Setting | What to enter |
 | --- | --- |
+| **Custom DNS servers** | Select a primary and up to three fallback resolvers from the provider’s list. Choose **Restore site DNS** to clear the override. |
 | **Advertised endpoint** | The IPv4 address or DNS name clients use, without a scheme or port. Leave blank to use the provider’s endpoint. |
 | **Platform port** | The port on the platform address. For Shared, choose a different free port in the displayed range for each transport or let Kube-DC allocate them. |
 | **External port** | The port clients contact on the router. Leave blank to use the platform port. WireGuard and OpenVPN need different UDP ports on the same address. |
 | **Tunnel MTU** and **TCP MSS** | Optional limits in bytes. Keep MSS at least 40 bytes below MTU. The gateway can lower either limit to fit its links. |
 | **Allowed OpenVPN ciphers** | Check the ciphers your clients may use. The defaults are AES-256-GCM and ChaCha20-Poly1305. Add AES-128-GCM if needed. Enable AES-256-CBC or AES-128-CBC only for clients that require CBC. |
 | **Authentication hash** | CBC uses one hash per gateway. Choose SHA256, SHA384 or SHA512 and use the same hash on clients. **Automatic** uses SHA256. The selector stays disabled when only GCM or ChaCha20-Poly1305 is selected. These ciphers authenticate data directly. |
+
+Custom DNS applies to this gateway’s WireGuard and OpenVPN connections that use VPN DNS. The gateway answers authorized Project names and any private console names locally. For other names, it tries your selected servers in order if a server fails to respond. It still filters private answers outside the device’s access. Ask the provider to offer a missing resolver or to [enable a private console route](/platform/vpn-console). A DNS change can briefly interrupt connections. Existing profiles keep the same tunnel DNS address.
 
 OpenVPN negotiates a cipher on each connection. The console puts GCM and ChaCha20-Poly1305 before CBC regardless of the order you check the boxes. If the client supports none of the allowed ciphers, the connection fails. WireGuard uses a fixed cipher suite.
 

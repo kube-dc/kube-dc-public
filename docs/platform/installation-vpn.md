@@ -2,7 +2,7 @@ import {VpnInstallDiagram} from '@site/src/components/Diagram/VpnDiagrams';
 
 # Enable VPN access
 
-Use this guide to offer VPN to Organizations during installation or to add it to an existing management cluster. VPN is **off by default**. You can offer Shared gateways on a platform address, Dedicated gateways on tenant addresses, or both. Access to the [tenant console through VPN](vpn-console.md) is a separate option.
+Use this guide to offer VPN to Organizations during installation or to add it to an existing management cluster. VPN is **off by default**. You can offer Shared gateways on a platform address, Dedicated gateways on tenant addresses, or both. With VPN enabled, standard installations include [private tenant console access](vpn-console.md) by default.
 
 <VpnInstallDiagram />
 
@@ -13,7 +13,7 @@ Use the `kube-dc` CLI, Fleet starter, CRDs, chart, manager, gateway image and co
 | Requirement | What to check |
 | --- | --- |
 | Access runtime | The installation uses `--installation-kind=kube-dc`, KubeVirt, OpenBao and [managed SSH](managed-vm-ssh.md). VPN uses the access sidecar and directory journal. The installer refuses `--vpn` with `--no-kubevirt` or `cloudsigma`. |
-| Fleet starter | For a new installation, `bootstrap/add-cluster.sh` includes `scaffold-capability: vpn-edge-v1`. The starter includes `platform/vpn-edge/organization` and `platform/vpn-edge/address`. |
+| Fleet starter | Check `bootstrap/add-cluster.sh` for both `scaffold-capability: vpn-edge-v1` and `scaffold-capability: vpn-console-auto-v1`. The original v0.9.40-rc3 bundle predates automatic console access and per-gateway DNS. Use a matching bundle with both markers and a `VPNGateway` CRD that includes `spec.dnsServers`. |
 | Network ranges | Confirm the Kubernetes Service CIDR. Keep the VPN link and client pools disjoint from each other, Project, Pod, Service, external and client-side networks. Projects on the same gateway must have distinct ranges. |
 | Nodes | The gateway needs `/dev/net/tun` and `NET_ADMIN`. OpenVPN also needs `MKNOD`. Allow 50 millicores and 64 MiB of requests per gateway pod. A Shared rollout needs room for a replacement pod. Dedicated gateways need two eligible nodes. |
 | OpenVPN | The controller's OpenBao policy must be at generation 8 or later. [Check the VPN certificate authority](vpn.md#openvpn-certificates) before offering this client. |
@@ -115,6 +115,13 @@ Make the changes in the target cluster’s Fleet overlay. The examples assume th
    ```
 
 6. Review [Organization scope and limits](vpn.md#chart-values) before committing. For a pilot, add `organizations: [acme]` alongside `enabled`, using your pilot Organization’s name. Commit and push the overlay to the Fleet source. Wait for Flux to apply it.
+
+## Console access and custom DNS
+
+Review the `vpn` values in the same HelmRelease before applying the overlay.
+
+- The starter sets `privateConsole: auto`. [Verify the private listener](vpn-console.md#verify-the-listener-before-switching-dns) and test the console using VPN DNS. For a staged rollout use `prepare` followed by `enabled`. To opt out set `disabled`. Sites with a Fleet listener keep their existing `consoleHosts` configuration.
+- To change the default resolver or offer per-gateway choices, [configure DNS upstreams](vpn.md#tunnel-dns-upstream) with `dnsUpstream` and `allowedDNSServers`. A public answer can work when clients already have a direct path. A private console needs its own HTTPS route.
 
 ## Verify the installation
 

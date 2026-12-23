@@ -2,13 +2,13 @@ import {VpnConsoleDiagram} from '@site/src/components/Diagram/VpnDiagrams';
 
 # Set up console access through VPN
 
-Use this optional path to let people outside the installation open the tenant console through a Shared or Dedicated gateway. Users keep their normal HTTPS URL, sign-in and permissions. You can leave direct tenant access and the platform admin entry point in place.
+Enabling VPN on a standard installation also enables private tenant console access. Both Shared and Dedicated gateways support it. Users keep their normal HTTPS URL, sign-in and permissions. You can leave direct tenant access and the platform admin entry point in place.
 
 <VpnConsoleDiagram />
 
 ## Before you begin
 
-- [Enable VPN](installation-vpn.md) and [verify Project access](vpn.md#verify) with a test device. Use a release that supports `vpn.consoleHosts` in the chart, manager, access sidecar and gateway image.
+- [Enable VPN](installation-vpn.md) and [verify Project access](vpn.md#verify) with a test device. Use a chart with `vpn.privateConsole` and compatible manager, access sidecar and gateway releases.
 - Identify the exact tenant console, Keycloak and backend hostnames. Verify the existing HTTPS certificates and direct sign-in. The example uses `console.example.com`, `login.example.com` and `backend.example.com`.
 - Confirm that Envoy Gateway is installed and the cluster's network policy implementation enforces ingress rules. Check that the existing certificate ReferenceGrants permit the Gateway namespace to use the intended certificates. If you use a private CA, client devices need to trust it.
 - Plan the first connection. If the tenant console is inaccessible before connecting, an Organization administrator can [issue the first profile](/cloud/vpn-management#give-someone-a-profile). OpenVPN sign-in at connect also requires pre-tunnel access to the identity provider and callback. Keep an independent operator access path.
@@ -17,11 +17,32 @@ Use this optional path to let people outside the installation open the tenant co
 
 When an active peer uses VPN DNS, the gateway returns its own tunnel IPv4 address for the three exact names. It returns no alternative IPv6 or HTTPS address hints for those names. Other requests still follow the [tunnel DNS policy](vpn.md#tunnel-dns-upstream).
 
+The manager allocates one `/26` from `vpn.clientPool` per gateway. The first usable address is the gateway and tunnel DNS server. For example, a gateway assigned `172.29.0.64/26` uses `172.29.0.65`. A client might get `172.29.0.67`. Use the gateway address from the profile for tests. It is independent of the upstream resolvers.
+
 The device already has a route to the gateway. On TCP 443 the gateway checks the active peer and relays the TLS connection through its platform interface to one fixed Service, `vpn-console.envoy-gateway-system.svc:443`. The destination must be inside the configured Service CIDR. The private HTTPS listener holds the certificates. Tenants cannot select the upstream.
 
 This path adds no internet default route, general route into the platform network, Kubernetes API endpoint or admin listener. The setting applies to all participating gateways on the installation. Turning it on doesn't restrict the existing public listener.
 
 ## Install the private listener
+
+### Chart-managed listener
+
+With `vpn.enabled: true`, the default `vpn.privateConsole: auto` installs the listener and enables its three hostnames in VPN DNS. This also applies on upgrade. The chart skips the listener when VPN is off, the installation lacks any of the three hostnames, or `vpn.consoleHosts` already points at a Fleet-managed listener. On a standard installation, [verify the listener](#verify-the-listener-before-switching-dns) and [test both paths](#verify-both-paths). No additional manifests are needed.
+
+To keep direct access only, explicitly set `vpn.privateConsole: disabled` and leave `vpn.consoleHosts` empty. To stage the rollout before activation, merge this setting into the `kube-dc` HelmRelease before enabling VPN or upgrading.
+
+```yaml
+vpn:
+  privateConsole: prepare
+```
+
+Apply the change. The chart creates the ClusterIP listener, policy and three routes while gateways continue to use their existing DNS. It reads `frontend.gateway.hostname`, the HTTPS origin in `manager.keycloakSecret.url` and `backend.gateway.hostname`. It uses the release namespace and Service ports, the configured VPN namespace, and the standard certificates and Keycloak Service listed below. Check the certificate ReferenceGrants before switching traffic.
+
+Continue with [listener verification](#verify-the-listener-before-switching-dns). Skip the standalone manifests.
+
+### Externally managed listener
+
+If Fleet already manages `vpn-console` or you need other certificates, namespaces or paths, keep the existing `vpn.consoleHosts` with the standalone listener. For a new external listener, set `vpn.privateConsole: disabled` before installing it and add `vpn.consoleHosts` only after verification. A single owner must manage these resources.
 
 The following example assumes a Fleet repository with `flux-system` as its Flux source, a `cluster-config` ConfigMap and the standard namespaces. Replace `dc1` with your cluster name. Review the files before committing.
 
@@ -78,7 +99,9 @@ Expect `200`, `200` and `401`. The unauthenticated request must still require cr
 
 ## Enable the three names
 
-Merge this list into the existing `vpn` values on the `kube-dc` HelmRelease. Keep the order **console, login, backend**. Use three distinct DNS names without schemes, ports or paths.
+For a **chart-managed listener** already in `auto` mode, skip this step. For a staged rollout, change `vpn.privateConsole` from `prepare` to `enabled`. The chart uses the same three hostnames for DNS and HTTPS.
+
+For an **externally managed listener**, merge this list into the existing `vpn` values on the `kube-dc` HelmRelease. Keep the order **console, login, backend**. Use three distinct DNS names without schemes, ports or paths.
 
 ```yaml
 vpn:
@@ -117,4 +140,6 @@ If the DNS answer is correct but HTTPS fails, check the Service address against 
 
 ## Roll back the optional path
 
-Set `vpn.consoleHosts: []` in the Fleet values first. Wait for gateway replacement and verify direct access and Project connectivity. Then remove the `vpn-console.yaml` entry from the cluster overlay if you want Flux to prune the private listener. Keep any shared certificates and ReferenceGrants needed by normal ingress. The VPN edge and tenant gateways can remain enabled.
+For a chart-managed listener, set `vpn.privateConsole: prepare` first. Wait for gateway replacement, verify direct access and Project connectivity, then set `vpn.privateConsole: disabled` to remove the listener.
+
+For an externally managed listener, set `vpn.privateConsole: disabled` and `vpn.consoleHosts: []` together in the Fleet values first. This prevents the chart from trying to take over the Fleet listener. Wait for gateway replacement and verify direct access and Project connectivity. Then remove the `vpn-console.yaml` entry from the cluster overlay if you want Flux to prune the private listener. Keep any shared certificates and ReferenceGrants needed by normal ingress. The VPN edge and tenant gateways can remain enabled.
