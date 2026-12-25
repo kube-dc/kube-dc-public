@@ -59,7 +59,7 @@ Inside the VM, the restored disk appears as a new SCSI disk. Mount it, for
 example with this command:
 
 ```bash
-sudo mount /dev/sdb1 /mnt
+sudo mount -o ro /dev/sdb1 /mnt
 ```
 
 Then copy what you need. The original disk does not change.
@@ -70,8 +70,11 @@ Snapshots work as follows:
 
 - **Storage**: a snapshot needs a disk on the `rbd-vm` storage class (Ceph).
   A root disk on node-local storage cannot have snapshots.
-- **Full rollback**: to roll the whole VM back, stop it and boot from the
-  restored disk.
+- For a **[managed SSH root snapshot](../../managed-vm-ssh.md#snapshot-the-root-disk)**,
+  attach the restored disk as a data disk to recover files. You cannot reuse
+  it as a managed boot disk.
+- For a **VM without managed SSH**, you can also
+  [start the VM from the restored disk](../virtual-machines/vm-snapshot-restore.md#roll-back-a-vm-without-managed-ssh).
 
 ## Related tutorials
 
