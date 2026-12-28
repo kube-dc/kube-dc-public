@@ -65,7 +65,7 @@ vpn:
 | `shared.advertisedHost` | Empty | Empty uses the EIp. [Plan DNS and forwarding](installation-vpn.md#set-up-dns-for-the-endpoint) before distributing profiles. |
 | `linkPool` / `clientPool` | `100.67.0.0/16` / `172.29.0.0/16` | Budget one `/29` for each gateway's edge link, one `/29` per Project attachment and one `/26` per gateway for devices. Check for overlap before extending either pool. |
 | `serviceCIDR` | Empty | Match the Kubernetes Service IPv4 range. This range is routed into the tunnel and filtered at the gateway. |
-| `limits` | Values shown above | The Shared device limit counts active devices across the Organization's Shared gateways. Each gateway also enforces its per-person limit. |
+| `limits` | Values shown above | The Shared device limit counts active devices across the Organization's Shared gateways. Each gateway also enforces its per-person limit. [Raise it](#raise-the-shared-device-limit) on a private installation. |
 | `sleepAfter` | `720h` | Use at least `10m`, or `0` to disable sleep. |
 | `dnsUpstream` | `[]` | Use the pod resolver or [set up to four resolvers](#tunnel-dns-upstream). |
 | `allowedDNSServers` | `[]` | [Offer approved upstreams](#tunnel-dns-upstream) to Organization admins. |
@@ -76,6 +76,20 @@ vpn:
 | `gatewayImage` | Release-pinned image | Use a compatible gateway, manager and access sidecar. |
 
 For example, one Shared WireGuard gateway with three attached Projects uses four `/29` links, one `/26` client range and one UDP port. Adding a person consumes a device slot for each new profile, without allocating a new Project link or port.
+
+### Raise the Shared device limit
+
+The default of 5 active devices per Organization suits a public cloud. A private installation usually needs more: every person uses one device for each computer or profile. Set the limit in the cluster's Fleet patch:
+
+```yaml
+vpn:
+  limits:
+    sharedDevicesPerOrganization: 60
+```
+
+The limit applies to every Organization with VPN and counts all its Shared gateways together. One gateway has 61 tunnel addresses. For more devices, add another gateway and raise the limit accordingly.
+
+The change restarts the manager only. Gateways keep running, connected devices stay connected and existing profiles stay valid. The console shows the new limit when the gateway status updates.
 
 ### Forward ports on an external router
 
@@ -179,7 +193,7 @@ Wait for `status.observedGeneration` to match `generation` and `status.phase` to
 | `PortsExhausted` | Review Shared port allocations. Before widening the range, update the firewall. A Dedicated gateway can use its own EIp instead. |
 | No handshake | Compare the profile's gateway and tunnel address with **Account → VPN**. Check sleep, expiry, advertised DNS, firewall and UDP reachability. An endpoint can be reused by a different gateway. |
 | Handshake succeeds, Project fails | Compare the ready attachment, **Project access**, the member's **Reaches** and the actual destination. Check grant targets and [missing profile routes](/cloud/vpn#update-a-profile-after-a-project-is-attached). |
-| Registration refused | Check profile permission, per-person limits and all Shared registrations in the Organization. Revoke obsolete devices after confirming their owners. |
+| Registration refused | Check profile permission, per-person limits and all Shared registrations in the Organization. Revoke obsolete devices after confirming their owners, or [raise the Shared device limit](#raise-the-shared-device-limit). |
 | `OpenVPNCredentialsPending` | Check [OpenVPN certificates](#openvpn-certificates). WireGuard doesn't require the OpenVPN CA. |
 
 A pending address or invalid platform configuration can leave the last serving workload in place. Check running pods and active sessions before concluding that access has ended.
@@ -192,7 +206,7 @@ The manager checks pod activity on port 9100 before sleeping. If it can't read a
 
 ## Tunnel DNS upstream
 
-The gateway resolves Service names from the Projects and targets each device can use. It also forwards public names for active peers because some clients send all DNS queries through the tunnel. It filters private answers and protects cluster names, single labels and private reverse lookups. The [private console names](vpn-console.md) are an explicit local exception.
+The gateway resolves Service and virtual machine names from the Projects and targets each device can use. VM names use the addresses Kube-OVN assigned on the Project network, never addresses a guest reports, and need its `keep-vm-ip` setting (on by default). The manager writes them to the `vg-…-vm-names` ConfigMap in the VPN namespace, up to 3,000 names per gateway. It logs an error when attached Projects hold more. The gateway has no access to VM objects. It also forwards public names for active peers because some clients send all DNS queries through the tunnel. It filters private answers and protects cluster names, single labels and private reverse lookups. The [private console names](vpn-console.md) are an explicit local exception.
 
 If cluster DNS returns internal addresses for public sites, choose trusted resolvers that return reachable answers. Set `vpn.dnsUpstream` to a list of up to four IP addresses or `IP:port` values. Changing it replaces pods on gateways that use the installation default. Compare a permitted Service, a denied test Service and a public name after the rollout. For Apple clients, document the [device DNS option](/cloud/vpn#wireguard-dns).
 

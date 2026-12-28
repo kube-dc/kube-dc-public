@@ -98,6 +98,7 @@ The VPN provides a route to the tenant console. Sign-in, Organization membership
 | --- | --- |
 | Pod or VM | Its Project IP, for example `ssh user@10.0.28.8`. |
 | Kubernetes Service | Its cluster IP or, with VPN DNS, `SERVICE.ORGANIZATION-PROJECT.svc.cluster.local`. The shorter `web.acme-backend.svc` also works with the gateway resolver. |
+| Virtual machine | Its Project address or, with VPN DNS, `VM.ORGANIZATION-PROJECT.svc`, for example `ssh ubuntu@build.acme-backend.svc`. If a Service with a cluster IP has the same name, that name reaches the Service. Use `VM.vm.ORGANIZATION-PROJECT.svc` for the VM itself. |
 | Managed database | The hostname from its ServiceBinding Secret, such as `mydb-rw.acme-backend.svc`. Keep the supplied TLS settings, including `sslmode=verify-full` and `ca.crt` for PostgreSQL. |
 
 The gateway enforces your access for each device. A [limited grant](vpn-management.md#limit-a-grant-to-some-targets) can restrict you to specific Services, VMs or address blocks. The list of routes in a profile can be longer than the list of Projects you can use.
@@ -141,12 +142,12 @@ To retire a device, open **Your devices**, find the matching tunnel IP and confi
 ### Names do not resolve
 
 - On a Mac, choose **Keep device DNS** for independent internet name resolution. You can also clear **DNS servers** on a disconnected profile to keep the existing keys and routes.
-- If an IP works but a Service name fails, check [WireGuard DNS](#wireguard-dns). Plain OpenVPN on Linux requires separate DNS integration. Use NetworkManager if the gateway permits it, or configure the appropriate resolver integration for your distribution.
+- If an IP works but a Service or VM name fails, check [WireGuard DNS](#wireguard-dns). Plain OpenVPN on Linux requires separate DNS integration. Use NetworkManager if the gateway permits it, or configure the appropriate resolver integration for your distribution.
 - The gateway answers permitted Project names and forwards public queries to the servers selected by the Organization administrator or the provider. Keep your profile pointed at the gateway when using VPN DNS. It filters names and private answers outside the device's permitted networks. For a private console, confirm that your provider enabled the [console path](#open-the-console-through-the-vpn).
 
 ### Short Project names
 
-Use the full Service name. OpenVPN sends at most ten search domains, starting with full Project zones. With more than five Projects some short forms can be missing. Windows clients can use only the first search domain.
+Use the full Service or VM name, ending in `.svc.cluster.local`. OpenVPN sends at most ten search domains, starting with full Project zones. With more than five Projects some short forms can be missing. Windows clients can use only the first search domain.
 
 ### Large transfers stall over WireGuard
 

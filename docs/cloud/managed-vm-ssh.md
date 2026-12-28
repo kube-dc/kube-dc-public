@@ -190,6 +190,11 @@ can reach an address shown in **Connect**.
 A Project network address requires a route to that network. Use the browser
 terminal or the available CLI certificate relay when you lack that route.
 
+When the Project has a [VPN](vpn.md), **Connect** also shows a command with the
+VM's VPN name, such as `VM.vm.ORGANIZATION-PROJECT.svc.cluster.local`. It works
+while you are connected to that VPN with VPN DNS on, if your VPN access covers
+the VM.
+
 Each person uses their own account and can attach more than one registered
 key. You can register a replacement, attach and test it, and then detach or
 retire the old key.

@@ -139,7 +139,7 @@ Choose **Only the Services, virtual machines or address blocks listed**. Add up 
 | Target | What it permits |
 | --- | --- |
 | Service | Its cluster address and its name through VPN DNS. |
-| Virtual machine | The running VM’s platform-assigned Project address. Guest-only addresses are excluded. Access pauses during live migration. |
+| Virtual machine | The running VM’s platform-assigned Project address and its name through VPN DNS. Guest-only addresses are excluded. Access pauses during live migration. |
 | Address block | A range inside the Project network. Use a network address such as `10.0.28.0/26`. |
 
 Matching grants combine. A whole-Project grant covers every target in that Project. A deleted target stops working while the remaining targets keep working. Service changes usually take seconds. VM address changes can take about 30 seconds.
