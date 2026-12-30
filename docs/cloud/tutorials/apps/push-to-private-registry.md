@@ -11,7 +11,7 @@ This tutorial is for a Project member who builds container images. After you
 read it, you can push an image to a managed container registry in Kube-DC and
 pull it back.
 
-Sign Docker in with the Kube-DC CLI, then tag and push the image under your
+Sign Docker in, then tag and push the image under your
 Project path. Your sign-in gives Docker your own rights for 15 minutes.
 
 ## Create a registry
@@ -28,19 +28,25 @@ Wait for the registry to report Ready. Copy its HTTPS hostname from
 
 ## Sign in to the registry
 
-Sign in with `kube-dc login` and select the Project with `kube-dc use`.
 Configure a [Docker credential store](https://docs.docker.com/reference/cli/docker/login/#credential-stores).
 Without one Docker may save a password in its configuration file.
 
-Copy the CLI command from **Push and pull**. For a registry named
-`reels-registry` in your current Project you can also run
+Check `kube-dc registry login --help`. Choose the method your versions support.
+
+- If the command is missing, as in CLI `v0.9.40-rc3`, use **docker login**
+  in **Push and pull** on the registry page. The displayed command contains
+  a password. Keep it out of chat, recordings and shell history.
+- If the command is available, sign in with `kube-dc login` and select
+  the Project with `kube-dc use`. Newer consoles show the CLI command
+  in **Push and pull**. For a registry named `reels-registry` in your
+  current Project, you can run the following command.
 
 ```bash
 kube-dc registry login reels-registry
 ```
 
-The CLI reports the registry host. Set `REG` to that value without
-`https://`. If your CLI lacks this command, run `kube-dc update`.
+Set `REG` to the registry host from **Overview** without `https://`.
+If you used the CLI, check that it reported the same host.
 When you finish, run `docker logout "$REG"` to remove the stored login.
 
 ## Tag and push the image

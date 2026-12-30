@@ -110,25 +110,29 @@ Registry tokens live 15 minutes: sign in right before pushing. A token for
 the Kubernetes API is refused by the registry, and a registry token is
 refused by Kubernetes.
 
-**From your machine.** Sign in to the Kube-DC CLI with your tenant account
+**From your machine.** Check `kube-dc registry login --help` first.
+The `v0.9.40-rc3` CLI lacks this command. The updater selects stable
+releases only. If your CLI lacks the command, use **docker login** in
+the registry's **Push and pull** card locally. The command it displays
+contains a password. Keep it out of chat, recordings and shell history.
+
+With a CLI that supports registry login, sign in with your tenant account
 and select the Project. With a registry named `images`, run
 
 ```bash
 kube-dc registry login images
 ```
 
-The console's **Push and pull** card and the AI tool `registry_login`
-provide a command with `--namespace` and `--expect-host` to check the
-selected registry. Run it on the machine that runs Docker. The CLI
-passes the temporary password to Docker over stdin. An AI app does
-not need to see a token. If the command is missing, run `kube-dc update`
-and check `kube-dc registry login --help`.
+Newer consoles provide the CLI command with `--namespace` and
+`--expect-host` to check the selected registry. Run it on the machine
+that runs Docker. The CLI passes the temporary password to Docker over
+stdin. Use the AI tool `registry_login` only if your operator confirms
+it returns a local CLI command without a password. Older backends can
+return a password to the AI app.
 
 Configure a [Docker credential store](https://docs.docker.com/reference/cli/docker/login/#credential-stores)
 before signing in. Without a helper Docker may keep the password in its
 configuration file. Run `docker logout "$KUBE_DC_REGISTRY"` to remove it.
-For older clients the console can reveal a manual login command. It
-contains a password. Keep it out of chat, recordings and shell history.
 
 **Builds on push.** Name the registry in the app's
 [Application](applications.md) (`image.registry.managedService`, with

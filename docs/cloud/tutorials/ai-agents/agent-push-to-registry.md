@@ -13,7 +13,11 @@ push a local Docker image to your managed registry.
 
 Sign in to the Kube-DC CLI on the machine with Docker. Select the same
 Organization and Project that the agent uses. Check that
-`kube-dc registry login --help` works. Use `kube-dc update` for an older CLI.
+`kube-dc registry login --help` works. Ask your operator to confirm that
+the hosted `registry_login` tool returns only a local CLI command. The
+`v0.9.40-rc3` CLI lacks the command and older backends can return a
+password to the AI app. If either check fails or you are unsure, use
+the [manual tutorial](../apps/push-to-private-registry.md) without the agent.
 
 ## Push the image
 
@@ -26,8 +30,6 @@ Use registry_login to find the local kube-dc registry login command for reels-re
 The agent can run the command if it has access to your machine. Otherwise,
 run it in your terminal. The hosted tool checks the registry and returns
 the CLI command. The local CLI then sends the password directly to Docker.
-On older backends the tool may still issue a password. For those sites
-use the [local CLI directly](../apps/push-to-private-registry.md).
 
 The agent replies with the image address and its digest. In this example, the
 image is `<project>/shop:1.0` in the registry, where `<project>` is your

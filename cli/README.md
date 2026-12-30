@@ -140,9 +140,14 @@ opens. Without the flag nothing changes, and a later login without it writes
 
 ### `kube-dc registry login <registry>`
 
-Sign Docker in with your current tenant account before pushing or pulling
-from a managed registry. Use the registry service name in the current
-Project, or copy the command from **Push and pull** in the console.
+Check `kube-dc registry login --help` first. The `v0.9.40-rc3` CLI lacks
+this command. If the check fails, use the
+**docker login** button in the registry's **Push and pull** card locally.
+Keep the resulting command private.
+
+With a CLI that supports registry login, sign Docker in with your current
+tenant account before pushing or pulling. Use the registry service name
+in the current Project. Newer consoles also show the CLI command.
 
 ```bash
 kube-dc registry login images
