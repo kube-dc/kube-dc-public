@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -542,6 +543,9 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	if err := ResolveKubeAPIArrivalIP(opts.FleetRepo, opts.Plan.ClusterName, out); err != nil {
 		return fmt.Errorf("scaffold: %w", err)
 	}
+	if err := wireNATGatewayReturnPath(clusterDir, opts, out); err != nil {
+		return fmt.Errorf("scaffold: configure gateway return path: %w", err)
+	}
 	// Management-VPC SNAT address: fill the starter's CHANGEME with the
 	// first address after the reserved block and widen the block to cover
 	// it (mgmtsnat.go). The fleet's infra-mgmt-snat Kustomization declares
@@ -612,7 +616,7 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	}
 
 	if spec := opts.VMStorage.managedSSHImages; spec != nil && (managedSSHSite || spec.release != nil) {
-		if err := wireProjectCatalogPlacement(clusterDir); err != nil {
+		if err := wireFreshManagedSSH(clusterDir, opts.TrustedCA != nil); err != nil {
 			return fmt.Errorf("scaffold: %w", err)
 		}
 	}
@@ -752,7 +756,14 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 			}
 		}
 		fmt.Fprintln(out, "[scaffold] OVN credentials encrypted. Back up the issuer identity offline before Flux bootstrap. By default the key is in $XDG_STATE_HOME/kube-dc/ovn-issuer (fallback ~/.local/state/kube-dc/ovn-issuer) unless KDC_OVN_ISSUER_RECIPIENT is supplied. Never import it into Flux.")
-		fmt.Fprintf(out, "[scaffold] Before admitting tenants, run scripts/ovn_host_guard.py check and install on each OVN server with --site clusters/%s/cluster-config.env, --nodes, --local and --interface. See scripts/SECURITY-UPGRADE.md.\n", opts.Plan.ClusterName)
+		if releasePins["HOST_FIREWALL_MODE"] == "enforce" {
+			for _, role := range []string{"server", "agent"} {
+				script, err := os.ReadFile(filepath.Join(opts.FleetRepo, "bootstrap/rke2/install-"+role+".sh"))
+				if err != nil || !strings.Contains(string(script), "KDC_HOST_FIREWALL_EOF") || role == "server" && !strings.Contains(string(script), "KDC_OVN_GUARD_EOF") {
+					return fmt.Errorf("scaffold: missing protected RKE2 %s installer", role)
+				}
+			}
+		}
 	}
 
 	fmt.Fprintf(out, "[scaffold] cluster overlay created at %s\n", clusterDir)
@@ -1177,6 +1188,18 @@ func postProcessClusterConfig(path string, plan *Plan, sets map[string]string, n
 		return fmt.Errorf("scaffold: MANAGEMENT_API_MODE=auto was not resolved before write (internal error)")
 	}
 
+	if _, ok := sets["HOST_FIREWALL_MODE"]; !ok {
+		env.Set("HOST_FIREWALL_MODE", "enforce")
+	}
+	if _, ok := sets["HOST_FIREWALL_TRUSTED_CIDRS"]; !ok {
+		cidr := nodeCIDR
+		if sets["NODE_CIDR"] != "" {
+			cidr = sets["NODE_CIDR"]
+		}
+		if p, err := netip.ParsePrefix(cidr); err == nil && privateSubnet(p) {
+			env.Set("HOST_FIREWALL_TRUSTED_CIDRS", p.Masked().String())
+		}
+	}
 	if err := env.Write(""); err != nil {
 		return err
 	}

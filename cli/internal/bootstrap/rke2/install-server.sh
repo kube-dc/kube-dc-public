@@ -3,12 +3,19 @@
 # RKE2 Server Installation Script
 # Installs first control-plane node or joins as additional server
 #
+# Run by 'kube-dc bootstrap install', which first stages the verified RKE2
+# installer and archive this script installs from (KDC_RKE2_INSTALLER).
+#
 # Usage:
 #   First server:  ./install-server.sh
-#   Join server:   ./install-server.sh <token> <server-ip>
+#   Join server:   ./install-server.sh <token> <server-ip> <agent-token>
+#     <token> and <agent-token> are the contents of node-token and agent-token in
+#     /var/lib/rancher/rke2/server on an existing control-plane node. To keep them
+#     out of the sudo log, put them on two lines of a root-only file and pass
+#     @<file> as <token>; the script deletes the file.
 #
 # Environment variables (optional):
-#   RKE2_VERSION     - RKE2 version (default: v1.36.7+rke2r1)
+#   RKE2_VERSION     - RKE2 version (default: v1.36.8+rke2r1)
 #   NODE_NAME        - Node name (default: hostname)
 #   NODE_IP          - Node IP for K8s internal traffic (default: detected)
 #   EXTERNAL_IP      - External IP for ingress (default: NODE_IP)
@@ -36,8 +43,10 @@
 
 set -euo pipefail
 
-# The guided engine stages immutable installer and archive bytes in a root-owned
-# directory. Verify them before config, resolver, sysctl, trust or service writes.
+# The kube-dc CLI stages the reviewed RKE2 installer and the release archive in
+# a root-owned directory, both checked against pinned SHA-256 values. Verify them
+# again before config, sysctl, trust or service writes. This script downloads no
+# installer and no archive, and does not run without the staged ones.
 if [[ -n "${KDC_RKE2_INSTALLER:-}" ]]; then
     [[ "${KDC_RKE2_INSTALLER}" =~ ^/var/lib/kube-dc-rke2\.[A-Za-z0-9]+/install\.sh$ ]]
     [[ "${KDC_RKE2_INSTALLER_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]
@@ -47,6 +56,9 @@ if [[ -n "${KDC_RKE2_INSTALLER:-}" ]]; then
     (cd "${INSTALL_RKE2_ARTIFACT_PATH}" && sha256sum --check --status "sha256sum-${KDC_ARCH}.txt")
     [[ "${RKE2_DNS_PUBLIC_FALLBACK:-false}" != true ]]
     export INSTALL_RKE2_METHOD=tar
+else
+    echo "[ERROR] No verified RKE2 installer is staged (KDC_RKE2_INSTALLER). Run this script with 'kube-dc bootstrap install': the CLI stages the installer and the RKE2 archive and checks their SHA-256 first." >&2
+    exit 1
 fi
 
 # Colors for output
@@ -60,7 +72,7 @@ log_warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
 # Default configuration
-RKE2_VERSION="${RKE2_VERSION:-v1.36.7+rke2r1}"
+RKE2_VERSION="${RKE2_VERSION:-v1.36.8+rke2r1}"
 NODE_NAME="${NODE_NAME:-$(hostname)}"
 NODE_IP="${NODE_IP:-$(hostname -I | awk '{print $1}')}"
 EXTERNAL_IP="${EXTERNAL_IP:-${NODE_IP}}"
@@ -88,6 +100,18 @@ CLUSTER_DNS="${CLUSTER_DNS:-10.101.0.11}"
 # Join parameters (optional)
 JOIN_TOKEN="${1:-}"
 JOIN_SERVER="${2:-}"
+JOIN_AGENT_TOKEN="${3:-}"
+if [[ "${JOIN_TOKEN}" == @* ]]; then
+    JOIN_FILE="${JOIN_TOKEN#@}"
+    { IFS= read -r JOIN_TOKEN && IFS= read -r JOIN_AGENT_TOKEN; } < "${JOIN_FILE}" || { log_error "${JOIN_FILE} must hold the join token and the agent token on two lines."; exit 1; }
+    rm -f "${JOIN_FILE}"
+fi
+if [[ $# -gt 0 && ( -z "${JOIN_TOKEN}" || -z "${JOIN_SERVER}" || -z "${JOIN_AGENT_TOKEN}" ) ]]; then
+    # Never fall through to a new cluster on a node that was meant to join one.
+    log_error "A joining server needs the join token, the address of an existing control-plane node and the agent token"
+    log_error "(/var/lib/rancher/rke2/server/agent-token there). With a wrong agent token, workers cannot join through this server."
+    exit 1
+fi
 CP_PORT="${CP_PORT:-9345}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -107,53 +131,49 @@ if [[ $EUID -ne 0 ]]; then
     exit 1
 fi
 
-# Ensure DNS resolution works.
-#
-# Probed with `getent hosts`, which is glibc and therefore always present. This
-# used to run `host get.rke2.io` — a binary from bind9-host/dnsutils that minimal
-# Ubuntu cloud images do NOT ship. On such a host the probe failed with
-# "command not found", which was read as "DNS is broken", and the fallback below
-# then disabled systemd-resolved and replaced /etc/resolv.conf with public
-# resolvers. On a corporate network that breaks every internal name AND sends
-# every subsequent query to a third party — from a node whose DNS was fine.
-if [[ -z "${KDC_RKE2_INSTALLER:-}" ]] && ! getent hosts get.rke2.io >/dev/null 2>&1; then
-    # DEFAULT: do NOT touch the resolver. On a corporate or air-gapped network,
-    # silently replacing /etc/resolv.conf with public DNS breaks every internal
-    # name and leaks queries to a third party — from a node whose DNS was a
-    # deliberate choice. Fail clearly and let the operator fix DNS (or use an
-    # RKE2 mirror / local artifact). The public-DNS rewrite is OPT-IN only.
-    if [[ "${RKE2_DNS_PUBLIC_FALLBACK:-false}" != "true" ]]; then
-        log_error "Cannot resolve get.rke2.io from this node."
-        log_error "kube-dc does not rewrite this node's resolver by default. Fix DNS so"
-        log_error "this node can resolve get.rke2.io (point it at a resolver with egress,"
-        log_error "or configure an RKE2 mirror / local artifact), then re-run. The platform"
-        log_error "later needs to resolve your OWN domain from here, so a working resolver"
-        log_error "matters beyond the install."
-        log_error "To force a public-DNS fallback (8.8.8.8/1.1.1.1) anyway, re-run with"
-        log_error "RKE2_DNS_PUBLIC_FALLBACK=true — do NOT do this on a corporate/air-gapped host."
+# A verified RKE2 archive is staged on every installation. It says nothing
+# about OS packages. Use the host's configured repositories only when needed.
+ensure_firewall_tools() {
+    local cmd
+    local -a packages=()
+    local ip_package=iproute2
+    if ! command -v apt-get >/dev/null; then
+        ip_package=iproute
+    fi
+    command -v nft >/dev/null || packages+=(nftables)
+    command -v python3 >/dev/null || packages+=(python3)
+    command -v ip >/dev/null || packages+=("$ip_package")
+    command -v nsenter >/dev/null || packages+=(util-linux)
+    if (( ${#packages[@]} )); then
+        if command -v apt-get >/dev/null; then
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
+        elif command -v dnf >/dev/null; then
+            dnf install -y "${packages[@]}"
+        else
+            echo "Missing firewall prerequisites: ${packages[*]}. Supply them in the host image." >&2
+            exit 1
+        fi
+    fi
+    for cmd in nft python3 ip nsenter systemd-run; do
+        command -v "$cmd" >/dev/null || { echo "Missing firewall prerequisite: $cmd" >&2; exit 1; }
+    done
+}
+
+# Reconfiguring an installed host must not opt in an older site or
+# replace the existing peer lists with a single-node first-boot policy.
+keep_host_policies=false
+if [[ "${KDC_KEEP_HOST_POLICIES:-}" == true || -s /var/lib/rancher/rke2/agent/kubelet.kubeconfig ]] ||
+   systemctl is-active --quiet rke2-server.service; then
+    keep_host_policies=true
+fi
+KDC_FIREWALL_NODES="${KDC_OVN_GUARD_NODES:-$NODE_IP}"
+if [[ "$keep_host_policies" == false ]]; then
+    if [[ -n "$JOIN_SERVER" && ( -z "${KDC_OVN_GUARD_SERVERS:-}" || -z "${KDC_OVN_GUARD_NODES:-}" ) ]]; then
+        echo "Server join requires the full server and node lists. Use --join-server or a complete setup plan." >&2
         exit 1
     fi
-    log_warn "RKE2_DNS_PUBLIC_FALLBACK=true — replacing this node's resolver with public DNS."
-    log_warn "This REPLACES /etc/resolv.conf. If this node is supposed to use an internal"
-    log_warn "DNS server, stop and fix DNS instead."
-    # Preserve whatever was there so the change is reversible.
-    if [[ -e /etc/resolv.conf && ! -e /etc/resolv.conf.pre-kube-dc ]]; then
-        cp -a /etc/resolv.conf /etc/resolv.conf.pre-kube-dc 2>/dev/null || true
-        log_warn "Previous resolver saved to /etc/resolv.conf.pre-kube-dc"
-    fi
-    if systemctl is-active systemd-resolved >/dev/null 2>&1; then
-        log_warn "Disabling systemd-resolved..."
-        systemctl stop systemd-resolved
-        systemctl disable systemd-resolved
-        rm -f /etc/resolv.conf
-    fi
-    echo -e "nameserver 8.8.8.8\nnameserver 1.1.1.1" > /etc/resolv.conf
-    if ! getent hosts get.rke2.io >/dev/null 2>&1; then
-        log_error "Still cannot resolve get.rke2.io after the DNS fallback."
-        log_error "This node has no working DNS or no egress. Fix that first —"
-        log_error "every later phase (image pulls, ACME, your own domain) needs it."
-        exit 1
-    fi
+    ensure_firewall_tools  # New servers always install the independent OVN guard.
 fi
 
 # Create config directory
@@ -185,6 +205,16 @@ net.ipv4.ip_local_port_range = 1024 65535
 net.ipv4.tcp_max_syn_backlog = 8192
 vm.max_map_count = 262144
 SYSCTL_EOF
+# Envoy Gateway's proxy listens on ports 19000-19003 of the host. An outgoing
+# connection can take one of them, and the proxy cannot start (2026-12-27:
+# kube-apiserver's connection to etcd held 19000). Keep what is reserved already:
+# the key holds one list, and a write replaces it.
+KDC_RESERVED="$(cat /proc/sys/net/ipv4/ip_local_reserved_ports)"
+case ",${KDC_RESERVED}," in
+    *,19000-19003,*) ;;
+    *) KDC_RESERVED="${KDC_RESERVED:+${KDC_RESERVED},}19000-19003" ;;
+esac
+echo "net.ipv4.ip_local_reserved_ports = ${KDC_RESERVED}" >> /etc/sysctl.d/99-kube-dc.conf
 # Ubuntu 26.04 sets kernel.apparmor_restrict_unprivileged_unconfined=1
 # (/usr/lib/sysctl.d/10-apparmor.conf). runc's switch into containerd's
 # AppArmor profile is then stacked (cri-containerd.apparmor.d//&unconfined),
@@ -702,7 +732,7 @@ fi
 # CLI test pins its sha256.
 cat > "${RANCHER_DIR}/kube-dc-audit-policy.yaml" <<'AUDIT_POLICY_EOF'
 # kube-apiserver audit policy for Kube-DC managed-services credential access
-# (revision 3). Metadata level only: no request or response object is recorded.
+# (revision 6). Metadata level only: no request or response object is recorded.
 # The scope and the accepted residuals are stated in the rollout design; in
 # particular a request URI (exec arguments included) is always recorded.
 apiVersion: audit.k8s.io/v1
@@ -765,11 +795,105 @@ rules:
           - servicecredentialpolicies
           - cellreservations
     verbs: ["create", "update", "patch", "delete", "deletecollection"]
+  # Calls on the security resources (ManagedSecret, KMSKey, ManagedCertificate,
+  # DatabaseCredentialPolicy) by people: reads and writes, as the backend's
+  # routes audit them. The platform audit log receives these through the
+  # alloy-audit collector (kube-dc-fleet platform/monitoring/alloy-audit).
+  # Controllers and nodes act for those calls and are not recorded; watches
+  # and status updates are not listed.
+  - level: None
+    userGroups: ["system:serviceaccounts", "system:nodes"]
+    resources:
+      - group: "security.kube-dc.com"
+  - level: Metadata
+    resources:
+      - group: "security.kube-dc.com"
+        resources: ["managedsecrets", "kmskeys", "managedcertificates", "databasecredentialpolicies"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  # Machine identities (kube-dc.com MachineIdentity): creating one mints a
+  # credential, a patch can rotate or disable it. People's writes only; the
+  # manager's status updates are not recorded. Reads of the credentials Secret
+  # are recorded by the Secret rule above.
+  - level: None
+    userGroups: ["system:serviceaccounts", "system:nodes"]
+    resources:
+      - group: "kube-dc.com"
+        resources: ["machineidentities"]
+  - level: Metadata
+    resources:
+      - group: "kube-dc.com"
+        resources: ["machineidentities"]
+    verbs: ["create", "update", "patch", "delete", "deletecollection"]
+  # Who changes access rules, admission rules and what Flux applies: with one of
+  # these a person gives rights to others, switches a protection off, or lets a
+  # Git source change the cluster. Controllers write them all the time and are
+  # left out; the Git revision and the first rule cover them.
+  - level: None
+    userGroups: ["system:serviceaccounts", "system:nodes"]
+    resources:
+      - group: "rbac.authorization.k8s.io"
+      - group: "admissionregistration.k8s.io"
+      - group: "source.toolkit.fluxcd.io"
+      - group: "source.extensions.fluxcd.io"
+      - group: "kustomize.toolkit.fluxcd.io"
+      - group: "helm.toolkit.fluxcd.io"
+      - group: "notification.toolkit.fluxcd.io"
+      - group: "image.toolkit.fluxcd.io"
+      - group: "fluxcd.controlplane.io"
+  - level: Metadata
+    resources:
+      - group: "rbac.authorization.k8s.io"
+      - group: "admissionregistration.k8s.io"
+      - group: "source.toolkit.fluxcd.io"
+      - group: "source.extensions.fluxcd.io"
+      - group: "kustomize.toolkit.fluxcd.io"
+      - group: "helm.toolkit.fluxcd.io"
+      - group: "notification.toolkit.fluxcd.io"
+      - group: "image.toolkit.fluxcd.io"
+      - group: "fluxcd.controlplane.io"
+    verbs: ["create", "update", "patch", "delete", "deletecollection"]
   # Nothing else.
   - level: None
 AUDIT_POLICY_EOF
 chmod 0600 "${RANCHER_DIR}/kube-dc-audit-policy.yaml"
 log_info "Audit policy written to ${RANCHER_DIR}/kube-dc-audit-policy.yaml"
+
+# Workers join with their own token. It cannot add a control-plane node and
+# cannot read the cluster's keys, so a worker's disk does not hold the key to the
+# whole cluster. Every control-plane node needs the same one: a joining server gets
+# it as the third argument. An existing cluster without one is left as it is.
+token_secret() { # K10<ca>::<user>:<secret> -> <secret>
+    local t="$1"
+    if [[ "${t}" == K10*::*:* ]]; then t="${t#*::}"; t="${t#*:}"; fi
+    printf '%s' "${t}"
+}
+AGENT_TOKEN=""
+if [[ -n "${JOIN_TOKEN}" ]]; then
+    AGENT_TOKEN="$(token_secret "${JOIN_AGENT_TOKEN}")"
+    [[ -n "${AGENT_TOKEN}" ]] || { log_error "The agent token has no secret part. Copy the whole agent-token file."; exit 1; }
+    # The same secret as the server token: this cluster has no separate one.
+    [[ "${AGENT_TOKEN}" != "$(token_secret "${JOIN_TOKEN}")" ]] || AGENT_TOKEN=""
+elif grep -v '^[[:space:]]*#' "${RANCHER_DIR}/config.yaml" 2>/dev/null | grep -c 'agent-token' >/dev/null; then
+    # Keep the value. Losing it would lock out the workers, so stop on any form
+    # this script does not write itself.
+    AGENT_TOKEN="$(sed -n 's/^agent-token:[[:space:]]*//p' "${RANCHER_DIR}/config.yaml" | tail -n 1 \
+        | sed 's/[[:space:]]\{1,\}#.*$//; s/[[:space:]]*$//; s/^"\(.*\)"$/\1/; s/^'"'"'\(.*\)'"'"'$/\1/')"
+    [[ "${AGENT_TOKEN}" =~ ^[A-Za-z0-9+/_-] ]] || { log_error "Cannot read agent-token in ${RANCHER_DIR}/config.yaml. Write it as: agent-token: \"<value>\""; exit 1; }
+elif [[ ! -e /var/lib/rancher/rke2/server/token ]]; then
+    AGENT_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+fi
+AGENT_TOKEN_LINE=""
+if [[ -n "${AGENT_TOKEN}" ]]; then
+    [[ "${AGENT_TOKEN}" != *[\"\\[:space:]]* ]] || { log_error "The agent token has characters that cannot be written to config.yaml."; exit 1; }
+    AGENT_TOKEN_LINE="agent-token: \"${AGENT_TOKEN}\""
+fi
+
+# The controller manager, the scheduler and etcd keep RKE2's defaults: they serve
+# metrics on 127.0.0.1 only. Nothing in the platform reads them from the network.
+
+# config.yaml holds the join tokens.
+touch "${RANCHER_DIR}/config.yaml"
+chmod 0600 "${RANCHER_DIR}/config.yaml"
 
 # Generate config.yaml
 if [[ -n "${JOIN_TOKEN}" && -n "${JOIN_SERVER}" ]]; then
@@ -806,12 +930,6 @@ node-label:
 # added by `kube-dc bootstrap init` in its finalize phase (or by
 # `bootstrap oidc-cutover`) after infra-core brings up the OIDC webhook
 # DaemonSet. Bootstrap apiserver runs cert-only.
-kube-controller-manager-arg:
-  - bind-address=0.0.0.0
-  - authorization-always-allow-paths=/metrics
-kube-scheduler-arg:
-  - bind-address=0.0.0.0
-  - authorization-always-allow-paths=/metrics
 # Memory reservation + eviction thresholds — protects kubelet/containerd/etcd
 # from kernel OOM under sudden pressure. Without these, the cloud cluster's
 # 2026-05-06 incident on a control-plane node happened: memory hit 81G/125G with
@@ -831,8 +949,6 @@ kubelet-arg:
   # the cap that keeps system-reserved/kube-reserved out of tenant reach.
   - enforce-node-allocatable=pods
 control-plane-resource-requests: ${CP_RESOURCE_REQUESTS}
-etcd-arg:
-  - listen-metrics-urls=http://0.0.0.0:2381
 tls-san:
   - ${DOMAIN}
   - ${API_HOSTNAME}
@@ -841,7 +957,7 @@ tls-san:
   - ${JOIN_SERVER}
 advertise-address: ${NODE_IP}
 audit-policy-file: ${RANCHER_DIR}/kube-dc-audit-policy.yaml
-debug: true
+${AGENT_TOKEN_LINE}
 ${EMBEDDED_REGISTRY_BLOCK}
 EOF
 else
@@ -873,12 +989,6 @@ node-label:
   - kube-dc-manager=true
   - kube-ovn/role=master
 # kube-apiserver-arg deliberately omitted at bootstrap — see comment above.
-kube-controller-manager-arg:
-  - bind-address=0.0.0.0
-  - authorization-always-allow-paths=/metrics
-kube-scheduler-arg:
-  - bind-address=0.0.0.0
-  - authorization-always-allow-paths=/metrics
 # Memory reservation + eviction thresholds — protects kubelet/containerd/etcd
 # from kernel OOM under sudden pressure. Without these, the cloud cluster's
 # 2026-05-06 incident on a control-plane node happened: memory hit 81G/125G with
@@ -898,8 +1008,6 @@ kubelet-arg:
   # the cap that keeps system-reserved/kube-reserved out of tenant reach.
   - enforce-node-allocatable=pods
 control-plane-resource-requests: ${CP_RESOURCE_REQUESTS}
-etcd-arg:
-  - listen-metrics-urls=http://0.0.0.0:2381
 tls-san:
   - ${DOMAIN}
   - ${API_HOSTNAME}
@@ -907,7 +1015,7 @@ tls-san:
   - ${NODE_IP}
 advertise-address: ${NODE_IP}
 audit-policy-file: ${RANCHER_DIR}/kube-dc-audit-policy.yaml
-debug: true
+${AGENT_TOKEN_LINE}
 ${EMBEDDED_REGISTRY_BLOCK}
 EOF
 fi
@@ -1006,11 +1114,23 @@ if grep -qE '^[^#].*[[:space:]]/[[:space:]]+ext4[[:space:]].*nobarrier' /etc/fst
 fi
 
 # Install RKE2
-# Protect the OVN database before the first RKE2 start. The operator
-# provides trusted topology, including the workers and a system-only POD_CIDR.
-if [[ -n "${KDC_OVN_GUARD_SERVERS:-}${KDC_OVN_GUARD_NODES:-}${KDC_OVN_GUARD_INTERFACE:-}" ]]; then
-    command -v python3 >/dev/null || { echo "OVN guard requires python3" >&2; exit 1; }
-    python3 -I - install --servers "${KDC_OVN_GUARD_SERVERS:?set the database host list}" --nodes "${KDC_OVN_GUARD_NODES:?set the full node list}" --interface "${KDC_OVN_GUARD_INTERFACE:?set the local management interface}" --local "$NODE_IP" --system-pods "$POD_CIDR" <<'KDC_OVN_GUARD_EOF'
+if [[ "$keep_host_policies" == false && "${HOST_FIREWALL_MODE:-enforce}" != disabled ]]; then
+    python3 -I - install --mode "${HOST_FIREWALL_MODE:-enforce}" --local "$NODE_IP" \
+      --nodes "$KDC_FIREWALL_NODES" --trusted "${HOST_FIREWALL_TRUSTED_CIDRS-auto}" \
+      --pods "${POD_CIDR:-10.100.0.0/16}" --join "${JOIN_CIDR:-172.30.0.0/22}" \
+      --tcp "${HOST_FIREWALL_PUBLIC_TCP:-}" --udp "${HOST_FIREWALL_PUBLIC_UDP:-}" \
+      --ssh "${HOST_FIREWALL_SSH_CIDRS:-}" --api "${HOST_FIREWALL_API_CIDRS:-}" \
+      --confirm "${HOST_FIREWALL_CONFIRM_PUBLIC:-no}" <<'KDC_HOST_FIREWALL_EOF'
+raise SystemExit("use the compiled firewall installer")
+KDC_HOST_FIREWALL_EOF
+fi
+
+# Keep the separate, stricter OVN database policy on every server.
+if [[ "$keep_host_policies" == false ]]; then
+KDC_OVN_GUARD_SERVERS="${KDC_OVN_GUARD_SERVERS:-$NODE_IP}"
+KDC_OVN_GUARD_NODES="${KDC_OVN_GUARD_NODES:-$KDC_FIREWALL_NODES}"
+KDC_OVN_GUARD_INTERFACE="${KDC_OVN_GUARD_INTERFACE:-$(ip -o -4 addr show | awk -v ip="$NODE_IP" 'split($4,a,"/") && a[1]==ip {print $2}')}"
+python3 -I - install --servers "${KDC_OVN_GUARD_SERVERS:?set the database host list}" --nodes "${KDC_OVN_GUARD_NODES:?set the full node list}" --interface "${KDC_OVN_GUARD_INTERFACE:?set the local management interface}" --local "$NODE_IP" --system-pods "$POD_CIDR" <<'KDC_OVN_GUARD_EOF'
 raise SystemExit("use the compiled guard installer")
 KDC_OVN_GUARD_EOF
 fi
@@ -1018,11 +1138,9 @@ fi
 log_info "Installing RKE2 ${RKE2_VERSION}..."
 export INSTALL_RKE2_VERSION="${RKE2_VERSION}"
 export INSTALL_RKE2_TYPE="server"
-if [[ -n "${KDC_RKE2_INSTALLER:-}" ]]; then
-    sh "${KDC_RKE2_INSTALLER}"
-else
-    curl -sfL https://get.rke2.io | sh -
-fi
+# The installer and the archive were verified at the top of this script. With
+# INSTALL_RKE2_ARTIFACT_PATH the installer unpacks that archive and downloads nothing.
+sh "${KDC_RKE2_INSTALLER}"
 
 # Enable and start service
 log_info "Enabling rke2-server service..."
@@ -1104,8 +1222,9 @@ echo 'export PATH="${PATH}:/var/lib/rancher/rke2/bin"' >> ~/.bashrc
 if [[ -z "${JOIN_TOKEN}" ]]; then
     log_info "=== Cluster initialized successfully ==="
     echo ""
-    log_info "Node token (save this for joining other nodes):"
-    cat /var/lib/rancher/rke2/server/node-token
+    log_info "Join tokens, readable by root on this node:"
+    log_info "  workers:             /var/lib/rancher/rke2/server/agent-token"
+    log_info "  control-plane nodes: /var/lib/rancher/rke2/server/node-token (and the agent token)"
     echo ""
 fi
 

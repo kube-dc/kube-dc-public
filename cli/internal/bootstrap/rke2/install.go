@@ -5,12 +5,14 @@
 // cluster that `bootstrap fetch-kubeconfig` + `bootstrap init` then
 // finish (kube-ovn + the platform arrive via Flux).
 //
-// The config is produced by the embedded install-server.sh (the same
-// script the fleet ships, byte-for-byte minus two incident comments
-// that named real hosts — see the drift guard test). Embedding it
-// keeps the CLI self-contained (no fleet checkout needed for the RKE2
-// step) and reuses the battle-tested memory-tier / tls-san / DNS logic
-// rather than re-deriving it in Go. The CLI's only job is to resolve
+// The config is produced by the embedded install-server.sh (the script
+// the fleet ships, minus two incident comments that named real hosts —
+// see the drift guard test — and minus every download: it installs RKE2
+// only from the installer and archive the CLI staged and verified, see
+// pins.go). Embedding it keeps the CLI self-contained (no fleet checkout
+// needed for the RKE2 step) and reuses the battle-tested memory-tier /
+// tls-san logic rather than re-deriving it in Go. The CLI's only job is
+// to resolve
 // the right env from the operator's preset + the node's facts and hand
 // it to the script — so the RKE2 CIDRs always match the fleet the
 // operator will later `init` with (the class of mismatch behind E2E
@@ -47,19 +49,18 @@ var installServerScript = func() []byte {
 	if strings.Count(installServerTemplate, marker) != 1 || strings.Contains(hostGuard, "KDC_OVN_GUARD_EOF") || len(hostGuard) == 0 {
 		panic("invalid embedded OVN guard")
 	}
-	return []byte(strings.Replace(installServerTemplate, marker, hostGuard, 1))
+	return embedFirewall(strings.Replace(installServerTemplate, marker, hostGuard, 1))
 }()
-
-// remoteScriptPath is where the installer is staged on the node.
-const remoteScriptPath = "/tmp/kube-dc-rke2-install-server.sh"
 
 // defaultRKE2Version pins the RKE2 line the installer requests when the
 // operator doesn't override it. Kept in sync with the install guide +
-// the fleet script default.
-const defaultRKE2Version = "v1.36.7+rke2r1"
+// the fleet script default, and with the built-in pins (pins.go).
+const defaultRKE2Version = "v1.36.8+rke2r1"
 
 // InstallOptions parameterizes a single control-plane node install.
 type InstallOptions struct {
+	Firewall   map[string]string
+	JoinSource ports.SSHHost
 	// BeforeConfigure runs after private staging and before any durable host changes.
 	BeforeConfigure func(context.Context) error
 	SSH             ports.SSHClient
@@ -91,7 +92,11 @@ type InstallOptions struct {
 
 	// RKE2Version overrides defaultRKE2Version.
 	RKE2Version string
-	Artifacts   *ArtifactSet
+	// Artifacts are the pinned installer and archive of a release record. Nil
+	// means the pins of Archive: built in for the default RKE2 version, from
+	// the operator for another one.
+	Artifacts *ArtifactSet
+	Archive   ArchiveSource
 	// TrustedCA is the platform's private CA, installed into this node's OS
 	// trust store before RKE2 starts. Nil = public CAs only.
 	//
@@ -120,6 +125,9 @@ type InstallOptions struct {
 	// InstallOptions rather than the (config-inheriting) worker path.
 	JoinToken  string
 	JoinServer string
+	// AgentToken is the cluster's separate worker token (join mode only, see
+	// ResolveAgentToken). SECRET like JoinToken. Empty when the cluster has none.
+	AgentToken string
 	// CPPort overrides the control-plane supervisor port the joining
 	// server dials (join mode only; 0 → 9345). Passed to the installer
 	// via CP_PORT env.
@@ -164,16 +172,11 @@ func buildInstallEnv(o InstallOptions) map[string]string {
 		"SERVICE_CIDR": o.ServiceCIDR,
 		"CLUSTER_DNS":  o.ClusterDNS,
 	}
+	firewallEnv(env, o.Firewall)
 	for _, key := range []string{"KDC_OVN_GUARD_SERVERS", "KDC_OVN_GUARD_NODES", "KDC_OVN_GUARD_INTERFACE"} {
 		if v := os.Getenv(key); v != "" {
 			env[key] = v
 		}
-	}
-	// Forward the operator's opt-in DNS fallback: the script defaults to a clean
-	// failure that never rewrites resolv.conf, so RKE2_DNS_PUBLIC_FALLBACK=true
-	// has to reach the remote environment to take effect.
-	if v := os.Getenv("RKE2_DNS_PUBLIC_FALLBACK"); v != "" {
-		env["RKE2_DNS_PUBLIC_FALLBACK"] = v
 	}
 	if o.DisableEmbeddedRegistry {
 		env["EMBEDDED_REGISTRY"] = "false"
@@ -236,6 +239,9 @@ func (o InstallOptions) validate() error {
 	// Server-join consistency: both or neither, and JoinServer (the
 	// existing CP's supervisor IP) must be an IP — it goes verbatim into
 	// the join config's `server:` URL and tls-san.
+	if o.AgentToken != "" && !o.isJoin() {
+		return fmt.Errorf("%w: AgentToken is for a control-plane join; a first server makes its own", ErrInvalidOption)
+	}
 	if (o.JoinToken == "") != (o.JoinServer == "") {
 		return fmt.Errorf("%w: a control-plane join needs BOTH JoinToken and JoinServer", ErrInvalidOption)
 	}
@@ -280,12 +286,31 @@ func Install(ctx context.Context, o InstallOptions) (resultErr error) {
 		if err := o.Artifacts.Validate(version); err != nil {
 			return err
 		}
+	} else if err := o.Archive.Check(o.RKE2Version); err != nil {
+		return err
+	}
+
+	wasActive, err := rke2Active(ctx, o.SSH, o.Host)
+	if err != nil {
+		return fmt.Errorf("rke2 install: probe rke2-server state: %w", err)
+	}
+	if (wasActive || o.Force) && (o.NodeIP == "" || o.ExternalIP == "") {
+		local, external, err := configuredAddresses(ctx, o.SSH, o.Host)
+		if err != nil {
+			return fmt.Errorf("rke2 install: read existing addresses: %w", err)
+		}
+		if o.NodeIP == "" {
+			o.NodeIP = local
+		}
+		if o.ExternalIP == "" {
+			o.ExternalIP = external
+		}
 	}
 
 	// Resolve the node's primary internal IP if the operator didn't
 	// pin it — this becomes both node-ip and advertise-address.
 	if o.NodeIP == "" {
-		ip, err := DetectNodeIP(ctx, o.SSH, o.Host)
+		ip, err := detectForInstall(ctx, o.SSH, o.Host, o.JoinServer)
 		if err != nil {
 			return fmt.Errorf("rke2 install: resolve node IP (pass --node-ip to skip): %w", err)
 		}
@@ -293,10 +318,6 @@ func Install(ctx context.Context, o InstallOptions) (resultErr error) {
 		fmt.Fprintf(out, "[install] detected node IP %s (apiserver advertise-address)\n", ip)
 	}
 
-	wasActive, err := rke2Active(ctx, o.SSH, o.Host)
-	if err != nil {
-		return fmt.Errorf("rke2 install: probe rke2-server state: %w", err)
-	}
 	if !wasActive && !o.isJoin() {
 		if err := checkHostResolverCIDRs(ctx, o); err != nil {
 			return err
@@ -304,7 +325,25 @@ func Install(ctx context.Context, o InstallOptions) (resultErr error) {
 	}
 
 	env := buildInstallEnv(o)
+	var policy joinPolicy
+	if o.isJoin() {
+		policy, err = resolveJoinPolicy(ctx, o.SSH, o.JoinSource, env, o.Firewall)
+		if err != nil {
+			return err
+		}
+		if !wasActive && o.JoinSource.Alias == "" && o.JoinSource.Hostname == "" &&
+			(env["KDC_OVN_GUARD_SERVERS"] == "" || env["KDC_OVN_GUARD_NODES"] == "") {
+			return fmt.Errorf("%w: a server join needs --join-server or the complete KDC_OVN_GUARD_SERVERS and KDC_OVN_GUARD_NODES lists", ErrInvalidOption)
+		}
+		o.PodCIDR = env["POD_CIDR"]
+	}
 	renderPlan(out, o, env)
+	if wasActive {
+		env["KDC_KEEP_HOST_POLICIES"] = "true"
+		fmt.Fprintln(out, "  Existing RKE2 installation. Preserve the host firewall and OVN policy.")
+	} else {
+		FirewallPlan(out, env)
+	}
 
 	if o.DryRun {
 		fmt.Fprintln(out, "[install] --dry-run: no changes made.")
@@ -322,21 +361,38 @@ func Install(ctx context.Context, o InstallOptions) (resultErr error) {
 		}
 	}
 
-	if o.Artifacts != nil {
-		version := o.RKE2Version
-		if version == "" {
-			version = defaultRKE2Version
-		}
-		artifactEnv, cleanup, err := stageArtifacts(ctx, o.SSH, o.Host, *o.Artifacts, version, o.TrustedCA)
-		if cleanup != nil {
-			defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
-		}
+	// Stage the pinned installer and archive and check them on the node before
+	// anything else there changes. Without a release record the pins are the
+	// built-in or the operator's ones for this node's architecture.
+	version := o.RKE2Version
+	if version == "" {
+		version = defaultRKE2Version
+	}
+	artifacts, downloadCA := o.Artifacts, o.TrustedCA
+	if artifacts == nil {
+		set, err := o.Archive.forHost(ctx, o.SSH, o.Host, version, out)
 		if err != nil {
 			return err
 		}
-		for key, value := range artifactEnv {
-			env[key] = value
+		artifacts = &set
+		if o.Archive.URL == "" {
+			// The public release download is verified with the node's own CAs.
+			// The private bundle is for the operator's mirror.
+			downloadCA = nil
 		}
+	}
+	artifactEnv, cleanup, err := stageArtifacts(ctx, o.SSH, o.Host, *artifacts, version, downloadCA)
+	if cleanup != nil {
+		defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
+	}
+	if err != nil {
+		if o.Artifacts == nil {
+			return stageError(err, *artifacts)
+		}
+		return err
+	}
+	for key, value := range artifactEnv {
+		env[key] = value
 	}
 	if o.BeforeConfigure != nil {
 		if err := o.BeforeConfigure(ctx); err != nil {
@@ -345,6 +401,12 @@ func Install(ctx context.Context, o InstallOptions) (resultErr error) {
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	// Grant a new peer access only after the pinned artifacts pass verification.
+	if o.isJoin() && !wasActive {
+		if err := prepareJoin(ctx, o.SSH, o.JoinSource, o.JoinServer, o.NodeIP, true, env, policy); err != nil {
+			return err
+		}
 	}
 	// Push the CA bundle first: the installer refuses to continue if the file
 	// it was told about is missing, which is the right failure but a confusing
@@ -360,23 +422,18 @@ func Install(ctx context.Context, o InstallOptions) (resultErr error) {
 		}
 	}
 
-	// Push the installer.
-	fmt.Fprintf(out, "[install] pushing RKE2 installer to %s\n", remoteScriptPath)
-	scriptPath := remoteScriptPath
-	if o.Artifacts != nil {
-		scriptPath = env["INSTALL_RKE2_ARTIFACT_PATH"] + "/install-server.sh"
-	}
+	// Push the installer next to the staged artifacts, in the root-only directory.
+	scriptPath := env["INSTALL_RKE2_ARTIFACT_PATH"] + "/install-server.sh"
+	fmt.Fprintf(out, "[install] pushing RKE2 installer to %s\n", scriptPath)
 	if err := o.SSH.Put(ctx, o.Host, scriptPath, installServerScript, 0o755); err != nil {
 		return fmt.Errorf("rke2 install: push installer: %w", err)
 	}
 
 	// Run it. Buffered (the SSH port returns combined output on
 	// completion); warn the operator it takes a few minutes. For a
-	// control-plane join the token rides as a positional arg — build the
-	// command here but NEVER print it, and run both the remote output and
-	// any error through redactToken (the SSH adapter embeds the full
-	// command, token included, in errors). redactToken is a no-op for a
-	// first-server install (empty token).
+	// control-plane join the tokens travel in a file (putJoinTokens); the
+	// remote output and any error still go through redactToken, a no-op for
+	// a first-server install (empty token).
 	if o.isJoin() {
 		fmt.Fprintln(out, "[install] running RKE2 installer (writes join config, installs + joins as an additional control-plane — ~2-4 min)...")
 	} else {
@@ -384,15 +441,24 @@ func Install(ctx context.Context, o InstallOptions) (resultErr error) {
 	}
 	var joinArgs []string
 	if o.isJoin() {
-		joinArgs = []string{o.JoinToken, o.JoinServer}
+		// The same token twice tells the installer that the cluster has no
+		// separate worker token.
+		agentToken := o.AgentToken
+		if agentToken == "" {
+			agentToken = o.JoinToken
+		}
+		if err := putJoinTokens(ctx, o.SSH, o.Host, o.JoinToken, agentToken); err != nil {
+			return err
+		}
+		joinArgs = []string{"@" + remoteJoinTokenPath, o.JoinServer}
 	}
-	cmd := reviewedScriptCommand(env, scriptPath, installServerScript, o.Artifacts != nil, joinArgs...)
+	cmd := reviewedScriptCommand(env, scriptPath, installServerScript, joinArgs...)
 	res, err := o.SSH.Run(ctx, o.Host, cmd)
 	if len(res) > 0 {
-		fmt.Fprintln(out, indent(redactToken(string(res), o.JoinToken), "    | "))
+		fmt.Fprintln(out, indent(redactToken(redactToken(string(res), o.JoinToken), o.AgentToken), "    | "))
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %s", ErrInstallFailed, redactToken(err.Error(), o.JoinToken))
+		return fmt.Errorf("%w: %s", ErrInstallFailed, redactToken(redactToken(err.Error(), o.JoinToken), o.AgentToken))
 	}
 
 	// --force over an ALREADY-RUNNING node: the installer's
@@ -501,6 +567,74 @@ func DetectNodeIP(ctx context.Context, ssh ports.SSHClient, host ports.SSHHost) 
 		lastErr = err
 	}
 	return "", lastErr
+}
+
+// A reinstall must stay on the management network protected by the guard.
+// Read only the scalar IPs written by our installer. Never fetch the config,
+// which can also contain join credentials.
+func configuredAddresses(ctx context.Context, ssh ports.SSHClient, host ports.SSHHost) (string, string, error) {
+	out, err := ssh.Run(ctx, host, `sudo -n awk '
+		$1 == "node-ip:" && $2 ~ /^[0-9a-fA-F.:]+$/ {local=$2}
+		$1 == "node-external-ip:" && $2 ~ /^[0-9a-fA-F.:]+$/ {ext=$2}
+		END {print local; print ext}
+	' /etc/rancher/rke2/config.yaml 2>/dev/null || sudo -n test ! -e /etc/rancher/rke2/config.yaml`)
+	if err != nil {
+		return "", "", err
+	}
+	local, rest, _ := strings.Cut(string(out), "\n")
+	local, external := strings.TrimSpace(local), strings.TrimSpace(rest)
+	for _, addr := range []string{local, external} {
+		if addr != "" && net.ParseIP(addr) == nil {
+			return "", "", fmt.Errorf("invalid configured node address")
+		}
+	}
+	return local, external, nil
+}
+
+// Use the path to the supervisor for a join. On a new server the Internet
+// route can be a public bridge while the OVN guard requires a private IP.
+// Prefer an unambiguous management address on that fresh host.
+func detectForInstall(ctx context.Context, ssh ports.SSHClient, host ports.SSHHost, supervisor string) (string, error) {
+	if ip := net.ParseIP(supervisor); ip != nil && ip.To4() != nil {
+		if out, err := ssh.Run(ctx, host, "ip -4 route get "+ip.String()); err == nil {
+			if src, err := parseRouteSrc(out); err == nil && net.ParseIP(src).IsPrivate() {
+				return src, nil
+			}
+		}
+	}
+	ip, err := DetectNodeIP(ctx, ssh, host)
+	if err != nil || net.ParseIP(ip).IsPrivate() {
+		return ip, err
+	}
+	raw, err := ssh.Run(ctx, host, "ip -o -4 addr show up scope global")
+	if err != nil {
+		return "", fmt.Errorf("resolve private management interface: %w", err)
+	}
+	var candidate string
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 || fields[2] != "inet" {
+			continue
+		}
+		iface := fields[1]
+		if strings.HasPrefix(iface, "veth") || strings.HasPrefix(iface, "docker") ||
+			strings.HasPrefix(iface, "cni") || strings.HasPrefix(iface, "ovn") ||
+			strings.HasPrefix(iface, "kube-") || strings.HasPrefix(iface, "virbr") {
+			continue
+		}
+		addr, _, err := net.ParseCIDR(fields[3])
+		if err != nil || addr.To4() == nil || !addr.IsPrivate() {
+			continue
+		}
+		if candidate != "" && candidate != addr.String() {
+			return "", fmt.Errorf("multiple private management addresses, select one with --node-ip")
+		}
+		candidate = addr.String()
+	}
+	if candidate != "" {
+		return candidate, nil
+	}
+	return ip, nil
 }
 
 // detectNodeIPOnce runs a single route-then-hostname-I probe pass.

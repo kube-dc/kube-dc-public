@@ -55,6 +55,8 @@ kube-dc vpn profile team --engine openvpn --name laptop --file laptop.ovpn
 
 WireGuard also accepts `--dns system` and `--dns auto`. The CLI default, `auto`, keeps device DNS on macOS and uses VPN DNS on other systems or when an administrator issues a profile with `--for`. The CLI registers the device and writes the file. Your VPN client makes the connection.
 
+On Linux and Windows, the CLI can also [connect without a profile](vpn-connect-cli.md).
+
 ## Connect
 
 | Client | Connect | Disconnect |

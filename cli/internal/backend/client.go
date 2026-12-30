@@ -71,6 +71,14 @@ func New(domain, accessToken, caCert string, insecure bool) (*Client, error) {
 	}, nil
 }
 
+// RefuseRedirects makes a redirect an answer like any other instead of
+// following it: Go keeps the Authorization header on one to the same host,
+// also from https to http.
+func (c *Client) RefuseRedirects() *Client {
+	c.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c
+}
+
 // normaliseDomain strips scheme + trailing slashes from a domain
 // string. Exported via the package-private helper for unit tests.
 func normaliseDomain(domain string) string {

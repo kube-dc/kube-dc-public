@@ -109,8 +109,17 @@ from the VM page back within five minutes. Change it on the VM page instead.
 
 ## Activate Windows
 
-The VM runs the evaluation edition for 180 days. To keep using it, convert it to
-the licensed edition with a product key for the same release (2022 or 2025). Run PowerShell as `kube-dc`:
+The VM runs the evaluation edition for 180 days, counted from its first boot. The VM needs
+Internet access to start that period. Afterwards Windows shuts down every hour. To see when
+the evaluation ends, run this in PowerShell:
+
+```powershell
+cscript //nologo C:\Windows\System32\slmgr.vbs /xpr
+```
+
+To keep using the VM, convert it to the licensed edition with a product key for the same
+release (2022 or 2025). Do this before you make the VM a domain controller: Windows cannot
+convert one. Run PowerShell as `kube-dc`:
 
 ```powershell
 DISM /Online /Set-Edition:ServerStandard /ProductKey:XXXXX-XXXXX-XXXXX-XXXXX-XXXXX /AcceptEula

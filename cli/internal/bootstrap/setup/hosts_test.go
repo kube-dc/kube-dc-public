@@ -24,6 +24,7 @@ type hostSSHStub struct {
 	maxActive    int
 	runs         int
 	uncappedRuns int
+	uncapped     []string // the refused uncapped commands, in order
 	writeCalls   int
 	pause        time.Duration
 }
@@ -111,9 +112,10 @@ func TestCompileRejectsMalformedPinnedFingerprint(t *testing.T) {
 	}
 }
 
-func (s *hostSSHStub) Run(context.Context, ports.SSHHost, string) ([]byte, error) {
+func (s *hostSSHStub) Run(_ context.Context, _ ports.SSHHost, cmd string) ([]byte, error) {
 	s.mu.Lock()
 	s.uncappedRuns++
+	s.uncapped = append(s.uncapped, cmd)
 	s.mu.Unlock()
 	return nil, errors.New("uncapped SSH read is forbidden")
 }

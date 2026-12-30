@@ -29,6 +29,16 @@ missing measurement is never estimated. When your provider applies the
 free-hour rule, the whole hour of that product is free, and the statement
 lists it as a free hour with its reason. A free hour is never charged later.
 
+Two dates change this for storage and Managed Clusters:
+
+- **From 1 January 2027**, block-storage disks and Managed Clusters are charged
+  for the time they exist. When a reading is missed, the last known size
+  counts until the next one.
+- **From 1 February 2027**, S3 storage is charged the same way, for the bytes
+  each bucket holds, with older object versions and unfinished uploads.
+  Service backups are stored in your own buckets, so they are part of S3
+  storage from then on, and the statement has no separate backup lines.
+
 After a month ends, your provider waits a short completeness cutoff, then
 prepares the statement and issues the invoice. With automatic billing, the
 invoice is charged to your saved payment method.

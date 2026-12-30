@@ -123,7 +123,7 @@ func TestReviewedServerCommandPreservesJoinArguments(t *testing.T) {
 	if err := os.WriteFile(sudo, []byte("#!/bin/sh\n[ \"$1\" = -n ] && shift\nexec \"$@\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	command := reviewedScriptCommand(map[string]string{"NODE_NAME": "server-2"}, scriptPath, body, true, "token with ' quote", "192.0.2.10")
+	command := reviewedScriptCommand(map[string]string{"NODE_NAME": "server-2"}, scriptPath, body, "token with ' quote", "192.0.2.10")
 	cmd := exec.Command("bash", "-c", command)
 	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 	output, err := cmd.CombinedOutput()

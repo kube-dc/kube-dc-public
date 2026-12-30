@@ -1,36 +1,47 @@
-# apply-updates.ps1 — invoked by autounattend FirstLogonCommands (Order 3).
+﻿# apply-updates.ps1 -- installs Windows updates in the build VM (bake.sh --updates).
 #
-# GATING: runs only when the sysprep ConfigMap carries an `apply-updates.enabled`
-# key (a file that lands next to this script on the sysprep CDROM) — that's how
-# the MONTHLY REFRESH build differs from the base build. Env vars can't reach the
-# guest, so a marker file is the channel.
+# bootstrap.ps1 runs it after a restart, restarts again when it returns 3010 and runs it
+# once more, until it returns 0: nothing is left to install. Any other code stops the
+# bake, so an image that should be up to date is never sealed with an update missing.
 #
-# FAIL-CLOSED: on a hard update failure it writes C:\UPDATE_FAILED; autounattend
-# Order 4 then SKIPS sysprep, the VM stays running, the pipeline watcher times out,
-# and no stale "refreshed" golden gets published.
+# It talks to Windows Update directly. A PowerShell module would be one more download
+# to pin, and would stay in the image.
 $ErrorActionPreference = 'Stop'
-$marker = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'apply-updates.enabled'
-if (-not (Test-Path $marker)) {
-  Write-Output "apply-updates: skipped (no apply-updates.enabled marker -> base build)"
-  exit 0
+$upgrades = '3689bdc8-b205-4af4-8d4a-a63924c5e9d5'   # the category of a new Windows version
+$session = New-Object -ComObject Microsoft.Update.Session
+for ($round = 1; $round -le 5; $round++) {
+  # What Windows would install by itself: neither optional updates nor drivers.
+  $found = $session.CreateUpdateSearcher().Search("IsInstalled=0 and IsHidden=0 and BrowseOnly=0 and Type='Software'").Updates
+  $wanted = New-Object -ComObject Microsoft.Update.UpdateColl
+  foreach ($update in $found) {
+    if (@($update.Categories | ForEach-Object { $_.CategoryID }) -contains $upgrades) {
+      Write-Output "updates: leaving out $($update.Title)"
+      continue
+    }
+    if (-not $update.EulaAccepted) { $update.AcceptEula() }
+    [void]$wanted.Add($update)
+  }
+  if (-not $wanted.Count) {
+    Write-Output 'updates: nothing left to install'
+    # Superseded files and the downloads would only make every clone larger.
+    & dism.exe /Online /Quiet /NoRestart /Cleanup-Image /StartComponentCleanup /ResetBase
+    if ($LASTEXITCODE -ne 0) { Write-Output "updates: component cleanup exit $LASTEXITCODE" }
+    Remove-Item "$env:SystemRoot\SoftwareDistribution\Download\*" -Recurse -Force -ErrorAction SilentlyContinue
+    exit 0
+  }
+  Write-Output "updates: round $round, $($wanted.Count) to install"
+  $downloader = $session.CreateUpdateDownloader()
+  $downloader.Updates = $wanted
+  $downloaded = $downloader.Download().ResultCode   # 2 done, 3 done with errors
+  if ($downloaded -notin 2, 3) { Write-Output "updates: download result $downloaded"; exit 1 }
+  $installer = $session.CreateUpdateInstaller()
+  $installer.Updates = $wanted
+  $result = $installer.Install()
+  for ($i = 0; $i -lt $wanted.Count; $i++) {
+    $each = $result.GetUpdateResult($i)
+    Write-Output ("updates: result {0} 0x{1:X8} {2}" -f $each.ResultCode, $each.HResult, $wanted.Item($i).Title)
+  }
+  if ($result.RebootRequired) { exit 3010 }
 }
-try {
-  Write-Output "apply-updates: bootstrapping NuGet + PSWindowsUpdate"
-  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-  Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -ErrorAction SilentlyContinue
-  Set-PSRepository -Name PSGallery -InstallationPolicy Trusted -ErrorAction SilentlyContinue
-  # VERSION-PINNED: an unpinned Install-Module takes whatever PSGallery serves
-  # that day, so two "identical" monthly bakes can differ in their update tooling
-  # (codex review MEDIUM). Bump deliberately, like any other dependency.
-  Install-Module -Name PSWindowsUpdate -RequiredVersion 2.2.1.5 -Force -Confirm:$false -ErrorAction Stop
-  Import-Module PSWindowsUpdate
-  Write-Output "apply-updates: installing all updates (no auto-reboot; sysprep follows)"
-  # -IgnoreReboot: a single controlled shutdown happens via sysprep afterward.
-  Get-WindowsUpdate -AcceptAll -Install -IgnoreReboot -ErrorAction Stop | Out-String | Write-Output
-  Write-Output "apply-updates: done"
-} catch {
-  Write-Output "apply-updates: FAILED — $_"
-  New-Item -Path 'C:\UPDATE_FAILED' -ItemType File -Force | Out-Null
-  Set-Content -Path 'C:\UPDATE_FAILED' -Value ("{0} | {1}" -f (Get-Date -Format o), $_)
-  exit 1
-}
+Write-Output 'updates: some updates still do not install'
+exit 1

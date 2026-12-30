@@ -120,8 +120,8 @@ type K8sClient interface {
 
 	// PodExecViaKubectl is the F-bootstrap-3 fallback: shell out to
 	// the local `kubectl exec -i -n <ns> <pod> -- <cmd...>` binary
-	// instead of the in-process WebSocket streamer. Same return
-	// shape as PodExec.
+	// instead of the in-process WebSocket streamer. Returns stdout on
+	// success and both streams on failure for diagnostics.
 	//
 	// **Why a separate method**: client-go's WebSocket exec drops
 	// ~30% of stdin/stdout calls against some apiservers (eu/dc1

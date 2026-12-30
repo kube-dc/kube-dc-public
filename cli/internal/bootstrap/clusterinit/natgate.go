@@ -12,23 +12,15 @@
 //     against the ARRIVING dst — the internal IP — so with the public
 //     IP configured, ports 80/443 silently RST and no ACME challenge
 //     ever completes. The correct value is the arriving (internal) IP;
-//     external kubectl still works because the kube-api TLSRoute
-//     SNI-passthrough is the same path production uses.
+//     local connections to the published address also need a return
+//     path when the upstream router cannot loop traffic back.
 //
-//  2. With only ONE IP at the node, the shared Gateway's 6443
-//     TLS-passthrough listener becomes a footgun: the envoy Service's
-//     externalIP:6443 rule intercepts apiserver traffic AND envoy's
-//     kube-api TLSRoute backend (the apiserver advertise address ==
-//     the same IP) dials back into envoy itself — SNI re-match,
-//     unbounded connection amplification, external kubectl locked
-//     out. Production doesn't hit this because masters advertise a
-//     private IP ≠ the public NODE_EXTERNAL_IP. On single-IP NAT the
-//     listener must not exist; tenant-cluster kube-api SNI routing
-//     needs a second node IP and is documented as unavailable.
+//  2. On current starters the API uses a separate front door, so adding
+//     web traffic to the Envoy Service must never change its arrival IP.
+//     Require a current starter with its own node-address gateway.
 //
 // DetectArrivingIP answers "which IP does traffic arrive with?" over
-// the SSH channel the init flow already has. WriteSingleIPNATPatch
-// wires consequence 2 into the scaffolded cluster overlay.
+// the SSH channel the init flow already has.
 package clusterinit
 
 import (
@@ -37,6 +29,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -619,4 +613,56 @@ func devFromRouteFields(fields []string) string {
 		}
 	}
 	return ""
+}
+
+// wireNATGatewayReturnPath keeps the private address for incoming traffic.
+// Matching the reviewed public address on the same Service also lets pods
+// reach site hostnames without a NAT loop through the upstream router.
+// Limit this to fresh node-address starters with the separate API path.
+func wireNATGatewayReturnPath(clusterDir string, opts ScaffoldOptions, out io.Writer) error {
+	if !opts.SingleIPNAT || opts.Plan.Mode != ModeInstall {
+		return nil
+	}
+	env, err := os.ReadFile(filepath.Join(clusterDir, "cluster-config.env"))
+	if err != nil {
+		return err
+	}
+	if envValue(string(env), "INGRESS_ADDRESS_LAYER") != AddressLayerNone {
+		return nil
+	}
+	public, arrival := canonicalIPv4(opts.PublicEndpointIP), canonicalIPv4(opts.NodeExternalIP)
+	if !net.ParseIP(public).IsGlobalUnicast() || !net.ParseIP(arrival).IsGlobalUnicast() || public == arrival {
+		return fmt.Errorf("single-IP NAT needs distinct public and arrival IPv4 addresses")
+	}
+	path := filepath.Join(clusterDir, "platform-edge.yaml")
+	const marker = "# kube-dc: single-IP NAT return path"
+	err = patchFileLines(path, func(lines []string) ([]string, bool, error) {
+		text := strings.Join(lines, "\n")
+		if !strings.Contains(text, "- ../components/address-node") || !strings.Contains(text, "- ../components/host-bind") {
+			return nil, false, fmt.Errorf("expected the starter's node-address gateway")
+		}
+		entry := strings.Split(`    - target:
+        group: gateway.envoyproxy.io
+        version: v1alpha1
+        kind: EnvoyProxy
+        name: custom-proxy-config
+        namespace: envoy-gateway-system
+      patch: |
+        `+marker+`
+        - op: add
+          path: /spec/provider/kubernetes/envoyService/patch/value/spec/externalIPs/-
+          value: "`+public+`"`, "\n")
+		if strings.Contains(text, marker) {
+			if !strings.Contains(text, strings.Join(entry, "\n")) &&
+				!strings.Contains(text, strings.ReplaceAll(strings.Join(entry, "\n"), "\n  ", "\n")) {
+				return nil, false, fmt.Errorf("existing NAT return path differs from the reviewed address")
+			}
+			return lines, false, nil
+		}
+		return appendPlatformPatch(lines, entry)
+	})
+	if err == nil {
+		fmt.Fprintln(out, "[scaffold] single-IP NAT: the gateway configuration includes the public address for in-cluster web requests")
+	}
+	return err
 }

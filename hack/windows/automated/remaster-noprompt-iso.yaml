@@ -1,30 +1,16 @@
-# remaster-noprompt-iso.yaml — rebuild the Windows installer ISO so it boots WITHOUT
-# "Press any key to boot from CD or DVD", then publish it back to the image bucket.
+# Rebuild a Windows installer ISO so that it boots WITHOUT "Press any key to boot from
+# CD or DVD", and publish it next to the original. bake.sh runs it once per ISO revision.
 #
-# WHY: driving that prompt with synthetic keypresses is a race we lose expensively.
-# The prompt lasts ~5 seconds; `virtctl vnc --proxy-only` serves a single connection
-# so taps are sparse; a late tap lands on "Press any key to enter the Boot Manager
-# Menu" and parks the VM in the edk2 menu for hours while Kubernetes reports the VMI
-# Running and Ready. On 2026-08-08 it missed nine attempts in a row.
+# Answering that prompt with synthetic key presses is a race we lose expensively. It
+# lasts about 5 seconds, `virtctl vnc --proxy-only` serves one connection, and a late key
+# parks the VM in the firmware's boot manager for hours while Kubernetes reports it
+# Running and Ready. On 2026-08-08 nine attempts in a row missed it.
 #
-# Microsoft ships the answer on the media itself. The ISO contains
-# efi/microsoft/boot/efisys_noprompt.bin — an El Torito EFI boot image identical to
-# efisys.bin except that it uses cdboot_noprompt.efi and boots straight through. Swap
-# the boot image and the prompt is gone for good.
+# Microsoft ships the answer on the media: efi/microsoft/boot/efisys_noprompt.bin is the
+# same EFI boot image without the prompt.
 #
-# SOURCE IS S3, NOT A PVC. Reading the stock ISO straight from the bucket keeps this
-# runnable on any cluster with no prerequisites — otherwise the installer DataVolume
-# would have to exist first, and that DataVolume wants to point at the remastered ISO
-# this Job produces. Pulling from S3 breaks that circle.
-#
-# RUN ONCE per ISO revision, per cluster (or once, and copy the object):
-#   kubectl apply -f hack/windows/automated/remaster-noprompt-iso.yaml
-#   kubectl -n golden-images-build logs -f job/win11-iso-remaster
-#
-# The cdi-os-images credentials live in the `kube-dc` namespace; copy them first:
-#   kubectl -n kube-dc get secret cdi-os-images -o yaml \
-#     | sed 's/namespace: kube-dc/namespace: golden-images-build/' \
-#     | kubectl -n golden-images-build apply -f -
+# The source is the bucket, not a claim: the installer DataVolume of build-vm.yaml is
+# imported from the ISO this Job produces.
 ---
 apiVersion: v1
 kind: Namespace
@@ -38,11 +24,11 @@ metadata:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: iso-remaster-scratch
+  name: ${WIN}-iso-remaster-scratch
   namespace: golden-images-build
 spec:
   accessModes: [ReadWriteOnce]
-  storageClassName: rbd-vm
+  storageClassName: "${BAKE_STORAGE_CLASS}"
   resources:
     requests:
       # source ISO + extracted tree + output ISO, each ~5.4 GB, plus slack.
@@ -51,7 +37,7 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: win11-iso-remaster
+  name: ${WIN}-iso-remaster
   namespace: golden-images-build
   annotations:
     # A completed Job's pod template is immutable; let Flux leave it alone.
@@ -61,6 +47,8 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      # It writes the ISO to its node's disk twice. On a control plane node that slows etcd.
+      affinity: { nodeAffinity: { preferredDuringSchedulingIgnoredDuringExecution: [{ weight: 100, preference: { matchExpressions: [{ key: node-role.kubernetes.io/control-plane, operator: DoesNotExist }] } }] } }
       containers:
         - name: remaster
           image: debian:12-slim
@@ -73,18 +61,21 @@ spec:
               valueFrom: { secretKeyRef: { name: cdi-os-images, key: AWS_ACCESS_KEY_ID } }
             - name: AWS_SECRET_ACCESS_KEY
               valueFrom: { secretKeyRef: { name: cdi-os-images, key: AWS_SECRET_ACCESS_KEY } }
-            - name: S3_ENDPOINT
-              value: http://rook-ceph-rgw-my-store.rook-ceph.svc
+            - name: BUCKET_HOST
+              valueFrom: { configMapKeyRef: { name: cdi-os-images, key: BUCKET_HOST } }
+            - name: BUCKET_PORT
+              valueFrom: { configMapKeyRef: { name: cdi-os-images, key: BUCKET_PORT } }
             - name: SRC_KEY
-              value: windows/11/latest/win11-x64.iso
+              value: ${WIN_DIR}/latest/${WIN_MEDIA}.iso
             - name: DST_KEY
-              value: windows/11/latest/win11-x64-noprompt.iso
+              value: ${WIN_DIR}/latest/${WIN_MEDIA}-noprompt.iso
           command: ["bash", "-euo", "pipefail", "-c"]
           args:
             - |
               apt-get update -qq
               apt-get install -y -qq xorriso awscli >/dev/null
 
+              S3_ENDPOINT="http://${BUCKET_HOST}:${BUCKET_PORT}"
               SRC=/scratch/src.iso
               WORK=/scratch/extract
               OUT=/scratch/out.iso
@@ -118,7 +109,7 @@ spec:
               # BIOS boot stays on etfsboot.com so the media remains dual-boot; the EFI
               # entry is the one that carries the prompt, and that is what we replace.
               xorriso -as mkisofs \
-                -iso-level 4 -full-iso9660-filenames -volid "CCCOMA_X64FRE_EN-US_DV9" \
+                -iso-level 4 -full-iso9660-filenames -volid "${WIN_VOLID}" \
                 -b boot/etfsboot.com -no-emul-boot -boot-load-size 8 -hide boot.catalog \
                 -eltorito-alt-boot \
                 -e efi/microsoft/boot/efisys_noprompt.bin -no-emul-boot \
@@ -135,4 +126,4 @@ spec:
             - { name: scratch, mountPath: /scratch }
       volumes:
         - name: scratch
-          persistentVolumeClaim: { claimName: iso-remaster-scratch }
+          persistentVolumeClaim: { claimName: ${WIN}-iso-remaster-scratch }

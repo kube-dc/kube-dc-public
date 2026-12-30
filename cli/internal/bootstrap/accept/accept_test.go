@@ -132,6 +132,11 @@ func healthy() *fakeK8s {
 		// A usable cluster can bind a PVC that names no class. Everything else
 		// the object checks read is optional and reports SKIP when absent.
 		objects: map[string][]map[string]any{
+			"apps/v1/daemonsets": {{
+				"metadata": map[string]any{"name": "kube-dc-host-firewall", "namespace": "kube-system", "generation": 1},
+				"spec":     map[string]any{"template": map[string]any{"metadata": map[string]any{"labels": map[string]any{"mode": "enforce"}}}},
+				"status":   map[string]any{"desiredNumberScheduled": 2, "numberReady": 2, "numberAvailable": 2, "updatedNumberScheduled": 2, "observedGeneration": 1},
+			}},
 			"storage.k8s.io/v1/storageclasses": {defaultStorageClass("standard")},
 			// Every real cluster has Secrets. Staging one keeps the healthy
 			// fixture honest: with none, the SOPS check correctly reports that

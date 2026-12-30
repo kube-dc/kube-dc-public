@@ -9,10 +9,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Merge only the class names. Enabling the catalog or changing admission
-// requires separate approval. Substitution follows the same variables as the
-// site builder on each reconciliation, including a later placement change.
-const catalogPlacementBody = `apiVersion: helm.toolkit.fluxcd.io/v2
+// Keep storage moves independent of signing and enrollment. Both kinds
+// of generated patch track the site builder's storage substitutions.
+const catalogRelease = `apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
   name: kube-dc
@@ -20,10 +19,24 @@ metadata:
 spec:
   values:
     backend:
-      vmSSH:
-        projectCatalog:
+      vmSSH:`
+
+const catalogClasses = `
           storageClass: "${VM_PREPARED_STORAGE_CLASS:=` + managedSSHStorageClass + `}"
           snapshotClass: "${VM_PREPARED_SNAPSHOT_CLASS:=` + managedSSHSnapshotClass + `}"`
+
+const catalogPlacementBody = catalogRelease + `
+        projectCatalog:` + catalogClasses
+
+// Only a new installation that selects managed images receives these
+// defaults. The chart still evaluates its OpenBao, webhook, Console API
+// and replica requirements. Use the same host as the Fleet backend route.
+const freshCatalogBody = catalogRelease + `
+        certificateSigner: true
+        launcherAudience: "urn:kube-dc:vm-ssh:backend.${DOMAIN}"
+        autoEnrollment: true
+        projectCatalog:
+          mode: "dynamic"` + catalogClasses
 
 const catalogPlacementPatch = `    - target:
         kind: HelmRelease
@@ -35,7 +48,33 @@ func wireProjectCatalogPlacement(clusterDir string) error {
 	return patchFileLines(filepath.Join(clusterDir, "platform.yaml"), patchCatalogPlacement)
 }
 
+// Use the installation's existing ConfigMap as the only trust source. Append
+// to the starter's valuesFrom list so chart secrets survive and a CA rotation
+// updates both consumers of the enrollment bundle.
+const freshCatalogCA = `- op: add
+  path: /spec/valuesFrom/-
+  value:
+    kind: ConfigMap
+    name: ` + trustedCAConfigMap + `
+    valuesKey: ` + trustedCAKey + `
+    targetPath: backend.vmSSH.ephemeralCreateCABundle`
+
+func wireFreshManagedSSH(clusterDir string, privateCA bool) error {
+	return patchFileLines(filepath.Join(clusterDir, "platform.yaml"), func(lines []string) ([]string, bool, error) {
+		out, changed, err := appendCatalogPatch(lines, freshCatalogBody)
+		if err != nil || !privateCA {
+			return out, changed, err
+		}
+		next, added, err := appendCatalogPatch(out, freshCatalogCA)
+		return next, changed || added, err
+	})
+}
+
 func patchCatalogPlacement(lines []string) ([]string, bool, error) {
+	return appendCatalogPatch(lines, catalogPlacementBody)
+}
+
+func appendCatalogPatch(lines []string, desired string) ([]string, bool, error) {
 	var before, after struct{ Spec struct{ Patches []yaml.Node } }
 	body := strings.Join(lines, "\n")
 	if err := yaml.Unmarshal([]byte(body), &before); err != nil {
@@ -52,7 +91,8 @@ func patchCatalogPlacement(lines []string) ([]string, bool, error) {
 		}
 		// Flux accepts an omitted selector and regular expressions. A
 		// broad match must not hide an operator-owned placement patch.
-		if !strings.Contains(entry.Patch, "projectCatalog") {
+		placement := strings.Contains(entry.Patch, "projectCatalog")
+		if !placement && (desired == catalogPlacementBody || !strings.Contains(entry.Patch, "vmSSH")) {
 			continue
 		}
 		target := entry.Target
@@ -62,18 +102,23 @@ func patchCatalogPlacement(lines []string) ([]string, bool, error) {
 		}
 		// Only accept the generated patch as our own. Do not treat
 		// substitutions in comments or other values as placement.
-		if target.Kind == "HelmRelease" && target.Name == "kube-dc" && target.Namespace == "kube-dc" &&
-			strings.TrimSpace(entry.Patch) == catalogPlacementBody {
-			found = true
-			continue
+		patch := strings.TrimSpace(entry.Patch)
+		if target.Kind == "HelmRelease" && target.Name == "kube-dc" && target.Namespace == "kube-dc" {
+			if patch == desired || (desired == catalogPlacementBody && patch == freshCatalogBody) {
+				found = true
+				continue
+			}
+			if (desired == freshCatalogBody && patch == freshCatalogCA) || (desired == freshCatalogCA && patch == freshCatalogBody) {
+				continue
+			}
 		}
-		return nil, false, fmt.Errorf("platform.yaml already specifies an operator-managed Project catalog")
+		return nil, false, fmt.Errorf("platform.yaml already specifies operator-managed VM SSH or Project catalog settings")
 	}
 	if found {
 		return lines, false, nil
 	}
 	entry := strings.Split(catalogPlacementPatch, "\n")
-	for _, line := range strings.Split(catalogPlacementBody, "\n") {
+	for _, line := range strings.Split(desired, "\n") {
 		entry = append(entry, "        "+line)
 	}
 	out, changed, err := appendPlatformPatch(lines, entry)

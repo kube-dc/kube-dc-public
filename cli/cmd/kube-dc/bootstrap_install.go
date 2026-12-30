@@ -38,17 +38,19 @@ func bootstrapInstallCmd(fleetRepo *string) *cobra.Command {
 		nodeIP           string
 		externalIP       string
 		rke2Version      string
+		rke2Archive      rke2.ArchiveSource
 		embeddedRegistry bool
 		trustedCABundle  string
 		force            bool
 		dryRun           bool
 		// Join mode (--join-server): worker by default, or an additional
 		// control-plane with --role server.
-		joinServer string
-		joinToken  string
-		cpHost     string
-		cpPort     int
-		role       string
+		joinServer     string
+		joinToken      string
+		joinAgentToken string
+		cpHost         string
+		cpPort         int
+		role           string
 		// SSH reachability.
 		sshJump      string
 		sshAcceptNew bool
@@ -73,8 +75,18 @@ SSH, with the canonical config:
 The node comes up NotReady (no CNI yet) — that is expected. Finish the
 install with 'bootstrap fetch-kubeconfig' then 'bootstrap init'.
 
+RKE2 comes from pinned bytes only. The CLI carries the upstream RKE2
+install script and pushes it to the node; the node downloads the RKE2
+release archive over HTTPS (github.com) and checks its SHA-256 before
+anything on the node is changed. For the default RKE2 version the CLI
+carries the hashes. For another --rke2-version pass --rke2-archive-sha256:
+the SHA-256 of rke2.linux-<arch>.tar.gz from sha256sum-<arch>.txt of that
+RKE2 release. A node that cannot reach github.com takes the same archive
+from --rke2-archive-url (HTTPS; with --trusted-ca-bundle only that bundle
+is trusted for this download).
+
 Join an existing cluster: pass --join-server <control-plane-ssh> instead
-of installing a first server. The node-token and the control-plane's
+of installing a first server. The join token and the control-plane's
 INTERNAL IP are read over SSH (or supply --join-token + --cp-host
 directly). Two roles:
   --role worker (default)  the node gets an rke2-agent and INHERITS
@@ -83,8 +95,11 @@ directly). Two roles:
                            (etcd quorum); it writes its own config so it
                            still needs --domain + --preset, same as the
                            first server.
-The new node and the --join-server control-plane can be reached through a
-bastion — see "Reaching nodes" below (--ssh-jump / ~/.ssh/config ProxyJump).
+Use --join-server to inherit site policy and authorize the new peer.
+The CLI needs SSH access to the other nodes at their internal addresses.
+Use --ssh-jump for a private network. A credentials-only server join
+requires both KDC_OVN_GUARD_SERVERS and KDC_OVN_GUARD_NODES with the
+complete planned inventory, including the new node.
 
 Required flags:
   --ssh-host <endpoint>  Node SSH endpoint: user@host or a ~/.ssh/config alias.
@@ -140,6 +155,11 @@ UNKNOWN key; a MISMATCH is still refused).`,
 					return fmt.Errorf("bootstrap install: --node-ip: %w", err)
 				}
 			}
+			// No pinned RKE2 archive, no SSH: this runs before the join token
+			// is read from the control plane.
+			if err := rke2Archive.Check(rke2Version); err != nil {
+				return err
+			}
 
 			role = strings.ToLower(strings.TrimSpace(role))
 			switch role {
@@ -178,6 +198,12 @@ UNKNOWN key; a MISMATCH is still refused).`,
 			// --role server without a join shape is a mistake: the FIRST
 			// server needs neither --role nor --join-server. Fail closed
 			// rather than quietly initialising a new cluster.
+			if joinAgentToken != "" && (role != "server" || !joinComplete) {
+				return fmt.Errorf("bootstrap install: --join-agent-token is for joining a control-plane node (--role server); a worker takes it as --join-token")
+			}
+			if role == "server" && joinComplete && joinServer == "" && joinAgentToken == "" {
+				return fmt.Errorf("bootstrap install: without --join-server also pass --join-agent-token (the content of /var/lib/rancher/rke2/server/agent-token on an existing control-plane node): with a wrong one, workers cannot join through this server")
+			}
 			if role == "server" && !joinComplete {
 				return fmt.Errorf("bootstrap install: --role server joins an ADDITIONAL control-plane — pass --join-server <existing-cp> (or --join-token + --cp-host); for the FIRST server omit --role and --join-server")
 			}
@@ -206,6 +232,17 @@ UNKNOWN key; a MISMATCH is still refused).`,
 				return h
 			}
 
+			settings := map[string]string{}
+			for _, pair := range sets {
+				k, v, ok := strings.Cut(pair, "=")
+				if !ok {
+					return fmt.Errorf("expected KEY=VALUE")
+				}
+				settings[strings.TrimSpace(k)] = strings.TrimSpace(v)
+			}
+			if err := clusterinit.ValidateHostFirewall(settings); err != nil {
+				return err
+			}
 			// WORKER join (default role): the node gets an rke2-agent and
 			// inherits cluster config from the server it joins — no --domain
 			// / --preset. --role server routes past this to the
@@ -221,6 +258,7 @@ UNKNOWN key; a MISMATCH is still refused).`,
 					}
 				}
 				return rke2.JoinWorker(cmd.Context(), rke2.JoinWorkerOptions{
+					Firewall: settings, UpdatePeers: joinServer != "",
 					SSH:                     sshClient,
 					Worker:                  hostFor(sshHost),
 					WorkerName:              nodeName,
@@ -230,6 +268,7 @@ UNKNOWN key; a MISMATCH is still refused).`,
 					CPHost:                  cpHost,
 					CPPort:                  cpPort,
 					RKE2Version:             rke2Version,
+					Archive:                 rke2Archive,
 					TrustedCA:               nodeTrustedCA,
 					DisableEmbeddedRegistry: !embeddedRegistry,
 					Force:                   force,
@@ -272,6 +311,7 @@ UNKNOWN key; a MISMATCH is still refused).`,
 
 			out := cmd.OutOrStdout()
 			opts := rke2.InstallOptions{
+				Firewall:                settings,
 				SSH:                     sshClient,
 				Host:                    hostFor(sshHost),
 				NodeName:                nodeName,
@@ -282,6 +322,7 @@ UNKNOWN key; a MISMATCH is still refused).`,
 				NodeIP:                  nodeIP,
 				ExternalIP:              externalIP,
 				RKE2Version:             rke2Version,
+				Archive:                 rke2Archive,
 				TrustedCA:               nodeTrustedCA,
 				DisableEmbeddedRegistry: !embeddedRegistry,
 				Force:                   force,
@@ -298,7 +339,16 @@ UNKNOWN key; a MISMATCH is still refused).`,
 				}
 				opts.JoinToken = token
 				opts.JoinServer = cpIP
+				if joinServer != "" {
+					opts.JoinSource = hostFor(joinServer)
+				}
 				opts.CPPort = cpPort
+				if joinAgentToken != "" || joinServer != "" {
+					opts.AgentToken, rerr = rke2.ResolveAgentToken(cmd.Context(), sshClient, hostFor(joinServer), token, joinAgentToken)
+					if rerr != nil {
+						return fmt.Errorf("%w (or pass it with --join-agent-token)", rerr)
+					}
+				}
 			}
 			return rke2.Install(cmd.Context(), opts)
 		},
@@ -310,7 +360,9 @@ UNKNOWN key; a MISMATCH is still refused).`,
 	cmd.Flags().StringArrayVar(&sets, "set", nil, "Override a preset value, e.g. --set POD_CIDR=10.100.0.0/16 (repeatable)")
 	cmd.Flags().StringVar(&nodeIP, "node-ip", "", "Node internal IP (default: auto-detected over SSH). First-server: also the apiserver advertise-address")
 	cmd.Flags().StringVar(&externalIP, "external-ip", "", "RKE2 node-external-ip (default: same as --node-ip; first-server only)")
-	cmd.Flags().StringVar(&rke2Version, "rke2-version", "", "RKE2 version (default: the pinned kube-dc default)")
+	cmd.Flags().StringVar(&rke2Version, "rke2-version", "", "RKE2 version (default: the pinned kube-dc default); another version also needs --rke2-archive-sha256")
+	cmd.Flags().StringVar(&rke2Archive.SHA256, "rke2-archive-sha256", "", "SHA-256 of rke2.linux-<arch>.tar.gz for a --rke2-version the CLI carries no pin for (from that release's sha256sum-<arch>.txt)")
+	cmd.Flags().StringVar(&rke2Archive.URL, "rke2-archive-url", "", "HTTPS address of the same RKE2 archive, for a node that cannot reach github.com (default: the RKE2 release download). With --trusted-ca-bundle only that bundle is trusted for this download")
 	cmd.Flags().BoolVar(&embeddedRegistry, "embedded-registry", true, "Enable the RKE2 embedded spegel registry mirror; use --embedded-registry=false to opt out")
 	cmd.Flags().StringVar(&trustedCABundle, "trusted-ca-bundle", "",
 		"PEM bundle of private CA certificates to install into this node's OS trust store before RKE2 starts. "+
@@ -320,9 +372,10 @@ UNKNOWN key; a MISMATCH is still refused).`,
 	cmd.Flags().BoolVar(&force, "force", false, "Re-run even if rke2 is already active on the node (restarts to apply config)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Resolve + print the plan (incl. read-only SSH probes); change nothing")
 	// Join mode.
-	cmd.Flags().StringVar(&joinServer, "join-server", "", "Join instead of installing a first server: SSH endpoint of an existing control-plane node (its node-token + internal IP are read over SSH)")
+	cmd.Flags().StringVar(&joinServer, "join-server", "", "Join instead of installing a first server: SSH endpoint of an existing control-plane node (its join token + internal IP are read over SSH)")
 	cmd.Flags().StringVar(&role, "role", "worker", "Join role: worker (rke2-agent, inherits config) or server (additional control-plane; also needs --domain + --preset)")
-	cmd.Flags().StringVar(&joinToken, "join-token", "", "Join: node-token (default: read from the --join-server node)")
+	cmd.Flags().StringVar(&joinToken, "join-token", "", "Join: agent-token for a worker, node-token for a server (default: read from the --join-server node)")
+	cmd.Flags().StringVar(&joinAgentToken, "join-agent-token", "", "Join with --role server: the content of agent-token on an existing control-plane node (default: read from the --join-server node)")
 	cmd.Flags().StringVar(&cpHost, "cp-host", "", "Join: control-plane INTERNAL IP to dial (default: detected from --join-server)")
 	cmd.Flags().IntVar(&cpPort, "cp-port", 0, "Join: control-plane supervisor port (default: 9345)")
 	// SSH reachability (run from a laptop through a bastion, unattended).
@@ -358,6 +411,8 @@ func resolveInstallCIDRs(preset string, sets []string) (pod, svc, dns string, er
 		"SERVICE_CIDR": spec.Defaults["SVC_CIDR"], // fleet env key is SVC_CIDR; RKE2/script expects SERVICE_CIDR
 		"CLUSTER_DNS":  spec.Defaults["CLUSTER_DNS"],
 	}
+	dnsPinned := false
+	var serviceIP string
 	for _, kv := range sets {
 		k, v, found := strings.Cut(kv, "=")
 		if !found {
@@ -376,7 +431,10 @@ func resolveInstallCIDRs(preset string, sets []string) (pod, svc, dns string, er
 			vals["SERVICE_CIDR"] = strings.TrimSpace(v)
 		case "SERVICE_CIDR":
 			return "", "", "", fmt.Errorf("use --set SVC_CIDR=... (not SERVICE_CIDR) to match `bootstrap init` — SERVICE_CIDR is ignored by init and would drift RKE2 from the fleet")
+		case "K8S_SERVICE_IP":
+			serviceIP = strings.TrimSpace(v)
 		case "CLUSTER_DNS":
+			dnsPinned = true
 			vals["CLUSTER_DNS"] = strings.TrimSpace(v)
 		}
 	}
@@ -388,8 +446,17 @@ func resolveInstallCIDRs(preset string, sets []string) (pod, svc, dns string, er
 	if _, _, err := net.ParseCIDR(vals["SERVICE_CIDR"]); err != nil {
 		return "", "", "", fmt.Errorf("SVC_CIDR %q is not a valid CIDR", vals["SERVICE_CIDR"])
 	}
-	if net.ParseIP(vals["CLUSTER_DNS"]) == nil {
-		return "", "", "", fmt.Errorf("CLUSTER_DNS %q is not a valid IP", vals["CLUSTER_DNS"])
+	if !dnsPinned && vals["SERVICE_CIDR"] != spec.Defaults["SVC_CIDR"] && clusterinit.Preset(preset) != clusterinit.PresetCustom {
+		vals["CLUSTER_DNS"] = clusterinit.PresetHost(vals["SERVICE_CIDR"], "CLUSTER_DNS")
+	}
+	if err := clusterinit.ValidatePresetHost(vals["SERVICE_CIDR"], "CLUSTER_DNS", vals["CLUSTER_DNS"]); err != nil {
+		return "", "", "", err
+	}
+	if serviceIP != "" && serviceIP != clusterinit.PresetHost(vals["SERVICE_CIDR"], "K8S_SERVICE_IP") {
+		return "", "", "", fmt.Errorf("K8S_SERVICE_IP must be the first host in SVC_CIDR")
+	}
+	if vals["CLUSTER_DNS"] == clusterinit.PresetHost(vals["SERVICE_CIDR"], "K8S_SERVICE_IP") {
+		return "", "", "", fmt.Errorf("CLUSTER_DNS must differ from the Kubernetes service address")
 	}
 	return vals["POD_CIDR"], vals["SERVICE_CIDR"], vals["CLUSTER_DNS"], nil
 }

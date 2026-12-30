@@ -50,7 +50,7 @@ func (f *OAuthFlow) LoginDevice(ctx context.Context, out io.Writer) (*TokenRespo
 	var grant deviceAuthorization
 	err := postDeviceForm(ctx, client, baseURL+"/auth/device", url.Values{
 		"client_id": {f.config.ClientID},
-		"scope":     {"openid offline_access"},
+		"scope":     {LoginScopes},
 	}, &grant)
 	if err != nil {
 		return nil, f.deviceLoginError(err)

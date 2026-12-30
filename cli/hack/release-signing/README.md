@@ -4,50 +4,60 @@
 and verify each binary against the release's `checksums.txt`, fetched over
 HTTPS from GitHub. That protects against corruption and tampering in
 transit, but not against a compromised release. This directory turns on the
-next layer: an ed25519 signature of `checksums.txt` (`checksums.txt.sig`)
-that every CLI carrying the matching `selfupdate.PublicKey` requires. Once a
-key is in a released CLI, that CLI refuses unsigned releases.
+next layer: an ed25519 signature (`checksums.txt.sig`) that every CLI
+carrying the matching `selfupdate.PublicKey` requires. It covers the release's
+tag and its `checksums.txt` (`selfupdate.SignedMessage`), so an old signed
+release cannot come back as a newer one. Kube-DC Desktop checks the same
+signature before it bundles a CLI.
 
-To turn it on, in this order:
+**There is no way back.** Once a CLI with a key is released, it refuses every
+release without a valid signature.
 
-- complete the setup below;
-- restore the `signs:` entry in `cli/.goreleaser.yaml`:
+## Where the private key is
 
-  ```yaml
-  signs:
-    - id: checksums
-      artifacts: checksum
-      cmd: go
-      args: ["run", "./hack/signchecksums", "${artifact}", "${signature}"]
-      signature: "${artifact}.sig"
-  ```
+Only in the environment secret `KUBE_DC_UPDATE_SIGNING_KEY` of the GitHub
+Environment `release` in kube-dc/kube-dc-public. That environment admits only
+`v*` tags, which only repository admins can create, and needs an approval by
+bohdaq or voatsap for each release. GitHub does not show a secret again, and
+nobody keeps a copy.
 
-- set `PublicKey`;
-- release.
+**Before approving a run:** a run uses the workflow of the tagged commit, and
+an approved one gets the key. Approve only a tag you expect, on a commit that is
+on `main`.
 
-Releases made before that remain installable only by CLIs without a key.
+## Turning it on
 
-The private key lives only as the environment secret
-`KUBE_DC_UPDATE_SIGNING_KEY` of the GitHub Environment `release` in
-kube-dc/kube-dc-public. That environment admits only `v*` tags and needs an
-approval by bohdaq or voatsap, so a modified workflow, or an unapproved run,
-never reads it.
+1. A repo admin of kube-dc-public runs `bash cli/hack/release-signing/setup.sh .`
+   on their own computer, from a kube-dc checkout. It limits `v*` tags to
+   admins, creates the environment and the key, and prints the public key.
+2. In kube-dc-public, apply `cli-release-workflow.patch`: the job uses the
+   environment, passes the secret to GoReleaser, and names its actions by
+   commit. It also runs the CLI's own test of the switch before GoReleaser.
+3. In one kube-dc commit, set `PublicKey` in
+   `cli/internal/selfupdate/selfupdate.go` and add to `cli/.goreleaser.yaml`:
 
-One-time setup, by a repo admin of kube-dc-public:
+   ```yaml
+   signs:
+     - id: checksums
+       artifacts: checksum
+       cmd: go
+       args: ["run", "./hack/signchecksums", "{{ .Tag }}", "${artifact}", "${signature}"]
+       signature: "${artifact}.sig"
+   ```
 
-1. `bash cli/hack/release-signing/setup.sh .` from a kube-dc checkout. It:
-   - creates the environment;
-   - generates the key pair on that machine, stores the private seed and
-     destroys it;
-   - prints the public key.
-2. Put the printed public key in `cli/internal/selfupdate/selfupdate.go`
-   (`PublicKey`) and release the CLI with it.
-3. Apply `cli-release-workflow.patch` to kube-dc-public's
-   `.github/workflows/cli-release.yaml` (`environment: release` and the
-   secret passed to GoReleaser).
+   A test refuses one without the other. Mirror the CLI as for any release.
+4. Release. The run waits for the approval. It fails, and publishes nothing,
+   when the secret is not the key in `PublicKey`, or when the CLI has a key and
+   `.goreleaser.yaml` no `signs:` entry.
+5. In kube-dc/ui, pin the release:
+   `npm run bundle-cli --workspace @kube-dc/desktop -- --pin <tag> --public-key <key>`.
 
-Until all three are done, a release's signature does not match the key in
-the CLI, and CLIs refuse to install it: the failure is safe. Rotating the key
-is the same procedure. CLIs that carry the old public key then stop updating
-themselves until they are updated once by hand (`kube-dc update` refuses as
-well), so rotate only when the key is compromised.
+CLIs released before that have no key: they take the first signed release as
+any other update.
+
+## Rotating
+
+`setup.sh . --rotate`, then steps 3 to 5 with the new key. CLIs that carry the
+old public key stop updating themselves until they are installed again by hand
+(`kube-dc update` refuses as well), so rotate only when the key is
+compromised or lost.

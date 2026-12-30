@@ -8,10 +8,14 @@ import (
 
 func TestEmbeddedInstallerRequiresInstallationDomain(t *testing.T) {
 	// Execute only configuration resolution, before root checks or host changes.
-	prefix, _, ok := strings.Cut(string(installServerScript), "\nPOD_CIDR=")
-	if !ok {
+	// It starts after the staged-installer check, which has its own test
+	// (TestEmbeddedScriptsRunOnlyAStagedInstaller).
+	_, resolution, staged := strings.Cut(string(installServerScript), "\n# Colors for output\n")
+	prefix, _, ok := strings.Cut(resolution, "\nPOD_CIDR=")
+	if !staged || !ok {
 		t.Fatal("configuration boundary missing")
 	}
+	prefix = "set -euo pipefail\n" + prefix
 	for _, tc := range []struct {
 		name string
 		env  []string
@@ -39,6 +43,8 @@ func TestEmbeddedInstallerRequiresInstallationDomain(t *testing.T) {
 // The embedded install-server.sh is a sanitized copy of the fleet's
 // kube-dc-fleet/bootstrap/rke2/install-server.sh. This guard pins the
 // invariants the Go engine depends on, so a bad re-sync fails the build.
+// A re-sync must not bring back a download of the RKE2 installer or the
+// resolver rewrite: TestEmbeddedScriptsRunOnlyAStagedInstaller fails on both.
 //
 // Real-infra token scanning is NOT duplicated here — the embedded script
 // lives under cli/ on the public-mirror surface, so internal/lint's

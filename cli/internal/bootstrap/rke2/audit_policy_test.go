@@ -11,7 +11,7 @@ import (
 // the installer writes inline. Changing the policy is a reviewed change: update
 // this embedded installer, the fleet's bootstrap/rke2/install-server.sh and this
 // digest together.
-const auditPolicySHA256 = "def8b1292c9ccc03627dc599642937c1e7740a535955e4c9d5f054f49ab141ee"
+const auditPolicySHA256 = "3adeede8f292ef10384146536cf359725c02dbb3a2bfa826b973b538872e6623"
 
 const auditPolicyKey = "audit-policy-file: ${RANCHER_DIR}/kube-dc-audit-policy.yaml"
 

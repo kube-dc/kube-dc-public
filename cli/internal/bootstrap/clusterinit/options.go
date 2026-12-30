@@ -761,6 +761,9 @@ func (o *InitOptions) ValidateFields() error {
 	errs = append(errs, validateNodeSSHHosts(o.PrimaryNode, o.NodeSSHHosts)...)
 	errs = append(errs, validateNodeSSHHostKeys(o.NodeSSHHostKeys)...)
 	errs = append(errs, validateSets(o.Sets)...)
+	if err := ValidateHostFirewall(o.Sets); err != nil {
+		errs = append(errs, err.Error())
+	}
 	// Validate typed overrides before planning. VLAN values retain the
 	// established preset error contract, including ErrPresetInvalidValue.
 	for _, key := range SpecOrderedKeys(o.Sets) {

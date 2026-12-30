@@ -3,11 +3,13 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -189,8 +191,8 @@ func TestLogoutAndLoginWaitForARefreshInFlight(t *testing.T) {
 		check func(t *testing.T, m *CredentialsManager)
 	}{
 		{
-			name: "logout",
-			act:  func(m *CredentialsManager) error { return m.DeleteForRealm(server, "acme") },
+			name: "logout of one realm",
+			act:  func(m *CredentialsManager) error { _, _, err := m.SignOutRealm(server, "acme", nil); return err },
 			check: func(t *testing.T, m *CredentialsManager) {
 				if _, err := m.LoadForRealm(server, "acme"); err == nil {
 					t.Error("the refresh brought back credentials the logout removed")
@@ -359,7 +361,7 @@ func TestSaveRefreshedYieldsToALoginOrLogout(t *testing.T) {
 		if err := m.Save(start); err != nil {
 			t.Fatal(err)
 		}
-		current, saved, err := m.SaveRefreshed(refreshed("acme"), start.RefreshToken)
+		current, saved, err := m.SaveRefreshed(refreshed("acme"), start.RefreshToken, nil)
 		if err != nil || !saved || current.RefreshToken != "rt-new" {
 			t.Fatalf("saved=%v err=%v current=%+v", saved, err, current)
 		}
@@ -378,7 +380,7 @@ func TestSaveRefreshedYieldsToALoginOrLogout(t *testing.T) {
 		if err := m.Save(login); err != nil {
 			t.Fatal(err)
 		}
-		current, saved, err := m.SaveRefreshed(refreshed("acme"), start.RefreshToken)
+		current, saved, err := m.SaveRefreshed(refreshed("acme"), start.RefreshToken, nil)
 		if err != nil || saved || current == nil || current.RefreshToken != "rt-login" {
 			t.Fatalf("saved=%v err=%v current=%+v", saved, err, current)
 		}
@@ -395,7 +397,7 @@ func TestSaveRefreshedYieldsToALoginOrLogout(t *testing.T) {
 		if err := m.Delete(server); err != nil {
 			t.Fatal(err)
 		}
-		current, saved, err := m.SaveRefreshed(refreshed("acme"), start.RefreshToken)
+		current, saved, err := m.SaveRefreshed(refreshed("acme"), start.RefreshToken, nil)
 		if err != nil || saved || current != nil {
 			t.Fatalf("saved=%v err=%v current=%+v", saved, err, current)
 		}
@@ -433,7 +435,7 @@ func TestSaveRefreshedYieldsToALoginOrLogout(t *testing.T) {
 			t.Fatalf("the logout did not wait for the refresh (err=%v)", err)
 		case <-time.After(200 * time.Millisecond):
 		}
-		if _, saved, err := m.SaveRefreshed(refreshed("acme"), legacy.RefreshToken); err != nil || !saved {
+		if _, saved, err := m.SaveRefreshed(refreshed("acme"), legacy.RefreshToken, nil); err != nil || !saved {
 			t.Fatalf("the refresh could not save while it held the lock: saved=%v err=%v", saved, err)
 		}
 		release()
@@ -444,4 +446,63 @@ func TestSaveRefreshedYieldsToALoginOrLogout(t *testing.T) {
 			t.Errorf("credentials remain after the logout: %v", left)
 		}
 	})
+}
+
+// share marks the stored record of creds as desktop-shared.
+func share(t *testing.T, m *CredentialsManager, creds *Credentials) {
+	t.Helper()
+	snap, err := m.RealmSnapshot(creds.Server, creds.Realm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.MarkShared(snap); err != nil {
+		t.Fatal(err)
+	}
+	if !m.Shared(snap.Creds) {
+		t.Fatal("not shared after MarkShared")
+	}
+}
+
+// A lock that is busy after the wait, or that the filesystem cannot give, does
+// not stop a login or a logout of an ordinary sign-in, and stops both for a
+// desktop-shared one (DT1.32).
+func TestLoginAndLogoutWithoutTheLock(t *testing.T) {
+	prev := TryLock
+	t.Cleanup(func() { TryLock = prev })
+	for name, noLock := range map[string]func(*os.File) (bool, error){
+		"busy":        func(*os.File) (bool, error) { return false, nil },
+		"ENOLCK":      func(*os.File) (bool, error) { return false, syscall.ENOLCK },
+		"unsupported": func(*os.File) (bool, error) { return false, syscall.ENOSYS },
+	} {
+		for _, shared := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, shared=%v", name, shared), func(t *testing.T) {
+				TryLock = prev
+				m := newTestManager(t)
+				m.LockWait = 50 * time.Millisecond
+				creds := sampleCreds("https://kube-api.example.test:6443", "acme")
+				creds.Generation = NewGeneration()
+				if err := m.Save(creds); err != nil {
+					t.Fatal(err)
+				}
+				if shared {
+					share(t, m, creds)
+				}
+				TryLock = noLock
+				next := *creds
+				next.Generation, next.AccessToken = NewGeneration(), "changed"
+				if err := m.Store(&next); (err != nil) != shared {
+					t.Fatalf("login: %v", err)
+				}
+				if got, err := m.LoadForRealm(creds.Server, "acme"); err != nil || (got.AccessToken == "changed") == shared {
+					t.Fatalf("after the login: %v", err)
+				}
+				if err := m.Delete(creds.Server); (err != nil) != shared {
+					t.Fatalf("logout: %v", err)
+				}
+				if _, err := os.Stat(m.savePath(creds)); os.IsNotExist(err) == shared {
+					t.Fatalf("after the logout: %v", err)
+				}
+			})
+		}
+	}
 }

@@ -655,7 +655,9 @@ EXT_NET_INTERFACE=CHANGEME
 				t.Fatalf("missing %s", k)
 			}
 		}
-		for _, want := range []string{"projectCatalog:", "${VM_PREPARED_STORAGE_CLASS:=rbd-vm}", "${VM_PREPARED_SNAPSHOT_CLASS:=rbd-vm-golden}"} {
+		for _, want := range []string{"projectCatalog:", "${VM_PREPARED_STORAGE_CLASS:=rbd-vm}", "${VM_PREPARED_SNAPSHOT_CLASS:=rbd-vm-golden}",
+			`mode: "dynamic"`, "certificateSigner: true", `launcherAudience: "urn:kube-dc:vm-ssh:backend.${DOMAIN}"`,
+			`autoEnrollment: true`} {
 			if strings.Count(string(platform), want) != 1 {
 				t.Fatalf("placement missing %s: %s", want, platform)
 			}
@@ -991,5 +993,75 @@ func TestScaffoldPassesResolvedRabbitMQPinsBeforeScriptRuns(t *testing.T) {
 	}
 	if handed["RABBITMQ_TOPOLOGY_OPERATOR_VERSION"] != "1.20.4" {
 		t.Fatal("inherited pin lost")
+	}
+}
+
+func TestScaffoldReplacesStaleNetworkDefaults(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cluster-config.env")
+	seed := `POD_CIDR=10.100.0.0/16
+POD_GATEWAY=10.100.0.1
+SVC_CIDR=10.101.0.0/16
+CLUSTER_DNS=10.101.0.11
+K8S_SERVICE_IP=10.101.0.1
+EXT_NET_CIDR=100.65.0.0/16
+EXT_NET_GATEWAY=100.65.0.1
+EXT_NET_EXCLUDE_IPS=100.65.0.1
+EXT_NET_MGMT_SNAT_IP=CHANGEME
+EXT_NET_PREFIX=16
+`
+	if err := os.WriteFile(path, []byte(seed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sets := map[string]string{"POD_CIDR": "10.207.0.0/16", "SVC_CIDR": "10.208.0.0/16", "EXT_NET_CIDR": "100.78.1.0/24", "EXT_NET_INTERFACE": "ens1", "EXT_NET_VLAN_ID": "0"}
+	if err := postProcessClusterConfig(path, &Plan{Preset: PresetInternalOnly, ClusterName: "test", IngressAddressLayer: AddressLayerNone}, sets, ""); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"POD_GATEWAY": "10.207.0.1", "K8S_SERVICE_IP": "10.208.0.1", "CLUSTER_DNS": "10.208.0.11", keyExtGateway: "100.78.1.1", keyExtExclude: "100.78.1.1..100.78.1.2", keyMgmtSnatIP: "100.78.1.2", "EXT_NET_PREFIX": "24"} {
+		if got := envValue(string(body), key); got != want {
+			t.Errorf("%s got %q want %q", key, got, want)
+		}
+	}
+	env, err := EnvMapFor(PresetCloudVLAN, sets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidatePresetValues(PresetCloudVLAN, env); err == nil || !strings.Contains(err.Error(), keyExtGateway) {
+		t.Fatalf("assumed gateway on a VLAN: %v", err)
+	}
+	for _, key := range []string{"POD_GATEWAY", "CLUSTER_DNS", "K8S_SERVICE_IP", keyExtExclude, keyExtGateway, "EXT_NET_PREFIX"} {
+		if _, err := EnvMapFor(PresetCustom, map[string]string{key: "10.1.2.3"}); err == nil {
+			t.Errorf("allowed orphaned %s", key)
+		}
+	}
+}
+
+func TestUnsafeNetworkReservationFailsBeforeWrites(t *testing.T) {
+	for _, tc := range []struct{ gateway, exclude string }{
+		{"100.78.1.1", "100.78.1.4..100.78.1.8"},
+		{"100.78.1.254", "100.78.1.254"},
+	} {
+		sets := map[string]string{"EXT_NET_INTERFACE": "ens1", "EXT_NET_VLAN_ID": "20", keyExtCIDR: "100.78.1.0/24", keyExtGateway: tc.gateway, keyExtExclude: tc.exclude}
+		env, err := EnvMapFor(PresetCloudVLAN, sets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ValidatePresetValues(PresetCloudVLAN, env); err == nil || !strings.Contains(err.Error(), "--set EXT_NET_MGMT_SNAT_IP") {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "cluster-config.env")
+		seed := "EXT_NET_MGMT_SNAT_IP=CHANGEME\n"
+		if err := os.WriteFile(path, []byte(seed), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := postProcessClusterConfig(path, &Plan{Preset: PresetCloudVLAN, ClusterName: "test", IngressAddressLayer: AddressLayerNone}, sets, ""); err == nil {
+			t.Fatal("unsafe reservation succeeded")
+		}
+		if b, err := os.ReadFile(path); err != nil || string(b) != seed {
+			t.Fatal("unsafe reservation changed scaffold", err)
+		}
 	}
 }

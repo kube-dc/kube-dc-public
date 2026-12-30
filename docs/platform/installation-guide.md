@@ -45,6 +45,49 @@ On Ubuntu 24.04, install the HWE kernel (`linux-generic-hwe-24.04`, Linux 7.0)
 and reboot each node before installing RKE2. `bootstrap init` refuses a Ceph
 installation while any node reports an older kernel.
 
+### Host access
+
+The matching CLI and starter install the host firewall automatically.
+On a fresh server or worker, enforcement starts before RKE2. Servers
+also get the OVN database guard. Fleet maintains the policy after startup.
+The standard setup plan and sequential joins with `--join-server` handle
+peer authorization. Wait for each node to register before the next join.
+No separate firewall commands or public NodePort exceptions are needed.
+
+Use a private IPv4 management network for OVN. If the public address is
+on a bridge, the CLI can select a single private management address.
+Use `--node-ip` to disambiguate multiple management networks. Hosts need
+systemd and access to their configured package repositories for missing
+tools. On offline hosts, provide Python 3, nftables, ip and nsenter in
+the image. Resolve any existing host firewall with its owner first.
+
+Keep a provider firewall in front of every server, including workers. With
+one-to-one NAT a private listener can still receive internet traffic. Include
+every public mapping and IPv6 address in your acceptance review. Keep an
+independent console open while changing host policies.
+
+| Protocol and port | Purpose | Who needs access |
+|---|---|---|
+| TCP 22 | SSH | Operators. Restrict to management sources where possible |
+| TCP 80, 443 | Web ingress and certificate validation | Public clients |
+| TCP 6443 | Kubernetes API | Clients and joining nodes |
+| ICMP and ICMPv6 | Diagnostics, path MTU and neighbour discovery | All peers |
+| UDP 67 to 68, 547 to 546 | DHCP replies | DHCP servers |
+| TCP 9345, 10250 | RKE2 join and kubelet | Nodes and authorized system components |
+| TCP 2379, 2380, 2381 | etcd clients, peers and metrics | Control planes and system monitoring |
+| TCP 6641–6644 | OVN databases and replication | Authorized nodes and OVN members only |
+| UDP 6081, 3784, 4784, 7784 | Geneve and BFD | Nodes and configured routing peers |
+| TCP 179, 2623, 7473 | BGP and FRR | Routing peers and system monitoring |
+| TCP 9100, 19001–19003 | Node and Envoy monitoring | System monitoring |
+| TCP and UDP 111 | rpcbind | No public access |
+| TCP and UDP 30000–32767 | NodePorts and health checks | Internal callers and approved provider probes |
+
+Reserve the system pod and join networks for platform use. Never add customer
+networks to management trust. Account for storage, migration, provisioning,
+VPN, BGP and provider health probes before limiting access. Confirm that
+system monitoring still reaches each node. A LoadBalancer address alone does
+not prevent a Service from allocating a NodePort.
+
 ### Capacity for new installations
 
 Budget at least **15 vCPU and 48 GiB of allocatable memory** for a fresh Kube-DC
@@ -324,7 +367,7 @@ produces, the manual reference is grouped in
 From your bastion, after you install the CLI (see [§1.5](#15-install-the-kube-dc-cli)):
 
 ```bash
-RKE2_VERSION=v1.35.9+rke2r1  # the CLI default; use the same version on every node
+RKE2_VERSION=v1.35.12+rke2r1  # the patched 1.35 release; use the same version on every node
 kube-dc bootstrap install master-1 \
   --ssh-host root@203.0.113.10 \
   --domain example.com \
@@ -333,9 +376,13 @@ kube-dc bootstrap install master-1 \
   --dry-run                       # review the resolved config, then drop --dry-run
 ```
 
-If you omit `--rke2-version`, the CLI installs its pinned default,
-`v1.35.9+rke2r1`. The [Quickstart](quickstart.md) omits the flag. Use the
-same RKE2 version on every node.
+Pass `--rke2-version` on every node, with the same version. If you omit it, the
+CLI installs its pinned default. In CLI v0.9.36 and earlier that default is
+`v1.35.9+rke2r1`, which has two known Kubernetes vulnerabilities,
+[CVE-2026-126533](https://github.com/kubernetes/kubernetes/issues/144790) and
+[CVE-2026-124275](https://github.com/kubernetes/kubernetes/issues/144789).
+They are fixed in 1.35.12, 1.36.8 and 1.37.4. If a cluster already runs an older
+release, [upgrade it](upgrading-management-cluster.md).
 
 It resolves the node's internal IP over SSH, then writes
 `/etc/rancher/rke2/config.yaml` and installs + starts `rke2-server` with the
@@ -567,7 +614,7 @@ RKE2.
 Install and start RKE2:
 
 ```bash
-export INSTALL_RKE2_VERSION="v1.35.9+rke2r1"
+export INSTALL_RKE2_VERSION="v1.35.12+rke2r1"
 export INSTALL_RKE2_TYPE="server"
 curl -sfL https://get.rke2.io | sh -
 sudo systemctl enable rke2-server.service
@@ -594,7 +641,7 @@ Verify:
 ```bash
 kubectl get nodes
 # NAME       STATUS     ROLES                       AGE   VERSION
-# master-1   NotReady   control-plane,etcd,master   1m    v1.35.9+rke2r1
+# master-1   NotReady   control-plane,etcd,master   1m    v1.35.12+rke2r1
 ```
 
 The node shows `NotReady` until a CNI is installed. This is expected.
@@ -647,7 +694,7 @@ tls-san:
 EOF
 
 # Install and start
-export INSTALL_RKE2_VERSION="v1.35.9+rke2r1"
+export INSTALL_RKE2_VERSION="v1.35.12+rke2r1"
 export INSTALL_RKE2_TYPE="server"
 curl -sfL https://get.rke2.io | sh -
 sudo systemctl enable rke2-server.service
@@ -674,7 +721,7 @@ node-name: worker-1
 node-ip: 192.168.0.11
 EOF
 
-export INSTALL_RKE2_VERSION="v1.35.9+rke2r1"
+export INSTALL_RKE2_VERSION="v1.35.12+rke2r1"
 export INSTALL_RKE2_TYPE="agent"
 curl -sfL https://get.rke2.io | sh -
 sudo systemctl enable rke2-agent.service
@@ -690,9 +737,9 @@ Back on `master-1`:
 ```bash
 kubectl get nodes
 # NAME       STATUS     ROLES                       AGE   VERSION
-# master-1   NotReady   control-plane,etcd,master   10m   v1.35.9+rke2r1
-# master-2   NotReady   control-plane,etcd,master   3m    v1.35.9+rke2r1
-# master-3   NotReady   control-plane,etcd,master   1m    v1.35.9+rke2r1
+# master-1   NotReady   control-plane,etcd,master   10m   v1.35.12+rke2r1
+# master-2   NotReady   control-plane,etcd,master   3m    v1.35.12+rke2r1
+# master-3   NotReady   control-plane,etcd,master   1m    v1.35.12+rke2r1
 ```
 
 All three nodes should appear with the `control-plane,etcd,master` roles. `NotReady` status is expected until the CNI is deployed in Phase 3.
@@ -1052,7 +1099,7 @@ applying.
 | `--ceph-storage-class` / `--ceph-osd-count` / `--ceph-osd-volume-size-gb` | `rook-ceph-pvc` only: the StorageClass backing the OSD PVCs (required), OSD PVC count (0 = fleet default 2) and size in GB (0 = fleet default 200). For servers that get their volumes from a storage array or a cloud volume service instead of raw disks. The class must be able to bind Block volumes while `init` runs: a CSI driver that already works, or static PersistentVolumes you create before `init`. See [Plan the storage layout](installation-storage-layout.md#ceph-on-volumes-from-an-array-rook-ceph-pvc) |
 | `CEPH_OSD_DEVICE_CLASS`, `CEPH_CAPACITY_OSD_*`, `CEPH_*_DEVICE_CLASS`, `CEPH_RGW_DATA_EC` | `rook-ceph-pvc` only, config-file keys (`--set` or `--config`). Split Ceph across two kinds of storage: `CEPH_OSD_DEVICE_CLASS` names the CRUSH class of the OSDs above (for example `ssd`). `CEPH_CAPACITY_OSD_STORAGE_CLASS`, `_COUNT` and `_VOLUME_SIZE_GB` add a second OSD set (class `CEPH_CAPACITY_OSD_DEVICE_CLASS`, default `hdd`; `CEPH_CAPACITY_OSD_PORTABLE=true` when its StorageClass can attach a volume on any node). `CEPH_BLOCK_POOL_DEVICE_CLASS`, `CEPH_RGW_METADATA_DEVICE_CLASS` and `CEPH_RGW_DATA_DEVICE_CLASS` pin `ceph-block`, the bucket index and the bucket data to a class. `CEPH_RGW_DATA_EC=K+M` (for example `4+2`) makes the bucket data pool erasure-coded; replicated pools need `CEPH_REPLICATION_SIZE` OSDs in their class and EC at least K+M, all on distinct hosts. EC **must be chosen before the first install**, because Ceph cannot convert an existing pool. Without these keys the overlay is unchanged. Which data to put on which set: [Plan the storage layout](installation-storage-layout.md#two-kinds-of-storage-in-one-ceph) |
 | `--vpn` | Optional for a new `kube-dc` installation with KubeVirt and managed SSH. Creates the shared VPN edge. Use `--set VPN_SHARED_NETWORK_TYPE=public` or `cloud` to choose its network and `--set VPN_ADVERTISED_HOST=vpn.example.com` for a hostname. See [Enable VPN access](installation-vpn.md). |
-| `--managed-ssh-images` / `--managed-ssh-images-release` | Managed SSH guest images. `auto` (default) adds the daily image build (`vm-ssh-site-images`) on an installation with KubeVirt, the prepared storage profile and image acceleration with object storage, `on` fails without them, `off` omits them. `--managed-ssh-images-release` selects a reviewed `managed-ssh-images.json` instead of building. Images alone do not enable managed SSH; see [Set up managed SSH for persistent VMs](managed-vm-ssh.md) |
+| `--managed-ssh-images` / `--managed-ssh-images-release` | Managed SSH guest images. `auto` (default) adds the daily image build (`vm-ssh-site-images`) on an installation with KubeVirt, the prepared storage profile and image acceleration with object storage, `on` fails without them, `off` omits them. `--managed-ssh-images-release` selects a reviewed `managed-ssh-images.json` instead of building. With the standard backend settings the fresh install also configures signing, guest enrollment and the dynamic Project catalog. See [Set up managed SSH for persistent VMs](managed-vm-ssh.md) |
 | `--no-kubevirt` | VMs are out of scope for this cluster (for example, a cluster that runs only Managed Clusters). It skips the KubeVirt-eligibility (`/dev/kvm`) preflight, so the install does not block on nodes with no nested virtualization. **Leave it off for any cluster that will host tenant VMs.** Distinct from `--allow-no-kubevirt-eligible`, which keeps the VM feature but bypasses the *eligibility gate* on a single non-KVM node |
 | `--site-components` | `LAYER=PATH` entries (comma-separated; `KUBE_DC_INIT_SITE_COMPONENTS` in a config file). Each attaches a Kustomize Component kept in the Fleet repository to the generated Flux Kustomization named `LAYER` (`infra-core`, `platform`, `infra-object-storage`, …), with the path made relative to that layer. Use it for site settings the starter does not express, instead of editing generated files. Entries for one layer are appended in order |
 | `--ssh-host` | Control-plane SSH target. It enables kubeconfig auto-pull **and** NAT-topology detection (§3.2) |

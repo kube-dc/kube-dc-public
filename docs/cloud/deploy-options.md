@@ -12,25 +12,27 @@ only in where the app comes from:
   an HTTPS address and keeps a history of releases you can roll back to. An
   Application starts from one of two sources:
   - **a container image** you already have, or
-  - **a GitHub repository**, which the platform builds on every push. Each
-    pull request can get its own preview.
+  - **a Git repository**. GitHub supports builds on push and pull request
+    previews. Where your provider offers [other Git servers](deploy-from-git-server.md),
+    the platform checks the branch periodically or on a webhook. GitLab
+    sign-in also supports merge request previews with webhooks.
 
 Applications are available where your provider offers them, and builds from
-GitHub where your provider offers builds. Kubernetes manifests work in every
+Git where your provider offers builds. Kubernetes manifests work in every
 Project.
 
 ## The options at a glance
 
-| | Kubernetes manifests | Application from an image | Application from GitHub |
+| | Kubernetes manifests | Application from an image | Application from Git |
 |---|---|---|---|
 | You provide | Deployments, Services and other manifests, or a Helm chart | An image reference | A repository and a branch, plus a registry for the built images (the console sets up the Project's managed registry for you) |
 | Who builds the image | You, or your own CI | You, or your own CI | The platform, inside your Project, on every push |
 | HTTPS address and certificate | You add one annotation to the Service | Automatic | Automatic |
 | New version | You apply the changed manifests | You change the image in the Application | You push to the branch |
 | Rollback | `kubectl rollout undo`, Helm or your own tooling | Numbered releases, one click or one command | Numbered releases, one click or one command |
-| Pull request previews | Not from the platform. Your own GitHub Actions workflow can make them (see [Which one to choose](#which-one-to-choose)) | No | Yes, with a database of their own if you want one |
+| Pull request previews | Not from the platform. Your own GitHub Actions workflow can make them (see [Which one to choose](#which-one-to-choose)) | No | GitHub supports pull request previews. GitLab supports same-project merge request previews with sign-in and webhooks. |
 | Shape of the workload | Anything a Project allows: several containers, StatefulSets, TCP and UDP ports, several hostnames (one Service each) | One container per pod, one HTTP port, one hostname; or a worker with no port | The same as an image Application |
-| Start here | [Projects](kubernetes-projects.md#deploy-into-a-project) | [Deploy your first application](deploy-first-app.md) | [Deploy from GitHub](deploy-from-github.md) |
+| Start here | [Projects](kubernetes-projects.md#deploy-into-a-project) | [Deploy your first application](deploy-first-app.md) | [GitHub](deploy-from-github.md) or [another Git server](deploy-from-git-server.md) |
 
 ## Deploy Kubernetes manifests directly
 

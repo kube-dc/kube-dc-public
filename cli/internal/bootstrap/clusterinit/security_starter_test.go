@@ -58,6 +58,12 @@ func TestFreshSecurityStarter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Scaffold: %v", err)
 	}
+	if cfg, err := os.ReadFile(filepath.Join(repo, "clusters/east1/cluster-config.env")); err != nil || !strings.Contains(string(cfg), "HOST_FIREWALL_MODE=enforce\n") {
+		t.Fatal("starter did not select host enforcement")
+	}
+	if _, err := os.Stat(filepath.Join(repo, "clusters/east1/host-firewall.yaml")); err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range []string{"native", "manager"} {
 		p := filepath.Join(repo, "clusters/east1/ovn-"+id+".enc.yaml")
 		if err := verifySOPSEncrypted(p); err != nil {

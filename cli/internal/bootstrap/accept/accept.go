@@ -84,8 +84,9 @@ func (r Report) Failed() []Check {
 
 // Options drives Run.
 type Options struct {
-	K8s     ports.K8sClient
-	Cluster string
+	HostPortReport string
+	K8s            ports.K8sClient
+	Cluster        string
 	// Domain enables the front-door TLS check. Empty skips it.
 	Domain string
 	// HTTPTimeout bounds the front-door probe.
@@ -190,6 +191,9 @@ func Run(ctx context.Context, o Options) (Report, error) {
 	// --- Front door ------------------------------------------------------
 	rep.Checks = append(rep.Checks, checkFrontDoorTLS(ctx, o))
 
+	// --- Sign-in service -------------------------------------------------
+	rep.Checks = append(rep.Checks, checkLegacyTokenExchange(ctx, o))
+
 	// --- Tenancy ---------------------------------------------------------
 	rep.Checks = append(rep.Checks, checkTenancyReachable(ctx, o))
 
@@ -211,6 +215,8 @@ func Run(ctx context.Context, o Options) (Report, error) {
 	rep.Checks = append(rep.Checks, checkAdmissionWebhooks(ctx, o))
 	rep.Checks = append(rep.Checks, checkCertificates(ctx, o))
 	rep.Checks = append(rep.Checks, checkVPNSharedAddress(ctx, o))
+	firewall, external := checkHostFirewall(ctx, o)
+	rep.Checks = append(rep.Checks, firewall, external)
 
 	// --- Verdict ---------------------------------------------------------
 	switch {

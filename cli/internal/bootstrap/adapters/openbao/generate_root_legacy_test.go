@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
+
+	"github.com/shalb/kube-dc/cli/internal/bootstrap/ports"
 )
 
 // legacyRootServer models OpenBao's unauthenticated generate-root API behind
@@ -136,5 +139,44 @@ func TestLegacyRootResendResponseLost(t *testing.T) {
 	tok, err := runLegacy(t, srv)
 	if err != nil || string(tok) != srv.token || srv.ceremonies != 1 {
 		t.Fatalf("token=%q err=%v updates=%d ceremonies=%d", tok, err, srv.updates, srv.ceremonies)
+	}
+}
+
+func TestLegacyRootPOSTTransport(t *testing.T) {
+	for _, tc := range []struct {
+		label string
+		err   error
+		ws    bool
+	}{
+		{"success", nil, false},
+		{"binary missing", ports.ErrKubectlNotFound, true},
+		{"ambiguous receipt", errors.New("stream closed"), false},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			wsCalls, kubectlCalls := 0, 0
+			exec := func(_ context.Context, _, _ string, cmd []string, body []byte) ([]byte, error) {
+				if string(body) != "fixture" || strings.Contains(strings.Join(cmd, " "), "fixture") {
+					t.Fatal("POST body must travel only over stdin")
+				}
+				return []byte("HTTP/1.1 200 OK\r\n\r\n{}"), nil
+			}
+			c := New(&fakeK8s{
+				exec: func(ctx context.Context, ns, pod string, cmd []string, body []byte) ([]byte, error) {
+					wsCalls++
+					return exec(ctx, ns, pod, cmd, body)
+				},
+				kubectlExec: func(ctx context.Context, ns, pod string, cmd []string, body []byte) ([]byte, error) {
+					kubectlCalls++
+					if tc.err != nil {
+						return nil, tc.err
+					}
+					return exec(ctx, ns, pod, cmd, body)
+				},
+			})
+			_, err := c.legacyRootRequest(context.Background(), "openbao-0", "POST", "update", []byte("fixture"))
+			if kubectlCalls != 1 || wsCalls > 1 || (wsCalls == 1) != tc.ws || (err != nil) != (tc.err != nil && !tc.ws) {
+				t.Fatalf("kubectl=%d websocket=%d err=%v", kubectlCalls, wsCalls, err)
+			}
+		})
 	}
 }

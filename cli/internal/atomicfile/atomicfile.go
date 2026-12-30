@@ -51,25 +51,38 @@ func at(path string, step Step) {
 // open, a *GaveUpError when that cannot be told, and the system's error,
 // named by path, when the system refuses the replace.
 func Write(path string, data []byte, perm fs.FileMode) error {
-	return write(path, data, func(tmp *os.File) error { return tmp.Chmod(perm) })
+	return WriteIf(path, data, perm, nil)
+}
+
+// WriteIf is Write, and calls check when only the replace is left to do: the
+// complete temporary file is in the folder and path is still the previous
+// file. An error from check removes the temporary file, leaves path as it is
+// and is returned unchanged.
+func WriteIf(path string, data []byte, perm fs.FileMode, check func() error) error {
+	return write(path, data, func(tmp *os.File) error { return tmp.Chmod(perm) }, check)
 }
 
 // Replace is Write for a file that exists: the new file keeps old's
 // permission bits and, where the system allows it, its owner and group. old is
 // the result of os.Stat on path.
 func Replace(path string, data []byte, old fs.FileInfo) error {
+	return ReplaceIf(path, data, old, nil)
+}
+
+// ReplaceIf is Replace with the check of WriteIf.
+func ReplaceIf(path string, data []byte, old fs.FileInfo, check func() error) error {
 	return write(path, data, func(tmp *os.File) error {
 		if err := tmp.Chmod(old.Mode().Perm()); err != nil {
 			return err
 		}
 		keepOwner(tmp, old)
 		return nil
-	})
+	}, check)
 }
 
-// write is Write and Replace. prepare runs on the flushed temporary file
-// before it is published.
-func write(path string, data []byte, prepare func(*os.File) error) error {
+// write is WriteIf and ReplaceIf. prepare runs on the flushed temporary file
+// before it is published, and check, when not nil, once that file is closed.
+func write(path string, data []byte, prepare func(*os.File) error, check func() error) error {
 	// CreateTemp creates the file 0600, so nobody else can read it while it is
 	// being written; prepare sets the final mode. A ".tmp" suffix keeps it out
 	// of the credential store's "*.json" listings.
@@ -94,6 +107,11 @@ func write(path string, data []byte, prepare func(*os.File) error) error {
 	}
 	if err == nil {
 		at(path, StepSynced)
+		if check != nil {
+			err = check()
+		}
+	}
+	if err == nil {
 		err = replaceFile(tmpPath, path)
 	}
 	if err != nil {
@@ -113,4 +131,16 @@ func write(path string, data []byte, prepare func(*os.File) error) error {
 // ERROR_ACCESS_DENIED returns the system's error as it is.
 func ReadFile(path string) ([]byte, error) {
 	return readFile(path)
+}
+
+// Remove deletes path and flushes its folder, so that the removal survives
+// a power loss once Remove returns. A missing path is not an error.
+func Remove(path string) error {
+	if err := os.Remove(path); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	return syncDir(filepath.Dir(path))
 }

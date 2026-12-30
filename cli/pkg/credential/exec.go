@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/shalb/kube-dc/cli/internal/auth"
@@ -141,6 +142,12 @@ func (p *Provider) LoadAndRefreshVerified(ctx context.Context, server, realm str
 	})
 }
 
+// RetryableError: the sign-in was not renewed now and may be later. It says
+// nothing about the sign-in itself.
+type RetryableError struct{ error }
+
+func (e *RetryableError) Unwrap() error { return e.error }
+
 // expiredLoadedHook runs after an expired access token was loaded and before
 // the lock is taken. Tests use it to hold several processes at exactly that
 // point, so that they are certain to contend.
@@ -152,16 +159,48 @@ func (p *Provider) loadAndRefresh(server, realm string) (*config.Credentials, er
 	})
 }
 
+// readRecord returns the snapshot kubectl's request selects and, when it is
+// desktop-shared (config.CredentialsManager.Shared), the state recorded for it.
+// A desktop-shared record is read through a strict manager: a store that is not
+// restricted to the account is refused. Any other record is read as it always
+// was, whatever filesystem it is on, and has no state.
+func (p *Provider) readRecord(server, realm string) (snap *config.Snapshot, state *config.SessionState, shared bool, err error) {
+	snap, err = p.credMgr.SnapshotForRealm(server, realm)
+	if err != nil || !p.credMgr.Shared(snap.Creds) {
+		return snap, nil, false, err
+	}
+	strict := p.credMgr.Strict()
+	snap, state, err = strict.SnapshotAndState(func() (*config.Snapshot, error) {
+		return strict.SnapshotForRealm(server, realm)
+	})
+	return snap, state, true, err
+}
+
 func (p *Provider) loadAndRefreshWith(server, realm string, exactIdentity bool, refresh func(*config.Credentials) (*auth.TokenResponse, error)) (*config.Credentials, error) {
 	matches := func(creds *config.Credentials) bool {
 		return !exactIdentity || creds.Server == server && creds.Realm == realm
 	}
-	creds, err := p.credMgr.LoadForRealm(server, realm)
-	if err != nil || !matches(creds) {
-		return nil, notLoggedInErr(server, realm)
+	// usable sorts one look at the store: the record to hand out as it is,
+	// or an error that ends the run, or neither (it must be renewed).
+	usable := func(snap *config.Snapshot, state *config.SessionState, err error) (*config.Credentials, error) {
+		var unsafe *config.UnsafeStoreError
+		switch {
+		case errors.As(err, &unsafe), errors.Is(err, config.ErrSnapshotChanging):
+			return nil, err
+		case err != nil, !matches(snap.Creds):
+			return nil, notLoggedInErr(server, realm)
+		case state != nil && state.State == config.StateEnded:
+			// The provider already refused this exact sign-in. Its access
+			// token is not used again, and no request is made for it.
+			return nil, sessionEndedErr(server, snap.Creds.Realm)
+		case state == nil && snap.Creds.IsAccessTokenValid():
+			return snap.Creds, nil
+		}
+		return nil, nil
 	}
-	if creds.IsAccessTokenValid() {
-		return creds, nil
+	snap, state, shared, err := p.readRecord(server, realm)
+	if creds, err := usable(snap, state, err); creds != nil || err != nil {
+		return creds, err
 	}
 
 	// The access token has expired. kubectl starts this plugin once per
@@ -173,10 +212,10 @@ func (p *Provider) loadAndRefreshWith(server, realm string, exactIdentity bool, 
 	// processes would report an expired session that is in fact alive.
 	//
 	// On a filesystem that cannot lock at all the refresh goes ahead unlocked,
-	// as it did before the lock existed. When the lock exists but another
-	// process still holds it after the wait, this process does not refresh:
-	// presenting the refresh token beside the holder is exactly what the lock
-	// is there to stop.
+	// as it did before the lock existed, except for a desktop-shared record.
+	// When the lock exists but another process still holds it after the wait,
+	// this process does not refresh: presenting the refresh token beside the
+	// holder is exactly what the lock is there to stop.
 	expiredLoadedHook()
 	// Look again under the identity that was loaded, not the one that was
 	// asked for. A context written before contexts named a realm asks for
@@ -184,66 +223,129 @@ func (p *Provider) loadAndRefreshWith(server, realm string, exactIdentity bool, 
 	// the realm stored inside it; reloading by that realm is what finds the
 	// refresh another process just saved there.
 	pinned := realm
-	if creds.Realm != "" {
-		pinned = creds.Realm
+	if snap.Creds.Realm != "" {
+		pinned = snap.Creds.Realm
 	}
-	release, lockErr := p.credMgr.Lock(creds)
+	locker := p.credMgr
+	if shared {
+		locker = locker.Strict()
+	}
+	lockFile := locker.LockFile(snap.Creds)
+	release, lockErr := locker.Lock(snap.Creds)
 	if lockErr == nil {
 		defer release()
 	}
-	if lockErr == nil || errors.Is(lockErr, config.ErrLockBusy) {
-		creds, err = p.credMgr.LoadForRealm(server, pinned)
-		if err != nil || !matches(creds) {
-			// Logged out while we waited.
-			return nil, notLoggedInErr(server, realm)
-		}
-		if creds.IsAccessTokenValid() {
-			return creds, nil
+	// Again after the wait: the record can have been renewed, replaced,
+	// removed or shared meanwhile. Where nothing can lock, an ordinary record
+	// is refreshed as it was read, as before.
+	if lockErr == nil || errors.Is(lockErr, config.ErrLockBusy) || p.credMgr.Shared(snap.Creds) {
+		snap, state, shared, err = p.readRecord(server, pinned)
+		if creds, err := usable(snap, state, err); creds != nil || err != nil {
+			return creds, err
 		}
 	}
 	if errors.Is(lockErr, config.ErrLockBusy) {
-		return nil, fmt.Errorf("another kube-dc process is still refreshing this session and has not finished. Try again; if a kube-dc or kubectl command is suspended, resume or stop it first")
+		return nil, &RetryableError{errors.New("another kube-dc process is still refreshing this session and has not finished. Try again; if a kube-dc or kubectl command is suspended, resume or stop it first")}
 	}
+	mgr := p.credMgr
+	if shared {
+		// Nothing renews a desktop-shared record without its own lock: a
+		// second renewal could end the grant the desktop is using.
+		if lockErr != nil {
+			return nil, fmt.Errorf("cannot lock the stored session, so it was not refreshed: %w", lockErr)
+		}
+		mgr = mgr.Strict()
+		if mgr.LockFile(snap.Creds) != lockFile {
+			return nil, fmt.Errorf("the stored session changed while it was being refreshed. Try again")
+		}
+	}
+	creds := snap.Creds
+	inDoubt := state != nil // a renewal of this snapshot did not record its outcome
 
 	// Always try to refresh - let Keycloak be the source of truth for token validity
 	if creds.RefreshToken == "" {
 		return nil, fmt.Errorf("session expired (no refresh token). Run: %s", reloginCmd(server, creds.Realm))
 	}
+	// While a shared record's access token is still unexpired, a request whose
+	// outcome is lost (a crash, a failed write) would leave it in doubt: the
+	// provider may end or rotate the grant. Record that before the request,
+	// so that nothing uses the token again before a renewal settles it.
+	wrotePending := false
+	if shared && !inDoubt && time.Now().Before(creds.AccessTokenExpiry) {
+		if err := mgr.RecordSessionState(snap, config.StatePending); err != nil {
+			return nil, fmt.Errorf("could not record the session's refresh state, so it was not refreshed: %w", err)
+		}
+		inDoubt, wrotePending = true, true
+	}
+	// unusable ends a run whose answer is not stored: the grant may have
+	// rotated, so a shared snapshot stays in doubt.
+	unusable := func(err error) (*config.Credentials, error) {
+		if shared && !inDoubt {
+			_ = mgr.RecordSessionState(snap, config.StatePending)
+		}
+		return nil, err
+	}
 	usedRefreshToken := creds.RefreshToken
 	newTokens, err := refresh(creds)
 	if err != nil {
+		// Nothing reached the provider: the pending state this run wrote
+		// is withdrawn, so a still-valid bearer is not left in doubt.
+		var te *auth.TokenError
+		if wrotePending && errors.As(err, &te) && !te.Sent {
+			if cerr := mgr.ClearSessionState(snap); cerr != nil {
+				return nil, fmt.Errorf("the session was not refreshed (nothing was sent), and its refresh record could not be removed (%v). Try again", cerr)
+			}
+		}
+		if auth.IsInvalidGrant(err) {
+			if shared {
+				// When this write fails, the next run asks the provider
+				// again and is refused again.
+				_ = mgr.RecordSessionState(snap, config.StateEnded)
+			}
+			return nil, sessionEndedErr(server, creds.Realm)
+		}
+		if auth.IsRetryable(err) {
+			return nil, &RetryableError{fmt.Errorf("could not renew the session (%w). Try again", err)}
+		}
 		return nil, fmt.Errorf("session expired. Run: %s", reloginCmd(server, creds.Realm))
 	}
 
-	// Parse the new access token to get expiry and user info
-	claims, err := jwt.ParseToken(newTokens.AccessToken)
+	updated, err := applyTokens(creds, newTokens)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse token: %w", err)
+		return unusable(err)
 	}
-
-	// Update cached credentials
-	creds.AccessToken = newTokens.AccessToken
-	creds.RefreshToken = newTokens.RefreshToken
-	creds.AccessTokenExpiry = claims.ExpiryTime()
-	// For offline tokens, RefreshExpiresIn is 0 which means "never expires"
-	// We set a reasonable default of 30 days (standard for CLI tools)
-	if newTokens.RefreshExpiresIn <= 0 {
-		creds.RefreshTokenExpiry = time.Now().Add(30 * 24 * time.Hour)
-	} else {
-		creds.RefreshTokenExpiry = time.Now().Add(time.Duration(newTokens.RefreshExpiresIn) * time.Second)
+	// The answer must be an access token, which Keycloak marks "typ": "Bearer":
+	// a refresh or ID token in its place, or a token that does not say what it
+	// is, is not stored and never handed to kubectl.
+	after, err := jwt.ParseToken(updated.AccessToken)
+	if err != nil || !strings.EqualFold(after.Type, "Bearer") {
+		return unusable(fmt.Errorf("the sign-in service returned something other than an access token; it was not stored. Try again"))
 	}
-	if newTokens.IDToken != "" {
-		creds.IDToken = newTokens.IDToken
+	// A refresh renews the same account's sign-in. An answer for another
+	// subject is not stored over it.
+	if before, err := jwt.ParseToken(creds.AccessToken); err == nil && before.Subject != "" && after.Subject != before.Subject {
+		return unusable(fmt.Errorf("the sign-in service returned a token for another account; it was not stored. Run: %s", reloginCmd(server, creds.Realm)))
 	}
-
-	// Update user info from new token
-	creds.User.Email = claims.Email
-	creds.User.Org = claims.Org
-	creds.User.Groups = claims.Groups
-	creds.User.Namespaces = claims.Namespaces
-
-	current, saved, err := p.credMgr.SaveRefreshed(creds, usedRefreshToken)
+	// A renewal that ends with an expired token has nothing to hand out.
+	if !time.Now().Before(updated.AccessTokenExpiry) {
+		return unusable(fmt.Errorf("the sign-in service returned an access token that has already expired. Try again"))
+	}
+	// The new revision of a shared record and the one it replaces are recorded
+	// as in doubt before the new one can appear on disk (see SaveGuarded).
+	var guard func(string) error
+	if shared {
+		guard = func(candidate string) error {
+			return mgr.RecordSessionState(snap, config.StatePending, candidate)
+		}
+	}
+	current, saved, err := mgr.SaveRefreshed(updated, usedRefreshToken, guard)
 	switch {
+	case err != nil && shared:
+		// The provider may have rotated the refresh token: a token that was
+		// not stored is not handed out, or the next run would present a
+		// refresh token the provider already retired while this one
+		// reported success (DT1.32).
+		return nil, fmt.Errorf("the session was renewed but could not be stored, so it was not used (%v). Check that ~/.kube-dc/credentials can be written, then try again", err)
 	case err != nil:
 		// Warn but don't fail - we still have a valid token in memory. The
 		// warning goes to stderr: kubectl parses this plugin's stdout as the
@@ -259,8 +361,58 @@ func (p *Provider) loadAndRefreshWith(server, realm string, exactIdentity bool, 
 			return current, nil
 		}
 		return nil, fmt.Errorf("the stored session changed while it was being refreshed. Try again")
+	case shared:
+		// The renewal settled the snapshot it started from, and the new
+		// revision is committed.
+		if err := mgr.ClearSessionState(snap); err != nil {
+			return nil, fmt.Errorf("the session was renewed and stored, but its renewal record could not be removed (%v). Try again", err)
+		}
 	}
-	return creds, nil
+	// The commit took time: a token that expired meanwhile is not handed
+	// out (the committed refresh token is kept for the next run).
+	if !time.Now().Before(updated.AccessTokenExpiry) {
+		return nil, fmt.Errorf("the renewed access token expired while it was being stored. Try again")
+	}
+	return updated, nil
+}
+
+// applyTokens returns a copy of creds updated with a refresh's answer. A
+// provider that keeps the refresh token (it omits refresh_token from the
+// answer) keeps the current one; a refresh never changes the login
+// generation.
+func applyTokens(creds *config.Credentials, newTokens *auth.TokenResponse) (*config.Credentials, error) {
+	claims, err := jwt.ParseToken(newTokens.AccessToken)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse token: %w", err)
+	}
+	updated := *creds
+	updated.User.Groups = append([]string(nil), creds.User.Groups...)
+	updated.User.Namespaces = append([]string(nil), creds.User.Namespaces...)
+	updated.AccessToken = newTokens.AccessToken
+	if newTokens.RefreshToken != "" {
+		updated.RefreshToken = newTokens.RefreshToken
+	}
+	updated.AccessTokenExpiry = claims.ExpiryTime()
+	// For offline tokens, RefreshExpiresIn is 0 which means "never expires"
+	// We set a reasonable default of 30 days (standard for CLI tools)
+	if newTokens.RefreshExpiresIn <= 0 {
+		updated.RefreshTokenExpiry = time.Now().Add(30 * 24 * time.Hour)
+	} else {
+		updated.RefreshTokenExpiry = time.Now().Add(time.Duration(newTokens.RefreshExpiresIn) * time.Second)
+	}
+	if newTokens.IDToken != "" {
+		updated.IDToken = newTokens.IDToken
+	}
+	updated.User.Email = claims.Email
+	updated.User.Org = claims.Org
+	updated.User.Groups = claims.Groups
+	updated.User.Namespaces = claims.Namespaces
+	return &updated, nil
+}
+
+// sessionEndedErr: the provider refused the stored refresh token.
+func sessionEndedErr(server, realm string) error {
+	return fmt.Errorf("session ended (the sign-in service no longer accepts it). Run: %s", reloginCmd(server, realm))
 }
 
 func (p *Provider) getCredential(server, realm string) (*ExecCredential, error) {

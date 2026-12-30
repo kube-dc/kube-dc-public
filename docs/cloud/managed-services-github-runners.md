@@ -47,19 +47,29 @@ The pool does not supply a Kubernetes or application credential to jobs.
   | 1 vCPU / 2 GiB | 3.2 vCPU / 6.25 GiB | 3 vCPU / 6 GiB | 6 vCPU / 8 GiB | 2 |
   | 500m CPU / 1 GiB | 2.2 vCPU / 4.25 GiB | 2 vCPU / 4 GiB | 5 vCPU / 6 GiB | 2 |
 
+  The Organization limits include room for earlier BuildKit versions.
+  Check your pool's applied revision with support if a build runs out
+  of memory. The BuildKit sidecar has its own limit, independent of the
+  worker size. A template with matching BuildKit requests and limits
+  provides 500m CPU and 1 GiB of memory for the builder.
+
   Other workloads and idle runner pools also use Organization headroom. If
   there is not enough room, the service is rejected before placement with
   `OrganizationQuotaExceeded`. Reduce worker size or ask Kube-DC support to
   review your quota. A later workload can still consume free quota before a
   worker starts; in that case, the pool reports **Capacity unavailable**.
 
-- Creation also checks whether a recently observed Linux amd64 node can fit
-  one worker, its builder, and listener headroom. A default 1 vCPU / 2 GiB
-  Buildx pool needs at least 1.7 vCPU / 3.25 GiB free on one eligible node;
-  a 500m CPU / 1 GiB pool needs 1.2 vCPU / 2.25 GiB. Free resources spread
-  across several nodes do not satisfy this check. Idle pools keep capacity
-  holds until deletion releases their reservation. This admission check does
-  not guarantee future scheduling or simultaneous replacement workers.
+- All plans use on-demand workers. Idle pools still count toward quota.
+  They reserve no worker slots on nodes. A listener uses resources between
+  jobs. An assigned worker counts until it finishes. If no eligible node has
+  room, the worker waits and the job stays queued on GitHub.
+
+- Creation and increases in worker size check that one eligible Linux amd64
+  Kata node can fit a worker, its builder and listener headroom. Allow
+  1.7 vCPU / 3.25 GiB for a default 1 vCPU / 2 GiB Buildx worker, or
+  1.2 vCPU / 2.25 GiB for a 500m CPU / 1 GiB Buildx worker, plus the
+  sandbox runtime overhead. Free resources spread across nodes cannot
+  satisfy this check. Passing the check does not guarantee a future slot.
 
 ## Create a pool in the console
 
@@ -304,9 +314,10 @@ reported target, or temporarily route the workflow to another runner you control
 | Repository was made public | The controller pauses the pool until the repository is private and verification succeeds. After **Ready** returns, cancel and rerun jobs submitted while it was public; automatic replay of those queued jobs is not qualified. |
 | Runner admission qualification is unavailable | Keep the pool and its workflow target. Contact Kube-DC support with the Project, pool name, and sanitized event. The provider must restore its verified topology and serving policies before new jobs can start; replacing the GitHub token will not fix this condition. |
 | Job remains queued | Match `runs-on` to **Connect**, check **Ready**, available worker slots, and starting-worker events. GitHub owns the actual queue. |
-| Service reports **Capacity unavailable** | A worker pod could not start. Check both project and organization CPU/memory quota against the pool's Settings reservation. While the quota stays exhausted, the platform tries the worker again about every 10 minutes, so freeing quota is enough: a job still queued in GitHub then starts. If the status says the worker could not be retried automatically, reduce worker size or ask Kube-DC support to review available capacity, then rerun the GitHub job. |
+| **Waiting for capacity** shows a count | The scheduler couldn't place these workers. **Overview → Facts** and **Metrics** show how many starting workers are waiting and the longest observed wait. Check Project events for scheduling constraints. Try a smaller worker, reduce concurrent jobs, or run the jobs later. A dash means no fresh count is available. |
+| Service reports **Capacity unavailable** with a quota error | A worker pod could not start. Check both project and organization CPU/memory quota against the pool's Settings reservation. While the quota stays exhausted, the platform tries the worker again about every 10 minutes, so freeing quota is enough: a job still queued in GitHub then starts. If the status says the worker could not be retried automatically, reduce worker size or ask Kube-DC support to review available capacity, then rerun the GitHub job. |
 | Service is **Rejected** with `OrganizationQuotaExceeded` | The Organization cannot reserve the active and replacement workers for this pool. Reduce worker size, free capacity held by another pool, or ask Kube-DC support to review quota; then retry creation. |
-| Service is **Pending** with `NoQualifiedDataPlane` and insufficient physical node headroom | No eligible node currently fits the worker, builder and listener footprint. More aggregate quota alone does not resolve this. Choose a smaller worker when creating a replacement pool, or ask Kube-DC support to review node capacity and idle reservations. Keep the OpenBao source until the old pool finishes normal deletion. |
+| Service is **Pending** with `NoQualifiedDataPlane` and insufficient physical node headroom | No eligible node currently fits the worker, builder and listener footprint. More aggregate quota alone does not resolve this. Choose a smaller worker when creating a replacement pool, or ask Kube-DC support to review sandbox node capacity and scheduling events. Keep the OpenBao source until the old pool finishes normal deletion. |
 | Buildx fails to start | Check project and organization quota, builder image pull, and temporary disk; compare the Settings reservation with the available limits. |
 | `docker build` or Compose fails | Use `docker buildx build --push` for a Dockerfile, or choose a different runtime for Compose/services. |
 | Service reports `WorkerEvicted` or `WorkerExecutionFailed` | Check project **Events** and the GitHub job. The workspace limit is 2 GiB and the shared process/thread limit is 4,096. If the interrupted job remains running at GitHub, cancel it there before retrying. The service reports the failure while ARC completes registration cleanup. |

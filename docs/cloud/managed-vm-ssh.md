@@ -1,7 +1,8 @@
 # Use managed SSH on a VM
 
-Use managed SSH to open a named Linux session in the Kube-DC console or connect
-with an approved SSH credential. On Kube-DC Cloud and self-hosted installations,
+Use managed SSH to open a named session on a Linux or
+[Windows VM](#windows-vms) in the Kube-DC console, or connect with an approved
+SSH credential. On Kube-DC Cloud and self-hosted installations,
 availability depends on your Organization and Project. For an existing VM,
 open **Access** and check for **Managed SSH enabled**.
 
@@ -104,6 +105,17 @@ class. After expanding, check whether your guest operating system needs to
 grow its partition or filesystem to use the new capacity. Review the root
 disk and data removal before deleting the VM.
 
+## Check or defer an agent update
+
+On installations that enable updates, Kube-DC can update the managed SSH agent inside your VM. This covers systems with DEB or RPM packages, not Alpine, Gentoo, or Windows. It runs the approved package installer as root. An older guest might first need a one-time installation through the QEMU guest agent. Your OS updates stay under your control. Leave the platform's managed SSH configuration in place.
+
+1. To check the agent and package versions, run `/usr/lib/kube-dc/vm-ssh-guest version --json` inside the VM. Older agents might lack package details.
+2. To defer a pending update, ask a Project administrator with permission to edit the VM to set the annotation `kube-dc.com/ssh-guest-updates` to `hold` on the **VirtualMachine**. An update already in progress can finish.
+3. Check **Connect** for a reported hold deadline and **Events** for security notices. A hold lasts up to 30 days from the first deferral. A security update can shorten that period to 24 hours after notice. The earlier deadline applies. Replacing the package or toggling the annotation doesn't restart the clock.
+4. To allow offers again, remove the annotation. After the update, check the package version and open a fresh named session.
+
+The updater doesn't need the shared Project key. If the VM also accepts that key, removing a person's managed SSH grant leaves the shared login available. Before choosing managed SSH only, verify that another administrator can recover access.
+
 ## Snapshot the root disk
 
 You can take a snapshot of a managed VM's root disk, for example before a
@@ -153,12 +165,42 @@ The ephemeral boot disk loses its changes when KubeVirt replaces the VM
 instance. Use the persistent creation flow for a workload that needs a
 root disk across restarts. [Standard VM creation](creating-vm.md)
 
+## Windows VMs
+
+Managed SSH works on a Windows VM that you create from an **Approved managed
+snapshot**. Follow
+[Create a managed VM with a persistent disk](#create-a-managed-vm-with-a-persistent-disk)
+and choose a Windows image. Some things differ from Linux:
+
+- **The Project SSH key stays on.** Kube-DC sets Windows up through the image's
+  own account, `kube-dc`, so you can't clear **Also allow the Project SSH key**.
+- **Memory.** The VM needs at least 8 GiB.
+- **Your account.** Its name starts with `kdc-vm-`. The first sign-in takes a few
+  seconds longer because Windows creates the profile. The shell is PowerShell. A
+  **VM administrator** is a member of `Administrators`, and the session has full
+  administrator rights. A **VM user** has an ordinary account.
+- **Remote desktop.** Named accounts have no password that you could use. Sign in
+  to the desktop as `kube-dc` with the password from **Reveal guest credentials**.
+  [Remote desktop and SSH on Windows](connecting-vm.md#windows-vms-rdp-and-ssh)
+- **Existing VMs.** **Enable Managed SSH** is for Linux VMs. Windows VMs are not
+  offered as ephemeral VMs either.
+
+Windows locks an account after repeated wrong passwords, and a locked account can't
+use its SSH key. Kube-DC lifts the lock within about ten seconds. If someone keeps
+trying passwords, sign-in can still fail. Allow remote desktop (port 3389) and file
+sharing (port 445) only from addresses that need them.
+
+Don't use managed SSH on a VM that you want to make a domain controller. The
+accounts of a controller belong to the whole domain, so Kube-DC stops managed
+sign-in there. The account `kube-dc` keeps working. After the restart it can
+take some minutes before the controller accepts its SSH key.
+
 ## Open a browser terminal
 
 1. Sign in with your Organization account and select the VM's Project.
 2. Open the running VM and select **Connect**.
-3. Click **Open SSH terminal**. Run `id -un` and compare the result with the
-   Linux username shown under **Browser SSH**.
+3. Click **Open SSH terminal**. Run `id -un`, or `whoami` on Windows, and compare
+   the result with the username shown under **Browser SSH**.
 
 The terminal stays open while you use it and stay signed in. It closes after
 30 minutes without typing, with a warning two minutes before, and after 12
@@ -229,7 +271,8 @@ For an existing VM, start with the `get-access` action.
 2. Set `request.action` to `create` and supply `name`, `image`, `cpu`,
    `memoryGi`, `diskGi`, and a new lowercase UUID v4 `operationId` inside
    `request`. Use the approved `image` alias and at least the image minimum
-   for `diskGi`.
+   for `diskGi`. For a Windows image, also pass the image's `cloudUser` as
+   `projectKeyUser` and at least 8 for `memoryGi`.
 3. While `phase` is `pending` or `enrolling`, wait briefly and repeat the
    identical request with the same `operationId`. Continue when `phase` is
    `managed`. Keep the returned `vmUID` when available. If the request is

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"math/big"
 	"time"
+
+	"github.com/shalb/kube-dc/cli/internal/bootstrap/ports"
 )
 
 // OpenBao 2.6's bao CLI calls an authenticated generate-root endpoint.
@@ -165,7 +167,18 @@ func (c *Client) legacyRootRequest(ctx context.Context, pod, method, path string
 		attempts = 3
 	}
 	for attempt := 0; attempt < attempts; attempt++ {
-		out, err := c.k8s.PodExec(ctx, openbaoNamespace, pod, []string{"sh", "-c", script, "_", method, path}, body)
+		cmd := []string{"sh", "-c", script, "_", method, path}
+		var out []byte
+		var err error
+		// The in-process WebSocket can lose stdout on long stdin-bearing
+		// requests. Prefer the same-cluster kubectl transport for POST.
+		// Only a missing binary guarantees that no request was sent.
+		if method == "POST" {
+			out, err = c.k8s.PodExecViaKubectl(ctx, openbaoNamespace, pod, cmd, body)
+		}
+		if method != "POST" || errors.Is(err, ports.ErrKubectlNotFound) {
+			out, err = c.k8s.PodExec(ctx, openbaoNamespace, pod, cmd, body)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()

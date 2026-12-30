@@ -125,3 +125,19 @@ func assertNoTemps(t *testing.T, dir string) {
 		t.Errorf("temporary files left: %v", left)
 	}
 }
+
+func TestRemove(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state")
+	if err := os.WriteFile(path, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("not removed")
+	}
+	if err := Remove(path); err != nil {
+		t.Fatalf("removing a missing file: %v", err)
+	}
+}

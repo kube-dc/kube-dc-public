@@ -61,6 +61,7 @@ const sidebars: SidebarsConfig = {
         'private-ca-enterprise-install',
         'smtp-gmail-app-password',
         'keycloak-migration',
+        'keycloak-admin-api-scope',
       ],
     },
     {

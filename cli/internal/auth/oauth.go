@@ -4,16 +4,16 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/browser"
@@ -27,7 +27,30 @@ type OAuthConfig struct {
 	RedirectURI string
 	CACert      string // PEM-encoded CA certificate
 	Insecure    bool   // Skip TLS verification
+
+	// Program is set for a login that a program started and pinned (kube-dc
+	// session login). A login from a terminal leaves it nil.
+	Program *ProgramLogin
 }
+
+// ProgramLogin is what differs in a browser login started by a program. Nothing
+// is printed; the provider's metadata must be readable and name the issuer
+// before the browser opens; the callback must always name the issuer; and a
+// browser that cannot be started ends the login, since nobody reads the URL.
+type ProgramLogin struct {
+	// AuthorizeExchange is called when the callback was accepted, as the last
+	// step before the code is sent to the token endpoint. An error ends the
+	// login with nothing sent.
+	AuthorizeExchange func(ctx context.Context, cfg OAuthConfig) error
+	// OpenBrowser replaces the system's browser in tests.
+	OpenBrowser func(url string) error
+}
+
+// IssuerError means that the identity provider, or a response in its name, is
+// not the issuer the login was started for.
+type IssuerError struct{ msg string }
+
+func (e *IssuerError) Error() string { return e.msg }
 
 // TokenResponse represents the OAuth token response from Keycloak
 type TokenResponse struct {
@@ -40,6 +63,11 @@ type TokenResponse struct {
 	Scope            string `json:"scope"`
 }
 
+// LoginScopes are the scopes every kube-dc login asks for, in the browser and
+// the device-code flow: an offline refresh token for kubectl, and the profile
+// and e-mail claims the console shows (DT1.32).
+const LoginScopes = "openid offline_access profile email"
+
 // OAuthFlow handles the browser-based OAuth authentication flow
 type OAuthFlow struct {
 	config       *OAuthConfig
@@ -48,19 +76,84 @@ type OAuthFlow struct {
 	server       *http.Server
 	resultCh     chan *TokenResponse
 	errCh        chan error
+
+	// issuer is the issuer this attempt is pinned to, derived from the
+	// configured Keycloak URL and realm.
+	issuer string
+	// requireIss: the callback must carry the authorization response's
+	// "iss" parameter (RFC 9207). True unless the provider's metadata, read
+	// over the attempt's TLS policy, says it does not send one.
+	requireIss bool
+
+	// mu guards consumed. The first request to the callback path ends the
+	// attempt, whatever it carries: a later one, a replay of the same
+	// response included, never reaches the token endpoint.
+	mu       sync.Mutex
+	consumed bool
+
+	// ctx is the context of Login, which bounds the code exchange.
+	ctx context.Context
+
+	// openBrowser opens the authorization URL. Tests replace it.
+	openBrowser func(string) error
 }
 
 // NewOAuthFlow creates a new OAuth flow handler
 func NewOAuthFlow(config *OAuthConfig) *OAuthFlow {
-	return &OAuthFlow{
-		config:   config,
-		resultCh: make(chan *TokenResponse, 1),
-		errCh:    make(chan error, 1),
+	f := &OAuthFlow{
+		config:      config,
+		resultCh:    make(chan *TokenResponse, 1),
+		errCh:       make(chan error, 1),
+		openBrowser: browser.OpenURL,
+	}
+	if config.Program != nil && config.Program.OpenBrowser != nil {
+		f.openBrowser = config.Program.OpenBrowser
+	}
+	return f
+}
+
+// Issuer is the issuer of a Keycloak realm: <Keycloak URL>/realms/<realm>.
+func Issuer(keycloakURL, realm string) string {
+	return strings.TrimRight(keycloakURL, "/") + "/realms/" + realm
+}
+
+// fail ends the attempt with err. Only the first outcome counts; a send never
+// blocks a callback handler.
+func (f *OAuthFlow) fail(err error) {
+	select {
+	case f.errCh <- err:
+	default:
 	}
 }
 
 // Login performs the browser-based OAuth login flow
 func (f *OAuthFlow) Login(ctx context.Context) (*TokenResponse, error) {
+	// Pin the attempt to its issuer before anything is opened. The
+	// provider's metadata says whether its authorization responses carry
+	// "iss"; when it cannot be read, "iss" is required, which a provider that
+	// sends it (Keycloak does) satisfies.
+	// The attempt's context: it ends when Login returns, whatever the
+	// reason, and with it any code exchange still running.
+	ctx, cancelAttempt := context.WithCancel(ctx)
+	defer cancelAttempt()
+	f.ctx = ctx
+	f.issuer = Issuer(f.config.KeycloakURL, f.config.Realm)
+	f.requireIss = true
+	mdClient := f.getHTTPClient()
+	md, mdErr := FetchProviderMetadata(ctx, mdClient, f.config.KeycloakURL, f.config.Realm)
+	mdClient.CloseIdleConnections()
+	if err := ctx.Err(); err != nil {
+		return nil, err // stopped while the metadata was read: no browser
+	}
+	if mdErr == nil {
+		if md.Issuer != f.issuer {
+			return nil, &IssuerError{fmt.Sprintf("the identity provider names issuer %q, not %q; the login was stopped before the browser opened", md.Issuer, f.issuer)}
+		}
+		f.requireIss = md.IssParameterSupported || f.config.Program != nil
+	} else if f.config.Program != nil {
+		return nil, fmt.Errorf("the sign-in service's metadata could not be read, so no browser was opened: %w", mdErr)
+	}
+
 	// Generate PKCE code verifier and challenge
 	f.codeVerifier = generateCodeVerifier()
 	codeChallenge := generateCodeChallenge(f.codeVerifier)
@@ -81,7 +174,31 @@ func (f *OAuthFlow) Login(ctx context.Context) (*TokenResponse, error) {
 
 	go func() {
 		if err := f.server.Serve(listener); err != nil && err != http.ErrServerClosed {
-			f.errCh <- fmt.Errorf("callback server error: %w", err)
+			f.fail(fmt.Errorf("callback server error: %w", err))
+		}
+	}()
+	// After a success the callback page is written before the result is
+	// handed over: the browser gets a moment to receive it before the server
+	// goes away. Otherwise the listener closes at once.
+	// A refused sign-in's page is also written before the error is handed
+	// over; it gets a bounded graceful shutdown. A stopped or timed-out
+	// login closes the listener and its connections at once.
+	succeeded, handled := false, false
+	defer func() {
+		switch {
+		case succeeded:
+			go func() {
+				time.Sleep(time.Second)
+				_ = f.server.Shutdown(context.Background())
+			}()
+		case handled:
+			sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if f.server.Shutdown(sctx) != nil {
+				_ = f.server.Close()
+			}
+		default:
+			_ = f.server.Close()
 		}
 	}()
 
@@ -89,21 +206,33 @@ func (f *OAuthFlow) Login(ctx context.Context) (*TokenResponse, error) {
 	authURL := f.buildAuthorizationURL(codeChallenge)
 
 	// Open browser
-	fmt.Println("Opening browser for authentication...")
-	fmt.Printf("If browser doesn't open, visit: %s\n\n", authURL)
+	if f.config.Program != nil {
+		// Not waited for: the opener can stay for as long as the browser runs,
+		// and its failure counts only while no answer has come.
+		go func() {
+			if err := f.openBrowser(authURL); err != nil && !f.answered() {
+				f.fail(fmt.Errorf("the browser could not be opened"))
+			}
+		}()
+	} else {
+		fmt.Println("Opening browser for authentication...")
+		fmt.Printf("If browser doesn't open, visit: %s\n\n", authURL)
 
-	if err := browser.OpenURL(authURL); err != nil {
-		fmt.Printf("Failed to open browser: %v\n", err)
-		fmt.Printf("Please open this URL manually: %s\n", authURL)
+		if err := f.openBrowser(authURL); err != nil {
+			fmt.Printf("Failed to open browser: %v\n", err)
+			fmt.Printf("Please open this URL manually: %s\n", authURL)
+		}
+
+		fmt.Println("Waiting for authentication...")
 	}
-
-	fmt.Println("Waiting for authentication...")
 
 	// Wait for result or timeout
 	select {
 	case token := <-f.resultCh:
+		succeeded = true
 		return token, nil
 	case err := <-f.errCh:
+		handled = true
 		return nil, err
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -112,36 +241,88 @@ func (f *OAuthFlow) Login(ctx context.Context) (*TokenResponse, error) {
 	}
 }
 
+// answered reports whether the attempt has its callback.
+func (f *OAuthFlow) answered() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.consumed
+}
+
 func (f *OAuthFlow) handleCallback(w http.ResponseWriter, r *http.Request) {
-	// Verify state
-	state := r.URL.Query().Get("state")
-	if state != f.state {
-		f.errCh <- fmt.Errorf("state mismatch")
-		writeErrorPage(w, http.StatusBadRequest, "State mismatch", "The OAuth state parameter did not match. This usually means the login flow was interrupted or replayed. Please retry from your terminal.")
+	// The query is parsed strictly: a malformed pair is not dropped, and each
+	// parameter the checks below rely on may appear once at most.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err == nil {
+		for _, name := range []string{"state", "iss", "code", "error", "error_description"} {
+			if len(query[name]) > 1 {
+				err = fmt.Errorf("parameter %s repeated", name)
+			}
+		}
+	}
+	if err != nil {
+		writeErrorPage(w, http.StatusBadRequest, "Malformed sign-in response", "The sign-in response could not be read.")
 		return
 	}
+	// A request without this attempt's state is not its answer: it is
+	// refused and the attempt keeps waiting, so an unrelated local request
+	// cannot end the login.
+	state := query.Get("state")
+	if f.state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(f.state)) != 1 {
+		writeErrorPage(w, http.StatusBadRequest, "State mismatch", "The OAuth state parameter did not match this sign-in. If you started a sign-in, retry from your terminal.")
+		return
+	}
+	// The answer is used once: a replay of it, or anything after it, never
+	// reaches the token endpoint.
+	f.mu.Lock()
+	if f.consumed || f.ctx.Err() != nil {
+		f.mu.Unlock()
+		writeErrorPage(w, http.StatusBadRequest, "Sign-in already finished", "This sign-in attempt has already ended. Retry from your terminal.")
+		return
+	}
+	f.consumed = true
+	f.mu.Unlock()
 
-	// Check for error
-	if errParam := r.URL.Query().Get("error"); errParam != "" {
-		errDesc := r.URL.Query().Get("error_description")
-		f.errCh <- fmt.Errorf("oauth error: %s - %s", errParam, errDesc)
-		writeErrorPage(w, http.StatusBadRequest, "Authentication error", errDesc)
+	// The authorization response's issuer (RFC 9207), checked before an error
+	// or a code is acted on: a response from another provider is not this
+	// attempt's.
+	if iss, ok := query["iss"]; ok || f.requireIss {
+		if !ok || iss[0] != f.issuer {
+			writeErrorPage(w, http.StatusBadRequest, "Wrong identity provider", "The sign-in response did not come from the identity provider this login started with. Please retry from your terminal.")
+			f.fail(&IssuerError{"the sign-in response did not come from issuer " + f.issuer})
+			return
+		}
+	}
+
+	// Check for error. Only a known OAuth error code is shown; the
+	// description is the provider's free text and is not repeated.
+	if errParam := query.Get("error"); errParam != "" {
+		writeErrorPage(w, http.StatusBadRequest, "Authentication error", "The identity provider refused the sign-in ("+safeCode(errParam)+").")
+		f.fail(fmt.Errorf("the identity provider refused the sign-in (%s)", safeCode(errParam)))
 		return
 	}
 
 	// Get authorization code
-	code := r.URL.Query().Get("code")
+	code := query.Get("code")
 	if code == "" {
-		f.errCh <- fmt.Errorf("no authorization code received")
 		writeErrorPage(w, http.StatusBadRequest, "No authorization code", "Keycloak did not return an authorization code. Please retry from your terminal.")
+		f.fail(fmt.Errorf("no authorization code received"))
 		return
 	}
 
-	// Exchange code for tokens
-	token, err := f.exchangeCode(code)
+	if p := f.config.Program; p != nil && p.AuthorizeExchange != nil {
+		if err := p.AuthorizeExchange(f.ctx, *f.config); err != nil {
+			writeErrorPage(w, http.StatusForbidden, "Sign-in stopped", "This sign-in was stopped before it was completed. Nothing was stored.")
+			f.fail(err)
+			return
+		}
+	}
+
+	// Exchange code for tokens, within the attempt: when the login ends
+	// (its timeout included), the exchange is cancelled.
+	token, err := f.exchangeCode(f.ctx, code)
 	if err != nil {
-		f.errCh <- fmt.Errorf("token exchange failed: %w", err)
 		writeErrorPage(w, http.StatusInternalServerError, "Token exchange failed", err.Error())
+		f.fail(fmt.Errorf("token exchange failed: %w", err))
 		return
 	}
 
@@ -152,13 +333,10 @@ func (f *OAuthFlow) handleCallback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprint(w, successPageHTML)
 
-	f.resultCh <- token
-
-	// Shutdown server
-	go func() {
-		time.Sleep(time.Second)
-		f.server.Shutdown(context.Background())
-	}()
+	select {
+	case f.resultCh <- token:
+	default:
+	}
 }
 
 func (f *OAuthFlow) buildAuthorizationURL(codeChallenge string) string {
@@ -166,7 +344,7 @@ func (f *OAuthFlow) buildAuthorizationURL(codeChallenge string) string {
 		"client_id":             {f.config.ClientID},
 		"redirect_uri":          {f.config.RedirectURI},
 		"response_type":         {"code"},
-		"scope":                 {"openid offline_access"},
+		"scope":                 {LoginScopes},
 		"state":                 {f.state},
 		"code_challenge":        {codeChallenge},
 		"code_challenge_method": {"S256"},
@@ -176,9 +354,8 @@ func (f *OAuthFlow) buildAuthorizationURL(codeChallenge string) string {
 		f.config.KeycloakURL, f.config.Realm, params.Encode())
 }
 
-func (f *OAuthFlow) exchangeCode(code string) (*TokenResponse, error) {
-	tokenURL := fmt.Sprintf("%s/realms/%s/protocol/openid-connect/token",
-		f.config.KeycloakURL, f.config.Realm)
+func (f *OAuthFlow) exchangeCode(ctx context.Context, code string) (*TokenResponse, error) {
+	tokenURL := Issuer(f.config.KeycloakURL, f.config.Realm) + "/protocol/openid-connect/token"
 
 	data := url.Values{
 		"grant_type":    {"authorization_code"},
@@ -189,27 +366,10 @@ func (f *OAuthFlow) exchangeCode(code string) (*TokenResponse, error) {
 	}
 
 	client := f.getHTTPClient()
-	resp, err := client.Post(tokenURL, "application/x-www-form-urlencoded", strings.NewReader(data.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("token exchange failed: %s", string(body))
-	}
-
-	var token TokenResponse
-	if err := json.Unmarshal(body, &token); err != nil {
-		return nil, err
-	}
-
-	return &token, nil
+	defer client.CloseIdleConnections()
+	// postToken never follows a redirect: the code and its verifier go to
+	// the pinned token endpoint or nowhere.
+	return postToken(ctx, client, tokenURL, data)
 }
 
 // getHTTPClient returns an HTTP client configured with CA cert or insecure mode
@@ -237,34 +397,67 @@ func CreateHTTPClient(caCert string, insecure bool) *http.Client {
 		tlsConfig.InsecureSkipVerify = true
 	}
 
+	transport := &http.Transport{
+		TLSClientConfig: tlsConfig,
+	}
+	if DialContext != nil {
+		transport.DialContext = DialContext
+	}
 	return &http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: tlsConfig,
-		},
-		Timeout: 30 * time.Second,
+		Transport: transport,
+		Timeout:   30 * time.Second,
 	}
 }
 
-// RefreshToken uses a refresh token to get new access tokens
+// DialContext, when set, replaces the dialer of every client CreateHTTPClient
+// builds. Only tests set it, to reach a stub provider under a real host name.
+var DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// RefreshToken uses a refresh token to get new access tokens. It never
+// follows a redirect of the request, and its errors are *TokenError values
+// that quote no part of the response.
 func RefreshToken(keycloakURL, realm, clientID, refreshToken, caCert string, insecure bool) (*TokenResponse, error) {
 	tokenURL := fmt.Sprintf("%s/realms/%s/protocol/openid-connect/token", keycloakURL, realm)
-	return refreshWithClient(context.Background(), CreateHTTPClient(caCert, insecure), tokenURL, clientID, refreshToken)
+	client := CreateHTTPClient(caCert, insecure)
+	defer client.CloseIdleConnections()
+	return refreshWithClient(context.Background(), client, tokenURL, clientID, refreshToken)
 }
 
 // RefreshTokenVerified refreshes the session over verified HTTPS without following redirects.
 func RefreshTokenVerified(ctx context.Context, keycloakURL, realm, clientID, refreshToken, caCert string) (*TokenResponse, error) {
+	tokenURL, err := VerifiedTokenURL(keycloakURL, realm)
+	if err != nil {
+		return nil, err
+	}
+	client := CreateHTTPClient(caCert, false)
+	defer client.CloseIdleConnections()
+	return refreshWithClient(ctx, client, tokenURL, clientID, refreshToken)
+}
+
+// VerifiedTokenURL is the token endpoint of a realm on an HTTPS Keycloak URL
+// with no user, query or fragment. It refuses anything else.
+func VerifiedTokenURL(keycloakURL, realm string) (string, error) {
 	idp, err := url.Parse(keycloakURL)
 	if err != nil || idp.Scheme != "https" || idp.Hostname() == "" || idp.User != nil ||
 		idp.Opaque != "" || idp.RawQuery != "" || idp.ForceQuery || idp.Fragment != "" {
-		return nil, fmt.Errorf("the session's identity provider must use a verified HTTPS endpoint")
+		return "", fmt.Errorf("the session's identity provider must use a verified HTTPS endpoint")
 	}
-	if realm == "" || realm == "." || realm == ".." || url.PathEscape(realm) != realm || strings.ContainsAny(realm, "/\\") {
-		return nil, fmt.Errorf("the session's identity provider realm is invalid")
+	if !ValidRealm(realm) {
+		return "", fmt.Errorf("the session's identity provider realm is invalid")
 	}
-	tokenURL := idp.JoinPath("realms", realm, "protocol", "openid-connect", "token").String()
-	client := CreateHTTPClient(caCert, false)
-	defer client.CloseIdleConnections()
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return idp.JoinPath("realms", realm, "protocol", "openid-connect", "token").String(), nil
+}
+
+// ValidRealm reports whether realm can be used as one path segment of a
+// Keycloak URL unchanged.
+func ValidRealm(realm string) bool {
+	return realm != "" && realm != "." && realm != ".." && url.PathEscape(realm) == realm && !strings.ContainsAny(realm, "/\\")
+}
+
+// RefreshWithClient sends a refresh_token grant with client, which the caller
+// has configured for the approved TLS policy. Like every token request here it
+// never follows a redirect.
+func RefreshWithClient(ctx context.Context, client *http.Client, tokenURL, clientID, refreshToken string) (*TokenResponse, error) {
 	return refreshWithClient(ctx, client, tokenURL, clientID, refreshToken)
 }
 
@@ -274,33 +467,7 @@ func refreshWithClient(ctx context.Context, client *http.Client, tokenURL, clien
 		"client_id":     {clientID},
 		"refresh_token": {refreshToken},
 	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(data.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("token refresh failed: %s", string(body))
-	}
-
-	var token TokenResponse
-	if err := json.Unmarshal(body, &token); err != nil {
-		return nil, err
-	}
-
-	return &token, nil
+	return postToken(ctx, client, tokenURL, data)
 }
 
 // generateCodeVerifier generates a random PKCE code verifier

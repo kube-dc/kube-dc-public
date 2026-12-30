@@ -230,8 +230,11 @@ cluster that previously disabled it.
    `cluster-config.env`, for example:
 
    ```bash
-   KEYCLOAK_FEATURES=preview,organization,cimd
+   KEYCLOAK_FEATURES=organization,cimd
    ```
+
+   Do not add `preview`. It turns on Keycloak's legacy token exchange, with
+   which anyone who holds an access token can get a refresh token.
 
    Keycloak restarts one time.
 

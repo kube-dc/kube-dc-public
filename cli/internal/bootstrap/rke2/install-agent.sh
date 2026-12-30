@@ -3,24 +3,30 @@
 # RKE2 Agent Installation Script
 # Joins a worker node to existing RKE2 cluster
 #
+# Run by 'kube-dc bootstrap install --join-server', which first stages the
+# verified RKE2 installer and archive this script installs from
+# (KDC_RKE2_INSTALLER).
+#
 # Usage:
 #   ./install-agent.sh <token> <server-ip> [node-ip]
 #
 # Arguments:
-#   token      - Node token from first server (/var/lib/rancher/rke2/server/node-token)
+#   token      - Join token for workers (/var/lib/rancher/rke2/server/agent-token on a control-plane node)
 #   server-ip  - Control plane server IP
 #   node-ip    - (Optional) This node's IP for internal traffic
 #
 # Environment variables (optional):
-#   RKE2_VERSION  - RKE2 version (default: v1.36.7+rke2r1)
+#   RKE2_VERSION  - RKE2 version (default: v1.36.8+rke2r1)
 #   NODE_NAME     - Node name (default: hostname)
 #   CP_PORT       - Control plane port (default: 9345)
 #
 
 set -euo pipefail
 
-# The guided engine stages immutable installer and archive bytes in a root-owned
-# directory. Verify them before config, resolver, sysctl, trust or service writes.
+# The kube-dc CLI stages the reviewed RKE2 installer and the release archive in
+# a root-owned directory, both checked against pinned SHA-256 values. Verify them
+# again before config, sysctl, trust or service writes. This script downloads no
+# installer and no archive, and does not run without the staged ones.
 if [[ -n "${KDC_RKE2_INSTALLER:-}" ]]; then
     [[ "${KDC_RKE2_INSTALLER}" =~ ^/var/lib/kube-dc-rke2\.[A-Za-z0-9]+/install\.sh$ ]]
     [[ "${KDC_RKE2_INSTALLER_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]
@@ -30,6 +36,9 @@ if [[ -n "${KDC_RKE2_INSTALLER:-}" ]]; then
     (cd "${INSTALL_RKE2_ARTIFACT_PATH}" && sha256sum --check --status "sha256sum-${KDC_ARCH}.txt")
     [[ "${RKE2_DNS_PUBLIC_FALLBACK:-false}" != true ]]
     export INSTALL_RKE2_METHOD=tar
+else
+    echo "[ERROR] No verified RKE2 installer is staged (KDC_RKE2_INSTALLER). Run this script with 'kube-dc bootstrap install --join-server': the CLI stages the installer and the RKE2 archive and checks their SHA-256 first." >&2
+    exit 1
 fi
 
 # Colors for output
@@ -57,9 +66,16 @@ fi
 
 # Configuration
 SERVER_TOKEN="$1"
+# @<file>: the token is on the first line of a root-only file, which keeps it out
+# of the sudo log. The script deletes the file.
+if [[ "${SERVER_TOKEN}" == @* ]]; then
+    TOKEN_FILE="${SERVER_TOKEN#@}"
+    IFS= read -r SERVER_TOKEN < "${TOKEN_FILE}" && [[ -n "${SERVER_TOKEN}" ]] || { log_error "${TOKEN_FILE} must hold the join token."; exit 1; }
+    rm -f "${TOKEN_FILE}"
+fi
 CP_HOST="$2"
 CP_PORT="${CP_PORT:-9345}"
-RKE2_VERSION="${RKE2_VERSION:-v1.36.7+rke2r1}"
+RKE2_VERSION="${RKE2_VERSION:-v1.36.8+rke2r1}"
 NODE_NAME="${NODE_NAME:-$(hostname)}"
 NODE_IP="${3:-$(hostname -I | awk '{print $1}')}"
 
@@ -312,53 +328,49 @@ if [[ $EUID -ne 0 ]]; then
     exit 1
 fi
 
-# Ensure DNS resolution works.
-#
-# Probed with `getent hosts`, which is glibc and therefore always present. This
-# used to run `host get.rke2.io` — a binary from bind9-host/dnsutils that minimal
-# Ubuntu cloud images do NOT ship. On such a host the probe failed with
-# "command not found", which was read as "DNS is broken", and the fallback below
-# then disabled systemd-resolved and replaced /etc/resolv.conf with public
-# resolvers. On a corporate network that breaks every internal name AND sends
-# every subsequent query to a third party — from a node whose DNS was fine.
-if [[ -z "${KDC_RKE2_INSTALLER:-}" ]] && ! getent hosts get.rke2.io >/dev/null 2>&1; then
-    # DEFAULT: do NOT touch the resolver. On a corporate or air-gapped network,
-    # silently replacing /etc/resolv.conf with public DNS breaks every internal
-    # name and leaks queries to a third party — from a node whose DNS was a
-    # deliberate choice. Fail clearly and let the operator fix DNS (or use an
-    # RKE2 mirror / local artifact). The public-DNS rewrite is OPT-IN only.
-    if [[ "${RKE2_DNS_PUBLIC_FALLBACK:-false}" != "true" ]]; then
-        log_error "Cannot resolve get.rke2.io from this node."
-        log_error "kube-dc does not rewrite this node's resolver by default. Fix DNS so"
-        log_error "this node can resolve get.rke2.io (point it at a resolver with egress,"
-        log_error "or configure an RKE2 mirror / local artifact), then re-run. The platform"
-        log_error "later needs to resolve your OWN domain from here, so a working resolver"
-        log_error "matters beyond the install."
-        log_error "To force a public-DNS fallback (8.8.8.8/1.1.1.1) anyway, re-run with"
-        log_error "RKE2_DNS_PUBLIC_FALLBACK=true — do NOT do this on a corporate/air-gapped host."
-        exit 1
+# A verified RKE2 archive is staged on every installation. It says nothing
+# about OS packages. Use the host's configured repositories only when needed.
+ensure_firewall_tools() {
+    local cmd
+    local -a packages=()
+    local ip_package=iproute2
+    if ! command -v apt-get >/dev/null; then
+        ip_package=iproute
     fi
-    log_warn "RKE2_DNS_PUBLIC_FALLBACK=true — replacing this node's resolver with public DNS."
-    log_warn "This REPLACES /etc/resolv.conf. If this node is supposed to use an internal"
-    log_warn "DNS server, stop and fix DNS instead."
-    # Preserve whatever was there so the change is reversible.
-    if [[ -e /etc/resolv.conf && ! -e /etc/resolv.conf.pre-kube-dc ]]; then
-        cp -a /etc/resolv.conf /etc/resolv.conf.pre-kube-dc 2>/dev/null || true
-        log_warn "Previous resolver saved to /etc/resolv.conf.pre-kube-dc"
+    command -v nft >/dev/null || packages+=(nftables)
+    command -v python3 >/dev/null || packages+=(python3)
+    command -v ip >/dev/null || packages+=("$ip_package")
+    command -v nsenter >/dev/null || packages+=(util-linux)
+    if (( ${#packages[@]} )); then
+        if command -v apt-get >/dev/null; then
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
+        elif command -v dnf >/dev/null; then
+            dnf install -y "${packages[@]}"
+        else
+            echo "Missing firewall prerequisites: ${packages[*]}. Supply them in the host image." >&2
+            exit 1
+        fi
     fi
-    if systemctl is-active systemd-resolved >/dev/null 2>&1; then
-        log_warn "Disabling systemd-resolved..."
-        systemctl stop systemd-resolved
-        systemctl disable systemd-resolved
-        rm -f /etc/resolv.conf
-    fi
-    echo -e "nameserver 8.8.8.8\nnameserver 1.1.1.1" > /etc/resolv.conf
-    if ! getent hosts get.rke2.io >/dev/null 2>&1; then
-        log_error "Still cannot resolve get.rke2.io after the DNS fallback."
-        log_error "This node has no working DNS or no egress. Fix that first —"
-        log_error "every later phase (image pulls, ACME, your own domain) needs it."
-        exit 1
-    fi
+    for cmd in nft python3 ip nsenter systemd-run; do
+        command -v "$cmd" >/dev/null || { echo "Missing firewall prerequisite: $cmd" >&2; exit 1; }
+    done
+}
+
+# Reconfiguring an installed host must not opt in an older site or
+# replace the existing peer lists with a single-node first-boot policy.
+keep_host_policies=false
+if [[ "${KDC_KEEP_HOST_POLICIES:-}" == true || -s /var/lib/rancher/rke2/agent/kubelet.kubeconfig ]] ||
+   systemctl is-active --quiet rke2-agent.service; then
+    keep_host_policies=true
+fi
+KDC_FIREWALL_NODES="${KDC_OVN_GUARD_NODES:-$NODE_IP${CP_HOST:+,$CP_HOST}}"
+if [[ -z "${HOST_FIREWALL_MODE:-}" && -z "${KDC_OVN_GUARD_NODES:-}" ]]; then
+    # A stand-alone join has no Fleet settings or complete setup plan.
+    HOST_FIREWALL_MODE=disabled
+fi
+if [[ "$keep_host_policies" == false && "${HOST_FIREWALL_MODE:-enforce}" != disabled ]]; then
+    ensure_firewall_tools
 fi
 
 # Create config directory
@@ -380,6 +392,16 @@ net.ipv4.ip_local_port_range = 1024 65535
 net.ipv4.tcp_max_syn_backlog = 8192
 vm.max_map_count = 262144
 SYSCTL_EOF
+# Envoy Gateway's proxy listens on ports 19000-19003 of the host. An outgoing
+# connection can take one of them, and the proxy cannot start (2026-12-27:
+# kube-apiserver's connection to etcd held 19000). Keep what is reserved already:
+# the key holds one list, and a write replaces it.
+KDC_RESERVED="$(cat /proc/sys/net/ipv4/ip_local_reserved_ports)"
+case ",${KDC_RESERVED}," in
+    *,19000-19003,*) ;;
+    *) KDC_RESERVED="${KDC_RESERVED:+${KDC_RESERVED},}19000-19003" ;;
+esac
+echo "net.ipv4.ip_local_reserved_ports = ${KDC_RESERVED}" >> /etc/sysctl.d/99-kube-dc.conf
 # Ubuntu 26.04 sets kernel.apparmor_restrict_unprivileged_unconfined=1
 # (/usr/lib/sysctl.d/10-apparmor.conf). runc's switch into containerd's
 # AppArmor profile is then stacked (cri-containerd.apparmor.d//&unconfined),
@@ -478,6 +500,10 @@ EOF
     log_info "Embedded registry mirror participation enabled (mirror scope: ${REGISTRY_MIRROR_SCOPE})"
 fi
 
+# config.yaml holds the join token.
+touch "${RANCHER_DIR}/config.yaml"
+chmod 0600 "${RANCHER_DIR}/config.yaml"
+
 # Generate config.yaml
 # Memory reservation + eviction protects kubelet/containerd from kernel OOM
 # under sudden pressure. See bootstrap/rke2/install-server.sh + the
@@ -499,14 +525,23 @@ EOF
 log_info "Config written to ${RANCHER_DIR}/config.yaml"
 
 # Install RKE2 as agent
+if [[ "$keep_host_policies" == false && "${HOST_FIREWALL_MODE:-enforce}" != disabled ]]; then
+    python3 -I - install --mode "${HOST_FIREWALL_MODE:-enforce}" --local "$NODE_IP" \
+      --nodes "$KDC_FIREWALL_NODES" --trusted "${HOST_FIREWALL_TRUSTED_CIDRS-auto}" \
+      --pods "${POD_CIDR:-10.100.0.0/16}" --join "${JOIN_CIDR:-172.30.0.0/22}" \
+      --tcp "${HOST_FIREWALL_PUBLIC_TCP:-}" --udp "${HOST_FIREWALL_PUBLIC_UDP:-}" \
+      --ssh "${HOST_FIREWALL_SSH_CIDRS:-}" --api "${HOST_FIREWALL_API_CIDRS:-}" \
+      --confirm "${HOST_FIREWALL_CONFIRM_PUBLIC:-no}" <<'KDC_HOST_FIREWALL_EOF'
+raise SystemExit("use the compiled firewall installer")
+KDC_HOST_FIREWALL_EOF
+fi
+
 log_info "Installing RKE2 agent ${RKE2_VERSION}..."
 export INSTALL_RKE2_VERSION="${RKE2_VERSION}"
 export INSTALL_RKE2_TYPE="agent"
-if [[ -n "${KDC_RKE2_INSTALLER:-}" ]]; then
-    sh "${KDC_RKE2_INSTALLER}"
-else
-    curl -sfL https://get.rke2.io | sh -
-fi
+# The installer and the archive were verified at the top of this script. With
+# INSTALL_RKE2_ARTIFACT_PATH the installer unpacks that archive and downloads nothing.
+sh "${KDC_RKE2_INSTALLER}"
 
 # Enable and start service
 log_info "Enabling rke2-agent service..."

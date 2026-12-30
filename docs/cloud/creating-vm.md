@@ -60,8 +60,8 @@ If your Project offers managed SSH for Ubuntu, the form selects **Enable
 managed SSH** and fixes the source to **Approved managed snapshot**.
 Clearing **Also allow the Project SSH key** keeps managed SSH enabled.
 Clearing **Enable managed SSH** switches to the regular image sources
-where available. A prepared Gentoo snapshot can appear without that
-checkbox because managed SSH requires a separate approved image.
+where available. For Gentoo, look for the approved managed image in your
+Project. The regular Gentoo snapshot uses the Project key.
 
 1. Enter a unique **VM name** using lowercase letters, numbers, and hyphens.
 2. Select the operating system. For named accounts, follow
@@ -442,6 +442,8 @@ To create a Windows VM in the console, follow [Create a VM in the console](#crea
 4. Click **Graphical console**. The Windows lock screen appears.
 
 The console restores the root disk from a project snapshot. The Windows golden image includes VirtIO drivers, the QEMU guest agent, SSH, and RDP. The platform applies the UEFI, TPM, and Hyper-V settings defined in the OS catalog.
+
+The image is Microsoft's 90-day evaluation of Windows 11 Enterprise. The period starts with the first boot, which needs Internet access. This edition cannot take a product key; see [Troubleshooting](tutorials/virtual-machines/windows-vm-quickstart.md#troubleshooting) in the Windows tutorial.
 
 :::tip Storage quota
 Your project needs enough free storage quota for the snapshot's restore size. For example, a 75 GiB snapshot requires at least 75 GiB of quota for the root disk.

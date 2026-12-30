@@ -16,7 +16,14 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
+// journeyStaging is the root-only directory in which the fake host receives
+// the pinned RKE2 installer and archive checksum before each install.
+const journeyStaging = "/var/lib/kube-dc-rke2.journey1"
+
 type journeySSH struct {
+	tokenSent bool
+	staged    map[string]int
+	verified  map[string]bool
 	*hostSSHStub
 	mu     sync.Mutex
 	active map[string]bool
@@ -102,19 +109,44 @@ func (s *journeySSH) Run(ctx context.Context, host ports.SSHHost, cmd string) ([
 		}
 		return []byte("inactive"), nil
 	}
-	script := "bash /tmp/kube-dc-rke2-install-agent.sh"
-	if name == "server-1" {
-		script = "bash /tmp/kube-dc-rke2-install-server.sh"
+	// Read what `sudo -n bash -o pipefail -c '<script>'` executes.
+	if inner, ok := strings.CutPrefix(cmd, "sudo -n bash -o pipefail -c '"); ok {
+		cmd = strings.ReplaceAll(strings.TrimSuffix(inner, "'"), `'\''`, "'")
 	}
-	if strings.Contains(cmd, script) {
-		if name == "worker-1" && !strings.Contains(cmd, "'fixture-join-secret' '192.0.2.10' '192.0.2.20'") {
+	script := "bash " + journeyStaging + "/install-agent.sh"
+	if name == "server-1" {
+		script = "bash " + journeyStaging + "/install-server.sh"
+	}
+	switch {
+	case cmd == "uname -m":
+		return []byte("x86_64\n"), nil
+	case strings.HasPrefix(cmd, "getent hosts "):
+		return nil, nil
+	case strings.HasPrefix(cmd, "sudo -n mktemp -d /var/lib/kube-dc-rke2."):
+		return []byte(journeyStaging + "\n"), nil
+	case cmd == "sudo -n rm -rf -- '"+journeyStaging+"'":
+		s.staged[name], s.verified[name] = 0, false
+		return nil, nil
+	case strings.Contains(cmd, "curl --fail") && strings.Contains(cmd, "sha256sum --check --status 'sha256sum-amd64.txt'"):
+		// The node downloads the archive and checks it and the installer.
+		if s.staged[name] != 2 {
+			return nil, fmt.Errorf("artifacts checked before they were staged")
+		}
+		s.verified[name] = true
+		s.events = append(s.events, "verify:"+name)
+		return nil, nil
+	case strings.Contains(cmd, script):
+		if !s.verified[name] || !strings.Contains(cmd, "sha256sum --check --status; exec env ") || !strings.Contains(cmd, "KDC_RKE2_INSTALLER='"+journeyStaging+"/install.sh'") {
+			return nil, fmt.Errorf("installer ran without verified RKE2 artifacts")
+		}
+		if name == "worker-1" && (!s.tokenSent || !strings.Contains(cmd, "'@/run/kube-dc-rke2-join' '192.0.2.10' '192.0.2.20'")) {
 			return nil, fmt.Errorf("worker join used the wrong credentials or addresses")
 		}
 		s.active[name] = true
 		s.events = append(s.events, "install:"+name)
 		return []byte("installed"), nil
 	}
-	return nil, fmt.Errorf("unexpected legacy command")
+	return nil, fmt.Errorf("unexpected host command")
 }
 
 func (s *journeySSH) Put(ctx context.Context, host ports.SSHHost, path string, body []byte, mode uint32) error {
@@ -122,16 +154,30 @@ func (s *journeySSH) Put(ctx context.Context, host ports.SSHHost, path string, b
 		return err
 	}
 	name, err := s.hostName(host)
-	wantPath := "/tmp/kube-dc-rke2-install-agent.sh"
-	if name == "server-1" {
-		wantPath = "/tmp/kube-dc-rke2-install-server.sh"
+	if err == nil && path == "/run/kube-dc-rke2-join" {
+		if name != "worker-1" || mode != 0o600 || string(body) != "fixture-join-secret\n" {
+			return fmt.Errorf("unsafe join token write")
+		}
+		s.mu.Lock()
+		s.tokenSent = true
+		s.mu.Unlock()
+		return nil
 	}
-	if err != nil || len(body) == 0 || mode != 0o755 || path != wantPath {
-		return fmt.Errorf("unsafe installer write")
+	wantPath := journeyStaging + "/install-agent.sh"
+	if name == "server-1" {
+		wantPath = journeyStaging + "/install-server.sh"
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil && len(body) != 0 && mode == 0o600 && (path == journeyStaging+"/install.sh" || path == journeyStaging+"/sha256sum-amd64.txt") {
+		s.staged[name]++
+		return nil
+	}
+	// The embedded script is pushed only after the node verified the artifacts.
+	if err != nil || len(body) == 0 || mode != 0o755 || path != wantPath || !s.verified[name] {
+		return fmt.Errorf("unsafe installer write")
+	}
 	s.events = append(s.events, "put:"+name)
-	s.mu.Unlock()
 	return nil
 }
 
@@ -153,7 +199,7 @@ func (s *journeySSH) Fetch(ctx context.Context, host ports.SSHHost, path string)
 		return nil, fmt.Errorf("first server is not active")
 	}
 	switch path {
-	case "/var/lib/rancher/rke2/server/node-token":
+	case "/var/lib/rancher/rke2/server/agent-token":
 		return []byte("fixture-join-secret\n"), nil
 	case "/etc/rancher/rke2/rke2.yaml":
 		return s.config, nil
@@ -174,7 +220,7 @@ func TestRunHostPhaseWithRKE2AdapterAndPrivateHandoff(t *testing.T) {
 	worker := c.Spec.Hosts[1]
 	base.answers["worker-1"] = hostAnswers(strings.Repeat("b", 32), worker.ManagementAddress, "inactive")
 	base.answers["worker-1"][freeSpaceCommand] = base.answers["server-1"][freeSpaceCommand]
-	ssh := &journeySSH{hostSSHStub: base.hostSSHStub, active: make(map[string]bool),
+	ssh := &journeySSH{hostSSHStub: base.hostSSHStub, active: make(map[string]bool), staged: make(map[string]int), verified: make(map[string]bool),
 		pins: map[string]string{"server-1": c.Spec.Hosts[0].HostKeySHA256, "worker-1": worker.HostKeySHA256}}
 	remote := childConfig(t, c)
 	remote.Clusters["default"] = remote.Clusters[c.Spec.Name]
@@ -216,7 +262,7 @@ func TestRunHostPhaseWithRKE2AdapterAndPrivateHandoff(t *testing.T) {
 	if err != nil || result.State != "complete" || !reflect.DeepEqual(result.Completed, []string{"rke2-first-server", "rke2-join-worker-1", "fetch-kubeconfig"}) {
 		t.Fatalf("guarded RKE2 journey failed: %+v, %v", result, err)
 	}
-	if !reflect.DeepEqual(ssh.events, []string{"put:server-1", "install:server-1", "put:worker-1", "install:worker-1"}) {
+	if !reflect.DeepEqual(ssh.events, []string{"verify:server-1", "put:server-1", "install:server-1", "verify:worker-1", "put:worker-1", "install:worker-1"}) {
 		t.Fatalf("host writes did not follow the reviewed order: %v", ssh.events)
 	}
 	info, err := os.Stat(path)

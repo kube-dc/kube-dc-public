@@ -42,6 +42,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv(refreshHelperEnv) != "" {
 		os.Exit(runRefreshHelper())
 	}
+	if os.Getenv(sessionHelperEnv) != "" {
+		os.Exit(runSessionHelper())
+	}
 	os.Exit(m.Run())
 }
 
@@ -212,6 +215,7 @@ func testAccessToken(serial int, expiry time.Time) string {
 	}
 	return enc(map[string]any{"alg": "none"}) + "." + enc(map[string]any{
 		"jti":        fmt.Sprintf("access-%d", serial),
+		"typ":        "Bearer", // what Keycloak sets on an access token
 		"exp":        expiry.Unix(),
 		"iat":        time.Now().Unix(),
 		"email":      "dev@example.test",

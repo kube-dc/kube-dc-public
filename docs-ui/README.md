@@ -7,7 +7,7 @@ operator-facing Platform Docs, and the capability-focused Platform Datasheet.
 
 ## Prerequisites
 
-- Node.js version 20.0 or above
+- Node.js version 20.19.0 or above
 - npm (comes with Node.js)
 
 ## Installation
@@ -95,7 +95,7 @@ environment. The same workflow can be started manually from GitHub Actions.
 GitHub Pages serves the artifact at `docs.kube-dc.com` using the CNAME in
 `docs-ui/static/CNAME`. The Dagger `docs-check` function performs the
 non-publishing governance, dependency, type, and build checks in an isolated
-Node.js 20 container.
+Node.js 24 container.
 
 Do not use `npm run deploy` for normal releases. That Docusaurus command
 writes the legacy `gh-pages` branch and bypasses the reviewed Pages workflow.

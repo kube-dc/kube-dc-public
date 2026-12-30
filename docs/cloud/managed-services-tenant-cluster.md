@@ -225,7 +225,7 @@ After placement, these `Ready` reasons report the cluster's state:
 | `DataPlaneRevoking` | The cluster is being opted out. New operations wait; the message gives the deadline |
 | `DataPlaneRetired` | The cluster no longer serves managed services. The service is retained in the cluster or gone with it |
 
-`BackupReady=False` with reason `BackupStoreUnreachable` means the cluster cannot reach the object store, so backups stop until the path is restored.
+`BackupReady=False` with reason `BackupStoreUnreachable` means the cluster cannot reach the object store, so backups stop until the path is restored. The service can still report `Ready=True` while it accepts connections.
 
 ## Connect an application in the cluster
 

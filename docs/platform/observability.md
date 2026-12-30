@@ -103,6 +103,14 @@ chart value is `manager.grafanaTenantMode`. The modes are:
   organization. The Organization-wide Grafana organization is for Organization
   administrators.
 
+In both modes every customer is a Grafana Editor, Organization administrators
+included. Nobody outside the platform team may be a Grafana Admin: an Admin can
+add a datasource that names another tenant. The controller demotes older customer
+Admins, service accounts and invitations. It also deletes datasources they made
+that set `X-Scope-OrgID` or point inside the cluster. It demotes every Admin
+service account in a customer's Grafana organization, so keep your own automation
+in the main organization.
+
 Choose `project` when the Projects of one Organization belong to different end
 customers, such as in a reseller or partner offering. To choose it when you
 install, pass `--set GRAFANA_TENANT_MODE=project` to `kube-dc bootstrap init`.

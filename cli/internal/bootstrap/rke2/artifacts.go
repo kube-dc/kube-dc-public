@@ -16,8 +16,9 @@ import (
 	"github.com/shalb/kube-dc/cli/internal/bootstrap/ports"
 )
 
-// ArtifactSet pins the bytes used by the guided host engine. Legacy callers
-// retain their existing acquisition path when this explicit input is absent.
+// ArtifactSet pins the installer and archive bytes of one install. The guided
+// host engine builds it from a release record. Callers that pass none get the
+// pins of ArchiveSource (pins.go): there is no unpinned path.
 type ArtifactSet struct {
 	ArchiveSize     int64  `json:"archiveSize"`
 	Version         string `json:"version"`
@@ -26,6 +27,12 @@ type ArtifactSet struct {
 	InstallerSHA256 string `json:"installerSHA256"`
 	ArchiveURL      string `json:"archiveURL"`
 	ArchiveSHA256   string `json:"archiveSHA256"`
+
+	// Set only by ArchiveSource, never from a release record: the installer
+	// bytes embedded in the CLI (used in place of InstallerPath), and whether
+	// ArchiveSize is an upper bound because the operator's pin has no size.
+	installerBody      []byte
+	archiveSizeIsLimit bool
 }
 
 var artifactSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -49,23 +56,21 @@ func EmbeddedScriptHashes() map[string]string {
 	return out
 }
 
+func validArchiveURL(address string) bool {
+	u, err := url.Parse(address)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && !strings.ContainsAny(address, "\r\n")
+}
+
 func (a ArtifactSet) installer(version string) ([]byte, error) {
-	u, err := url.Parse(a.ArchiveURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(a.ArchiveURL, "\r\n") || !artifactSHA256.MatchString(a.InstallerSHA256) || !artifactSHA256.MatchString(a.ArchiveSHA256) || a.ArchiveSize < 1 || a.ArchiveSize > 4<<30 || a.Version != version || (a.Architecture != "amd64" && a.Architecture != "arm64") {
+	if !validArchiveURL(a.ArchiveURL) || !artifactSHA256.MatchString(a.InstallerSHA256) || !artifactSHA256.MatchString(a.ArchiveSHA256) || a.ArchiveSize < 1 || a.ArchiveSize > 4<<30 || a.Version != version || (a.Architecture != "amd64" && a.Architecture != "arm64") {
 		return nil, fmt.Errorf("invalid reviewed RKE2 artifacts")
 	}
-	info, err := os.Lstat(a.InstallerPath)
-	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 4<<20 {
-		return nil, fmt.Errorf("reviewed RKE2 installer is unavailable")
-	}
-	file, err := os.Open(a.InstallerPath)
-	if err != nil {
-		return nil, fmt.Errorf("open reviewed RKE2 installer")
-	}
-	defer file.Close()
-	body, err := io.ReadAll(io.LimitReader(file, (4<<20)+1))
-	if err != nil || len(body) > 4<<20 {
-		return nil, fmt.Errorf("read reviewed RKE2 installer")
+	body := a.installerBody
+	if body == nil {
+		var err error
+		if body, err = readInstaller(a.InstallerPath); err != nil {
+			return nil, err
+		}
 	}
 	hash := sha256.Sum256(body)
 	if hex.EncodeToString(hash[:]) != a.InstallerSHA256 {
@@ -75,6 +80,36 @@ func (a ArtifactSet) installer(version string) ([]byte, error) {
 		return nil, fmt.Errorf("reviewed RKE2 installation does not permit resolver replacement")
 	}
 	return body, nil
+}
+
+func readInstaller(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 4<<20 {
+		return nil, fmt.Errorf("reviewed RKE2 installer is unavailable")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open reviewed RKE2 installer")
+	}
+	defer file.Close()
+	body, err := io.ReadAll(io.LimitReader(file, (4<<20)+1))
+	if err != nil || len(body) > 4<<20 {
+		return nil, fmt.Errorf("read reviewed RKE2 installer")
+	}
+	return body, nil
+}
+
+// archiveHostUnresolved is what the transfer prints when curl could not resolve
+// the archive host or its proxy.
+const archiveHostUnresolved = "KDC_RKE2_ARCHIVE_HOST_UNRESOLVED"
+
+// stageFailure is the error of a failed transfer or check on the node. Its
+// message is the same for every cause; unresolved lets a caller that chose the
+// archive address (ArchiveSource) say that the node's DNS is the cause.
+type stageFailure struct{ unresolved bool }
+
+func (stageFailure) Error() string {
+	return "downloaded RKE2 bytes do not match reviewed artifacts or the host architecture"
 }
 
 // stageArtifacts verifies downloaded bytes before either embedded script
@@ -119,30 +154,39 @@ func stageArtifacts(ctx context.Context, ssh ports.SSHClient, host ports.SSHHost
 		}
 		curlCA = " --cacert " + shellQuote(dir+"/ca.pem")
 	}
-	transfer := "set -eu; umask 077; test \"$(uname -m)\" = " + shellQuote(map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[a.Architecture]) + "; curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 600 --max-filesize " + strconv.FormatInt(a.ArchiveSize, 10) + curlCA + " " + shellQuote(a.ArchiveURL) + " | head -c " + strconv.FormatInt(a.ArchiveSize+1, 10) + " > " + shellQuote(dir+"/"+archive) + "; test \"$(stat -c %s " + shellQuote(dir+"/"+archive) + ")\" = " + strconv.FormatInt(a.ArchiveSize, 10) + "; printf '%s  %s\\n' " + shellQuote(a.InstallerSHA256) + " " + shellQuote(installer) + " | sha256sum --check --status; cd " + shellQuote(dir) + "; sha256sum --check --status " + shellQuote("sha256sum-"+a.Architecture+".txt")
+	// The staged file is measured after the download and before its hash is
+	// trusted or anything unpacks it: exactly the pinned size, or at most the
+	// limit when the operator's pin is a hash without a size. curl alone is not
+	// enough, because before 8.4.0 --max-filesize ignores a response of unknown
+	// length, and head lets one byte more than the size through.
+	sizeTest := "="
+	if a.archiveSizeIsLimit {
+		sizeTest = "-le"
+	}
+	// curl exits 6 when the node cannot resolve the archive host and 5 when it
+	// cannot resolve its proxy. The download itself decides this, so a node that
+	// resolves names only through its proxy still installs.
+	download := "curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 600 --max-filesize " + strconv.FormatInt(a.ArchiveSize, 10) + curlCA + " " + shellQuote(a.ArchiveURL) + " | head -c " + strconv.FormatInt(a.ArchiveSize+1, 10) + " > " + shellQuote(dir+"/"+archive) + " || { case \"${PIPESTATUS[0]}\" in 5|6) echo " + archiveHostUnresolved + ";; esac; exit 1; }"
+	transfer := "set -eu; umask 077; test \"$(uname -m)\" = " + shellQuote(map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[a.Architecture]) + "; " + download + "; test \"$(stat -c %s " + shellQuote(dir+"/"+archive) + ")\" " + sizeTest + " " + strconv.FormatInt(a.ArchiveSize, 10) + "; printf '%s  %s\\n' " + shellQuote(a.InstallerSHA256) + " " + shellQuote(installer) + " | sha256sum --check --status; cd " + shellQuote(dir) + "; sha256sum --check --status " + shellQuote("sha256sum-"+a.Architecture+".txt")
 	command := "sudo -n bash -o pipefail -c " + shellQuote(transfer)
-	if _, err := ssh.Run(ctx, host, command); err != nil {
-		return fail(fmt.Errorf("downloaded RKE2 bytes do not match reviewed artifacts or the host architecture"))
+	if output, err := ssh.Run(ctx, host, command); err != nil {
+		return fail(stageFailure{unresolved: strings.Contains(string(output), archiveHostUnresolved)})
 	}
 	return map[string]string{"KDC_RKE2_INSTALLER": installer, "KDC_RKE2_INSTALLER_SHA256": a.InstallerSHA256, "INSTALL_RKE2_ARTIFACT_PATH": dir, "INSTALL_RKE2_METHOD": "tar", "RKE2_DNS_PUBLIC_FALLBACK": "false"}, cleanup, nil
 }
 
-func reviewedScriptCommand(env map[string]string, path string, body []byte, reviewed bool, args ...string) string {
+// reviewedScriptCommand checks the pushed embedded script against the bytes in
+// this binary and only then runs it.
+func reviewedScriptCommand(env map[string]string, path string, body []byte, args ...string) string {
 	command := remoteInstallCmd(env, path)
 	for _, arg := range args {
 		command += " " + shellQuote(arg)
-	}
-	if !reviewed {
-		return command
 	}
 	hash := sha256.Sum256(body)
 	check := "printf '%s  %s\\n' " + shellQuote(hex.EncodeToString(hash[:])) + " " + shellQuote(path) + " | sha256sum --check --status"
 	return "sudo -n bash -o pipefail -c " + shellQuote("set -eu; "+check+"; exec "+strings.TrimPrefix(command, "sudo -n "))
 }
-func reviewedAgentCommand(env map[string]string, path, token, host, ip string, reviewed bool) string {
-	if !reviewed {
-		return remoteAgentCmd(env, path, token, host, ip)
-	}
+func reviewedAgentCommand(env map[string]string, path, token, host, ip string) string {
 	command := remoteAgentCmd(env, path, token, host, ip)
 	hash := sha256.Sum256(installAgentScript)
 	check := "printf '%s  %s\\n' " + shellQuote(hex.EncodeToString(hash[:])) + " " + shellQuote(path) + " | sha256sum --check --status"

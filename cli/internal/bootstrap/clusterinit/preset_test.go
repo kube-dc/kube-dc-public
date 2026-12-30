@@ -1463,3 +1463,36 @@ func TestValidatePresetValues_AnchorAllowlists(t *testing.T) {
 		})
 	}
 }
+
+func TestPresetNetworkOverrides(t *testing.T) {
+	sets := map[string]string{"EXT_NET_INTERFACE": "ens1", "EXT_NET_VLAN_ID": "0", "POD_CIDR": "10.202.0.0/16", "SVC_CIDR": "10.203.0.0/16", "EXT_NET_CIDR": "100.78.1.0/24"}
+	env, err := EnvMapFor(PresetInternalOnly, sets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"POD_GATEWAY": "10.202.0.1", "K8S_SERVICE_IP": "10.203.0.1", "CLUSTER_DNS": "10.203.0.11", keyExtGateway: "100.78.1.1", keyExtExclude: "100.78.1.1", "EXT_NET_PREFIX": "24"} {
+		if env[key] != want {
+			t.Errorf("%s: got %q want %q", key, env[key], want)
+		}
+	}
+	if err := ValidatePresetValues(PresetInternalOnly, env); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{"POD_GATEWAY": "10.100.0.1", "K8S_SERVICE_IP": "10.101.0.1", "CLUSTER_DNS": "10.203.0.1", keyExtExclude: "100.65.0.1", "EXT_NET_PREFIX": "16"} {
+		sets[key] = value
+		env, err := EnvMapFor(PresetInternalOnly, sets)
+		if err != nil || env[key] != value {
+			t.Fatalf("explicit %s changed: %v", key, err)
+		}
+		if err := ValidatePresetValues(PresetInternalOnly, env); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s not refused: %v", key, err)
+		}
+		delete(sets, key)
+	}
+}
+
+func TestCustomNetworkRequiresCompleteInputs(t *testing.T) {
+	if _, err := EnvMapFor(PresetCustom, map[string]string{"POD_CIDR": "10.202.0.0/16"}); err == nil || !strings.Contains(err.Error(), "POD_GATEWAY") {
+		t.Fatalf("incomplete custom network: %v", err)
+	}
+}

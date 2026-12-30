@@ -24,6 +24,8 @@ import (
 	"github.com/shalb/kube-dc/cli/internal/config"
 	"github.com/shalb/kube-dc/cli/internal/jwt"
 	"github.com/shalb/kube-dc/cli/internal/kubeconfig"
+	"github.com/shalb/kube-dc/cli/internal/vpn/connect"
+	"github.com/shalb/kube-dc/cli/internal/vpn/service"
 	"github.com/shalb/kube-dc/cli/pkg/credential"
 	"github.com/spf13/cobra"
 )
@@ -46,6 +48,13 @@ func main() {
 	// it obvious. main() is the single place that knows about the doctor's exit
 	// codes, so it stays the printer and cobra stays quiet.
 	rootCmd.SilenceErrors = true
+
+	// kube-dc session trusts the system and the CA its caller approved, never
+	// roots named by the environment. Removed before anything, the automatic
+	// update included, can open a connection and load the system's roots.
+	if len(os.Args) > 1 && os.Args[1] == "session" {
+		scrubTrustOverrides()
+	}
 
 	// A newer release installs itself in the background (internal/selfupdate);
 	// finishUpdate reports it once the command is done.
@@ -85,6 +94,7 @@ It follows the same patterns as AWS CLI, GCloud, and other cloud provider CLIs:
 	rootCmd.AddCommand(nsCmd())
 	rootCmd.AddCommand(configCmd())
 	rootCmd.AddCommand(credentialCmd())
+	rootCmd.AddCommand(sessionCmd())
 	rootCmd.AddCommand(alertsCmd())
 	rootCmd.AddCommand(bootstrapCmd())
 	rootCmd.AddCommand(secretsCmd())
@@ -348,36 +358,19 @@ func runLogin(ctx context.Context, guard *loginGuard, domain, org, caCertFile st
 		return fmt.Errorf("failed to initialize credentials manager: %w", err)
 	}
 
-	// Calculate refresh token expiry
-	// For offline tokens, RefreshExpiresIn is 0 which means "never expires"
-	// We set a reasonable default of 30 days (standard for CLI tools like gcloud)
-	var refreshTokenExpiry time.Time
-	if tokenResponse.RefreshExpiresIn <= 0 {
-		// Offline token - set expiry to 30 days from now
-		refreshTokenExpiry = time.Now().Add(30 * 24 * time.Hour)
-	} else {
-		refreshTokenExpiry = time.Now().Add(time.Duration(tokenResponse.RefreshExpiresIn) * time.Second)
-	}
-
 	creds := &config.Credentials{
-		Server:             server,
-		KeycloakURL:        keycloakURL,
-		Realm:              org,
-		ClientID:           "kube-dc",
-		AccessToken:        tokenResponse.AccessToken,
-		RefreshToken:       tokenResponse.RefreshToken,
-		IDToken:            tokenResponse.IDToken,
-		AccessTokenExpiry:  claims.ExpiryTime(),
-		RefreshTokenExpiry: refreshTokenExpiry,
-		User: config.UserInfo{
-			Email:      claims.Email,
-			Org:        claims.Org,
-			Groups:     claims.Groups,
-			Namespaces: claims.Namespaces,
-		},
-		CACert:   caCertPEM,
-		Insecure: insecure,
+		Server:      server,
+		KeycloakURL: keycloakURL,
+		Realm:       org,
+		ClientID:    "kube-dc",
+		CACert:      caCertPEM,
+		Insecure:    insecure,
+		// A new login generation for every login, also one that reuses the
+		// provider session: what a session reader attached to the previous
+		// login sees as replaced.
+		Generation: config.NewGeneration(),
 	}
+	storeTokens(creds, tokenResponse, claims)
 
 	// Footgun guard: if $KUBECONFIG points at a non-default file, the
 	// new contexts land THERE — not in ~/.kube/config — and tools like
@@ -449,6 +442,27 @@ func runLogin(ctx context.Context, guard *loginGuard, domain, org, caCertFile st
 	return nil
 }
 
+// storeTokens puts what a login got from the provider into creds.
+func storeTokens(creds *config.Credentials, tokens *auth.TokenResponse, claims *jwt.Claims) {
+	// For offline tokens, RefreshExpiresIn is 0 which means "never expires"
+	// We set a reasonable default of 30 days (standard for CLI tools like gcloud)
+	refreshLife := 30 * 24 * time.Hour
+	if tokens.RefreshExpiresIn > 0 {
+		refreshLife = time.Duration(tokens.RefreshExpiresIn) * time.Second
+	}
+	creds.AccessToken = tokens.AccessToken
+	creds.RefreshToken = tokens.RefreshToken
+	creds.IDToken = tokens.IDToken
+	creds.AccessTokenExpiry = claims.ExpiryTime()
+	creds.RefreshTokenExpiry = time.Now().Add(refreshLife)
+	creds.User = config.UserInfo{
+		Email:      claims.Email,
+		Org:        claims.Org,
+		Groups:     claims.Groups,
+		Namespaces: claims.Namespaces,
+	}
+}
+
 // tenantContextParams keeps the security-sensitive relationship between a
 // Project context and its Organization realm in one testable place, with the
 // credential plugin command (--exec-command, "" for kube-dc through PATH).
@@ -473,30 +487,57 @@ func tenantContextParams(domain, org, server, namespace, caCertPEM string, insec
 }
 
 func logoutCmd() *cobra.Command {
-	var server string
+	var server, realm string
 	var all bool
 	var removeContexts bool
 
 	cmd := &cobra.Command{
 		Use:   "logout",
 		Short: "Remove cached credentials",
-		Long:  `Remove cached credentials and optionally remove kubeconfig entries.`,
+		Long: `Remove cached credentials and optionally remove kubeconfig entries.
+
+Without --realm, every sign-in of the server is removed. With --realm, only
+that Organization's sign-in on that server is removed (the realm of a platform
+admin is "master"), and --remove-contexts removes only its contexts. Other
+Organizations and servers stay signed in.
+
+The sign-in is deleted from this computer. The sign-in service is not
+contacted, so a token that was already handed out works until it expires.
+
+Exit codes with --realm: 0 the sign-in is gone, or there was none; 1 other
+failure; 5 try again (another kube-dc holds the sign-in, nothing was removed);
+6 another login replaced the sign-in meanwhile, and that one was kept; 8 the
+cleanup is incomplete, and standard error names what was left.`,
 		Example: `  # Logout from current server
   kube-dc logout
 
   # Logout from specific server
   kube-dc logout --server https://api.kube-dc.cloud
 
+  # Logout from one Organization, and remove its contexts
+  kube-dc logout --server https://kube-api.kube-dc.cloud:6443 --realm acme --remove-contexts
+
   # Logout from all servers
   kube-dc logout --all`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// Changed, not realm != "": an empty value (an unset variable in
+			// a script) must not sign out every Organization of the server.
+			if cmd.Flags().Changed("realm") {
+				if realm == "" {
+					return fmt.Errorf("--realm needs an Organization name")
+				}
+				cmd.SilenceUsage = true
+				return runRealmLogout(cmd.OutOrStdout(), server, realm, removeContexts)
+			}
 			return runLogout(server, all, removeContexts)
 		},
 	}
 
 	cmd.Flags().StringVar(&server, "server", "", "Kube-DC API server URL")
+	cmd.Flags().StringVar(&realm, "realm", "", "Logout only from this Organization (Keycloak realm) of the server")
 	cmd.Flags().BoolVar(&all, "all", false, "Logout from all servers")
 	cmd.Flags().BoolVar(&removeContexts, "remove-contexts", false, "Also remove kubeconfig contexts")
+	cmd.MarkFlagsMutuallyExclusive("all", "realm")
 
 	return cmd
 }
@@ -541,29 +582,9 @@ func runLogout(server string, all, removeContexts bool) error {
 		return nil
 	}
 
-	// If no server specified, try to get from current context
-	if server == "" {
-		kubeMgr, err := kubeconfig.NewManager()
-		if err == nil {
-			kubeConfig, err := kubeMgr.Load()
-			if err == nil && strings.HasPrefix(kubeConfig.CurrentContext, "kube-dc/") {
-				for _, ctx := range kubeConfig.Contexts {
-					if ctx.Name == kubeConfig.CurrentContext {
-						for _, cluster := range kubeConfig.Clusters {
-							if cluster.Name == ctx.Context.Cluster {
-								server = cluster.Cluster.Server
-								break
-							}
-						}
-						break
-					}
-				}
-			}
-		}
-	}
-
-	if server == "" {
-		return fmt.Errorf("no server specified and no kube-dc context active. Use --server or --all")
+	server, err = logoutServer(server)
+	if err != nil {
+		return err
 	}
 
 	// Remove credentials for specific server
@@ -585,6 +606,35 @@ func runLogout(server string, all, removeContexts bool) error {
 	}
 
 	return nil
+}
+
+// logoutServer returns the server a logout is for: the one named by --server,
+// or that of the current context.
+func logoutServer(server string) (string, error) {
+	if server == "" {
+		kubeMgr, err := kubeconfig.NewManager()
+		if err == nil {
+			kubeConfig, err := kubeMgr.Load()
+			if err == nil && strings.HasPrefix(kubeConfig.CurrentContext, "kube-dc/") {
+				for _, ctx := range kubeConfig.Contexts {
+					if ctx.Name == kubeConfig.CurrentContext {
+						for _, cluster := range kubeConfig.Clusters {
+							if cluster.Name == ctx.Context.Cluster {
+								server = cluster.Cluster.Server
+								break
+							}
+						}
+						break
+					}
+				}
+			}
+		}
+	}
+
+	if server == "" {
+		return "", fmt.Errorf("no server specified and no kube-dc context active. Use --server or --all")
+	}
+	return server, nil
 }
 
 func useCmd() *cobra.Command {
@@ -710,6 +760,19 @@ func namespacesFromToken(creds *config.Credentials, credMgr *config.CredentialsM
 	if namespaces, ok := liveTokenNamespaces(creds); ok {
 		return namespaces
 	}
+	// A desktop-shared sign-in is renewed only by the credential provider's
+	// rules (config.CredentialsManager.Shared).
+	if credMgr.Shared(creds) {
+		provider, err := credential.NewProvider()
+		if err != nil {
+			return nil
+		}
+		renewed, err := provider.LoadAndRefresh(server, creds.Realm)
+		if err != nil {
+			return nil
+		}
+		return renewed.User.Namespaces
+	}
 	// Take turns with any other process refreshing this credential (kubectl's
 	// exec plugin, a background refresher) and look again before spending the
 	// refresh token: see credential.Provider. Unlocked only where the
@@ -731,7 +794,8 @@ func namespacesFromToken(creds *config.Credentials, credMgr *config.CredentialsM
 			return namespaces
 		}
 	}
-	if busy || creds.RefreshToken == "" {
+	// Shared while this waited: the provider renews it next time.
+	if busy || creds.RefreshToken == "" || credMgr.Shared(creds) {
 		return nil
 	}
 	usedRefreshToken := creds.RefreshToken
@@ -741,17 +805,19 @@ func namespacesFromToken(creds *config.Credentials, credMgr *config.CredentialsM
 		return nil
 	}
 	claims, err := jwt.ParseToken(tok.AccessToken)
-	if err != nil {
-		return nil
+	if err != nil || !strings.EqualFold(claims.Type, "Bearer") {
+		return nil // not an access token: not stored, as in credential.Provider
 	}
 	// Persist so the next command does not pay for another round trip. A failure
 	// to save is not worth failing the command over — the list is already in hand.
 	creds.AccessToken = tok.AccessToken
-	creds.RefreshToken = tok.RefreshToken
+	if tok.RefreshToken != "" { // a provider that keeps it omits it
+		creds.RefreshToken = tok.RefreshToken
+	}
 	creds.AccessTokenExpiry = claims.ExpiryTime()
 	creds.User.Namespaces = claims.Namespaces
 	// Not written when a login or logout changed the store meanwhile.
-	_, _, _ = credMgr.SaveRefreshed(creds, usedRefreshToken)
+	_, _, _ = credMgr.SaveRefreshed(creds, usedRefreshToken, nil)
 	return claims.Namespaces
 }
 
@@ -1026,13 +1092,47 @@ func credentialCmd() *cobra.Command {
 }
 
 func versionCmd() *cobra.Command {
-	return &cobra.Command{
+	var output string
+	cmd := &cobra.Command{
 		Use:   "version",
 		Short: "Show version information",
-		Run: func(cmd *cobra.Command, args []string) {
-			fmt.Printf("kube-dc CLI %s\n", version)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			switch output {
+			case "":
+				fmt.Fprintf(cmd.OutOrStdout(), "kube-dc CLI %s\n", version)
+				return nil
+			case "json":
+				return json.NewEncoder(cmd.OutOrStdout()).Encode(versionInfo{
+					Version:            version,
+					SessionAPIVersions: []string{credential.SessionAPIVersion},
+					SessionLogin:       true,
+					VPNAPIVersions:     []string{connect.APIVersion},
+					VPNConnect:         service.Supported,
+				})
+			}
+			return fmt.Errorf("unknown output format %q; only json", output)
 		},
 	}
+	cmd.Flags().StringVarP(&output, "output", "o", "", "Output format: json, or empty for text")
+	return cmd
+}
+
+// versionInfo is what "kube-dc version -o json" prints. Programs such as
+// Kube-DC Desktop decide by it whether they can use this kube-dc, so its
+// fields are only ever added to. A kube-dc that does not know "-o json" is too
+// old for kube-dc session.
+type versionInfo struct {
+	Version string `json:"version"`
+	// SessionAPIVersions lists the kube-dc session contracts this kube-dc
+	// speaks (apiVersion of the objects it prints).
+	SessionAPIVersions []string `json:"sessionApiVersions"`
+	// SessionLogin says that kube-dc session login and recover exist and run on
+	// this system.
+	SessionLogin bool `json:"sessionLogin"`
+	// VPNAPIVersions lists the kube-dc vpn contracts this kube-dc speaks.
+	VPNAPIVersions []string `json:"vpnApiVersions"`
+	// VPNConnect says that kube-dc vpn connect runs on this system.
+	VPNConnect bool `json:"vpnConnect"`
 }
 
 func alertsCmd() *cobra.Command {

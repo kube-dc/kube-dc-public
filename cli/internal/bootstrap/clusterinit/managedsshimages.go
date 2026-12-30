@@ -68,6 +68,7 @@ type managedSSHImage struct {
 	Family     string `json:"family"`
 	CatalogOS  string `json:"catalogOS"`
 	CloudUser  string `json:"cloudUser,omitempty"`
+	Firmware   string `json:"firmware,omitempty"`
 	Image      string `json:"image"`
 	VolumeMode string `json:"volumeMode"`
 	AccessMode string `json:"accessMode"`
@@ -219,6 +220,9 @@ func loadManagedSSHImageRelease(path string) (*managedSSHImageRelease, error) {
 		}
 		if image.BootTest != "two-clone-kvm-passed" {
 			return nil, fmt.Errorf("managed SSH image %s requires passing two-clone KVM boot qualification", image.Family)
+		}
+		if image.Firmware != "" && image.Firmware != "efi" {
+			return nil, fmt.Errorf("managed SSH image %s has invalid boot firmware", image.Family)
 		}
 		repo, digest, ok := strings.Cut(image.Image, "@")
 		if !ok || !managedOCIRepo.MatchString(repo) || !managedDigest.MatchString(digest) {

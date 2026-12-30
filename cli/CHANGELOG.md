@@ -1,5 +1,45 @@
 # kube-dc CLI changelog
 
+## Unreleased
+
+### RKE2 is installed from pinned, verified files
+
+- `bootstrap install` no longer runs the install script from `get.rke2.io`.
+  The CLI carries the RKE2 install script of its default RKE2 version and
+  pushes it to the node. The node downloads the RKE2 release archive and
+  checks its SHA-256 before anything on the node is changed. First servers,
+  additional control-plane nodes and workers all install this way.
+- Nodes need HTTPS access to `github.com` and to the host it redirects
+  release downloads to (today `release-assets.githubusercontent.com`), and no
+  longer to `get.rke2.io`. For a node that cannot reach them, pass
+  `--rke2-archive-url` with an HTTPS address that serves the same archive.
+- For another `--rke2-version`, also pass `--rke2-archive-sha256`: the hash of
+  `rke2.linux-<arch>.tar.gz` from `sha256sum-<arch>.txt` of that RKE2 release.
+  Without it the command stops before it contacts a host.
+- `RKE2_DNS_PUBLIC_FALLBACK=true` is no longer supported. The installer never
+  replaces a node's resolver. When the download cannot resolve its host, or the
+  node's HTTPS proxy, the command says so and the node is not configured.
+
+### Safer defaults for a new RKE2 cluster
+
+- Workers join with their own token (`agent-token`). It cannot add a
+  control-plane node. `bootstrap install --join-server` reads the right tokens
+  for each role. To join a control-plane node with `--join-token` and
+  `--cp-host`, also pass `--join-agent-token`. Existing clusters keep their
+  tokens.
+- Join tokens no longer appear in the sudo log of the joining node.
+- The controller manager, the scheduler and etcd serve metrics on localhost
+  only, and RKE2 no longer runs in debug mode.
+- `config.yaml` is readable by root only, and the installer no longer prints
+  the join token.
+- The Kubernetes audit log also records changes that people make to access
+  rules, admission rules and Flux objects.
+
+An existing control-plane node gets these settings only when you run
+`bootstrap install --force` on it. If your own monitoring reads ports 2381,
+10257 or 10259 from the network, keep the old settings until you have changed
+it.
+
 ## v0.9.40-rc3
 
 This prerelease pairs the CLI with the numbered `v0.9.40-rc3` Fleet starter.

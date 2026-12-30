@@ -137,6 +137,7 @@ instructions and in the tool descriptions:
 - Apps are deployed with `deploy_app`, from an image or built from a GitHub
   repository on every push, with pull request previews, a release command
   before each new version, a custom domain, autoscaling or a data volume.
+  Your provider can also enable [other Git servers](deploy-from-git-server.md).
   Where your provider turned it on, a new app is an
   [Application](applications.md#ai-apps); elsewhere it is a Deployment and a
   Service. `rollout_status` reports whether it is live and its address, and
@@ -160,7 +161,7 @@ prompts, so apps get them with no install:
 
 - Resources `kube-dc://guide/web-stack` (app + managed database + HTTPS),
   `wordpress`, `publish-http`, `public-ip`, `managed-database` and
-  `deploy-from-repository` (deploys from a GitHub repository), written in
+  `deploy-from-repository` (deploys from a Git repository), written in
   terms of the tools above, and every agent skill as
   `kube-dc://skill/<name>` (for example `kube-dc://skill/deploy-web-stack`;
   a skill's templates are `kube-dc://skill/<name>/<file>`).
@@ -222,7 +223,7 @@ A generic Kubernetes MCP server lets an AI assistant run `kubectl`, but it does 
 | Skill | What It Does |
 |-------|-------------|
 | `create-project` | Create a project with VPC networking and correct network type |
-| `deploy-app` | Deploy an app as an Application (from an image or a GitHub repository) or as a plain workload, with optional storage, managed database and HTTPS; keyless deploys, builds on push and pull request previews from GitHub, with a managed container registry or your own |
+| `deploy-app` | Deploy an app as an Application (from an image or a Git repository) or as a plain workload, with optional storage, managed database and HTTPS; keyless deploys, builds on push and pull request previews from GitHub, with a managed container registry or your own |
 | `deploy-web-stack` | Web app + managed database + volume + HTTPS hostname (no public IP) in one procedure; WordPress, CMSs, APIs |
 | `create-vm` | Provision a VM with Project-key SSH or use the managed SSH ephemeral pilot when available |
 | `create-database` | Create a managed database (PostgreSQL, MySQL, MariaDB, ClickHouse) or Valkey cache as a ManagedService, deliver its credentials with a ServiceBinding Secret, back up and restore |
@@ -727,7 +728,7 @@ Keep key values out of the conversation.
 - [containers/kubernetes-mcp-server](https://github.com/containers/kubernetes-mcp-server): Red Hat single-binary MCP server
 - [GitOps with Kube-DC](gitops.md): Managing cluster state declaratively through Git
 - [CLI & Kubeconfig](cli-kubeconfig.md): Setting up kubectl for Kube-DC
-- [Ways to deploy](deploy-options.md): manifests, Applications from an image, Applications from GitHub
+- [Ways to deploy](deploy-options.md): manifests, Applications from an image, Applications from Git
 - [Manage applications](applications.md): the Application resource, the `kube-dc app` commands and the AI app tools
 - [Managed services](managed-services.md), [Secrets Manager](secrets-manager.md), [KMS](kms.md), [Certificate Manager](certificate-manager.md)
 - [Machine identities](machine-identities.md): sign-in for CI, Terraform and local MCP servers

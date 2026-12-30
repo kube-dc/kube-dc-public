@@ -13,7 +13,7 @@ import (
 
 func TestSavedInputSpecRestoresOverridesAndMatchesPreview(t *testing.T) {
 	o := validBase()
-	o.Sets = map[string]string{"NODE_CIDR": "192.0.2.0/24", "POD_CIDR": "10.42.0.0/16", "INFRA_ATTACHMENT_ROUTES": "192.0.2.0/24", "EXT_NET_MTU": "1400", "KUBE_DC_BACKEND_TAG": "reviewed", "KUBE_DC_BACKEND_DIGEST": "", "CUSTOM_SETTING": ""}
+	o.Sets = map[string]string{"HOST_FIREWALL_MODE": "enforce", "HOST_FIREWALL_PUBLIC_TCP": "8080,8443", "HOST_FIREWALL_TRUSTED_CIDRS": "10.12.0.0/24", "NODE_CIDR": "192.0.2.0/24", "POD_CIDR": "10.42.0.0/16", "INFRA_ATTACHMENT_ROUTES": "192.0.2.0/24", "EXT_NET_MTU": "1400", "KUBE_DC_BACKEND_TAG": "reviewed", "KUBE_DC_BACKEND_DIGEST": "", "CUSTOM_SETTING": ""}
 	o.TLSMode, o.TLSCert, o.TLSKey, o.TrustedCABundle = "byo-wildcard", "/certs/tls.crt", "/certs/tls.key", "/certs/ca.pem"
 	o.StarterRef = "oci://example.test/starter:v1"
 	o.PrimaryNode = "node-1"
@@ -148,5 +148,24 @@ func TestScaffoldDoesNotKeepDigestBehindTagOverride(t *testing.T) {
 		if env.GetOr("KUBE_DC_BACKEND_DIGEST", "missing") != want {
 			t.Fatal("generated environment selected the wrong active image")
 		}
+	}
+}
+
+func TestHostFirewallSettings(t *testing.T) {
+	for _, settings := range []map[string]string{
+		{"HOST_FIREWALL_MODE": "on"}, {"HOST_FIREWALL_MODE": ""},
+		{"HOST_FIREWALL_TRUSTED_CIDRS": "192.0.2.0/24"},
+		{"HOST_FIREWALL_TRUSTED_CIDRS": "2001:db8::/32"},
+		{"HOST_FIREWALL_PUBLIC_TCP": "443,65536"},
+		{"HOST_FIREWALL_PUBLIC_UDP": "7; accept"},
+		{"HOST_FIREWALL_SSH_CIDRS": "example.com"},
+		{"HOST_FIREWALL_CANARY_NODE": "worker"},
+	} {
+		if ValidateHostFirewall(settings) == nil {
+			t.Fatal(settings)
+		}
+	}
+	if err := ValidateHostFirewall(map[string]string{"HOST_FIREWALL_TRUSTED_CIDRS": "192.0.2.0/24", "HOST_FIREWALL_CONFIRM_PUBLIC": "yes", "HOST_FIREWALL_PUBLIC_TCP": "8443,8080"}); err != nil {
+		t.Fatal(err)
 	}
 }

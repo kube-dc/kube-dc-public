@@ -115,7 +115,9 @@ kube-dc bootstrap --repo "$PWD" vm-goldens switch-class "$TARGET" --from-config 
 Review new files as well as tracked diffs. The CLI verifies the old generated
 selections against the reviewed catalog, retains all imports and creates a new
 DataVolume and snapshot for each selected family. A changed template or an
-operator-owned selection needs separate review. Each new selection must depend
+operator-owned selection needs separate review. A selection of an import that
+you made yourself stops the command: select the generated snapshot again before
+the move. Each new selection must depend
 on its own ready snapshot. Check that both the site Job and the HelmRelease
 catalog use the same Fleet variables. Verify the profile using the server-side
 preview. Save the source and target UID pair printed for a move between

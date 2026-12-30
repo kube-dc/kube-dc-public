@@ -34,7 +34,8 @@ checksum:
 
 # The CLI's self-update (internal/selfupdate) verifies each release's binary
 # against checksums.txt. Signing that list is prepared but off; to turn it on,
-# see hack/release-signing/README.md (it restores a signs: entry here).
+# see hack/release-signing/README.md (it adds a signs: entry here, in the same
+# commit as selfupdate.PublicKey; a test refuses one without the other).
 
 snapshot:
   name_template: "{{ .Tag }}-next"

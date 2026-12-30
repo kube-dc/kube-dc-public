@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/shalb/kube-dc/cli/internal/bootstrap/ports"
+	"github.com/shalb/kube-dc/cli/internal/bootstrap/rke2"
 )
 
 // Kubectl runs the operator's kubectl against the target cluster. The
@@ -60,7 +61,8 @@ type Options struct {
 	SSH  ports.SSHClient
 	Node ports.SSHHost
 
-	NodeName string
+	NodeName         string
+	RetryFirewallIPs []string
 
 	// Uninstall runs rke2-uninstall.sh (full removal) instead of
 	// rke2-killall.sh (stop only) during node-side teardown.
@@ -105,9 +107,16 @@ func Remove(ctx context.Context, o Options) error {
 		o.DrainTimeout = "120s"
 	}
 
-	nodes, err := o.listNodes(ctx)
+	nodes, inventory, err := o.listNodes(ctx)
 	if err != nil {
 		return err
+	}
+	if len(o.RetryFirewallIPs) > 0 {
+		if o.Uninstall || o.SkipDrain || o.Force {
+			return fmt.Errorf("firewall retry cannot be combined with node teardown flags")
+		}
+		fmt.Fprintf(out, "[remove-node] retry firewall cleanup only for %s (%s)\n", o.NodeName, strings.Join(o.RetryFirewallIPs, ","))
+		return inventory.RetryRemoval(ctx, o.SSH, o.Node, o.NodeName, o.RetryFirewallIPs, o.DryRun)
 	}
 	target, ok := nodes[o.NodeName]
 	if !ok {
@@ -145,6 +154,12 @@ func Remove(ctx context.Context, o Options) error {
 	if o.DryRun {
 		fmt.Fprintln(out, "[remove-node] --dry-run: no changes made.")
 		return nil
+	}
+
+	if o.SSH != nil {
+		if err := inventory.CheckRemovalAccess(ctx, o.SSH, o.Node, o.NodeName); err != nil {
+			return err
+		}
 	}
 
 	// 1. etcd member remove FIRST (while the member is still healthy) so
@@ -199,33 +214,47 @@ func Remove(ctx context.Context, o Options) error {
 		fmt.Fprintln(out, "[remove-node] no --ssh-host: skipping node-side rke2 teardown (run rke2-killall.sh / rke2-uninstall.sh on the host yourself)")
 	}
 
+	for _, item := range inventory.Items {
+		if item.Metadata.Name == o.NodeName && len(item.Status.Addresses) > 0 {
+			var ips []string
+			for _, addr := range item.Status.Addresses {
+				if addr.Type == "InternalIP" || addr.Type == "ExternalIP" {
+					ips = append(ips, addr.Address)
+				}
+			}
+			if len(ips) == 0 {
+				continue
+			}
+			retry := "--retry-firewall-ips " + strings.Join(ips, ",") + " --ssh-host <surviving-server> (preview first, then add --yes)"
+			if o.SSH != nil {
+				if err := inventory.Remove(ctx, o.SSH, o.Node, o.NodeName); err != nil {
+					return fmt.Errorf("node removed, firewall update incomplete. Retry remove-node %s %s: %w", o.NodeName, retry, err)
+				}
+			} else {
+				return fmt.Errorf("node removed, firewall cleanup pending without peer SSH access. Retry remove-node %s %s", o.NodeName, retry)
+			}
+		}
+	}
 	fmt.Fprintf(out, "[remove-node] done — %s removed from the cluster.\n", o.NodeName)
 	fmt.Fprintln(out, "[remove-node] reminder: delete the underlying VM/host separately — kube-dc does not manage node infrastructure.")
 	return nil
 }
 
 // listNodes returns every node keyed by name, with its labels.
-func (o Options) listNodes(ctx context.Context) (map[string]nodeInfo, error) {
+func (o Options) listNodes(ctx context.Context) (map[string]nodeInfo, rke2.FirewallInventory, error) {
+	var inventory rke2.FirewallInventory
 	raw, err := o.Kubectl.Run(ctx, "get", "nodes", "-o", "json")
 	if err != nil {
-		return nil, fmt.Errorf("remove-node: list nodes: %w\n%s", err, strings.TrimSpace(string(raw)))
+		return nil, inventory, fmt.Errorf("remove-node: list nodes: %w\n%s", err, strings.TrimSpace(string(raw)))
 	}
-	var list struct {
-		Items []struct {
-			Metadata struct {
-				Name   string            `json:"name"`
-				Labels map[string]string `json:"labels"`
-			} `json:"metadata"`
-		} `json:"items"`
+	if err := json.Unmarshal(raw, &inventory); err != nil {
+		return nil, inventory, fmt.Errorf("remove-node: parse nodes json: %w", err)
 	}
-	if err := json.Unmarshal(raw, &list); err != nil {
-		return nil, fmt.Errorf("remove-node: parse nodes json: %w", err)
-	}
-	nodes := make(map[string]nodeInfo, len(list.Items))
-	for _, it := range list.Items {
+	nodes := make(map[string]nodeInfo, len(inventory.Items))
+	for _, it := range inventory.Items {
 		nodes[it.Metadata.Name] = nodeInfo{name: it.Metadata.Name, labels: it.Metadata.Labels}
 	}
-	return nodes, nil
+	return nodes, inventory, nil
 }
 
 // findEtcdPeerPod returns the name of an etcd static pod NOT on the node

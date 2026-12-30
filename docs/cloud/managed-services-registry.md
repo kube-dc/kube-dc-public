@@ -23,6 +23,11 @@ data stays in the bucket.
 
 ## Create a registry
 
+Choose a name such as `images`. Avoid `mss-v1-` anywhere in the name.
+Kube-DC reserves this text in pull Secret names. A registry named
+`mss-v1-team` would create a conflicting pull Secret in every Project
+that shares the registry.
+
 In the console: **Managed services → New service → Container registry**, or with
 an AI app: *"Create a development container registry named images"*. YAML:
 
@@ -136,8 +141,9 @@ platform operator adopts the current catalog for it.
 
 ## Retention
 
-A development registry can remove old tags by a rule you set. Without the
-`retention` parameter every tag is kept.
+Retention is optional on development plans that offer it. It requires a
+registry created on the qualified Zot 2.1.24 image. Older registries keep
+their existing engine. Without a retention rule, every tag is kept.
 
 ```yaml
 spec:
@@ -149,7 +155,7 @@ spec:
       keepTags: ["^v[0-9]", "^release-"]   # optional, regular expressions
 ```
 
-A tag is kept when it matches `keepTags`, when its image was pushed or pulled
+A tag is kept when it matches `keepTags`, when it was created or its image was pushed or pulled
 in the last `keepDays` days, or when it is one of the `keepNewest` most
 recently pushed tags of its repository. Every other tag is removed, and an
 image is deleted once no tag holds it.
@@ -165,15 +171,15 @@ image is deleted once no tag holds it.
     was pulled before but pushed long ago is unknown as used: put tags whose
     pulls matter in `keepTags`, or stay in Preview long enough for their pulls
     to be recorded.
-- **The time is the image's, not the tag's.** Adding a new tag to an old image
-  does not make it new again, and two tags of one image share its times. Use
-  `keepTags` for tags that must stay, whatever their age.
+- **Tag age.** A new tag on an old image gets its own creation time.
+  Moving an existing tag may leave its original creation time unchanged.
+  Tags on the same image share its last pull time. Use `keepTags` for
+  tags that must stay, whatever their age.
 - **A pull is counted only when the image is downloaded.** A workload whose
   node already has the image does not pull it, so a long-running workload can
   use an image the rule sees as unused. Keep such images with `keepTags`.
 - **The count.** `keepNewest` counts only tags that `keepTags` and the
-  `kdc-` tags do not already keep. Tags with the same push time (tags of one
-  image) are ordered by name.
+  `kdc-` tags do not already keep. Tags with the same push time are ordered by name.
 - **A push during a cleanup.** Rarely, a tag pushed again (CI pushing
   `latest`) at the moment the registry cleans up can be removed right after
   the push. Push it again. Tags in `keepTags` and `kdc-` tags are never

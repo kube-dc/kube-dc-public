@@ -60,6 +60,8 @@ func TestManagedSSHReleaseParityWithTheManager(t *testing.T) {
 		"invalid snapshot class": func(doc map[string]any) {
 			doc["placement"] = map[string]string{"storageClass": "block", "snapshotClass": "bad_class"}
 		},
+		"firmware":      func(doc map[string]any) { releaseImageAt(doc, 0)["firmware"] = "auto" },
+		"explicit bios": func(doc map[string]any) { releaseImageAt(doc, 0)["firmware"] = "bios" },
 	} {
 		var doc map[string]any
 		if err := json.Unmarshal(raw, &doc); err != nil {
@@ -74,6 +76,23 @@ func TestManagedSSHReleaseParityWithTheManager(t *testing.T) {
 		if _, err := loadManagedSSHImageRelease(path); err == nil {
 			t.Errorf("%s: the installer accepted a release the manager refuses", name)
 		}
+	}
+	var qualified map[string]any
+	if err := json.Unmarshal(raw, &qualified); err != nil {
+		t.Fatal(err)
+	}
+	releaseImageAt(qualified, 0)["firmware"] = "efi"
+	body, err := json.Marshal(qualified)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "efi-release.json")
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release, err := loadManagedSSHImageRelease(path)
+	if err != nil || release.Images[0].Firmware != "efi" {
+		t.Fatalf("qualified EFI release did not preserve its firmware: %v", err)
 	}
 }
 

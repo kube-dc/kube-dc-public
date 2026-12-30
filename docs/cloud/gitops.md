@@ -18,7 +18,15 @@ If your installation offers Project syncs, use the built-in workflow below. You 
 
 ## Project syncs on enabled installations
 
-Project GitOps is an opt-in alpha. The **GitOps** section appears on installations that offer it. Each sync belongs to one Project and follows one Git repository, exact branch and non-root folder. The platform operates Flux for you. You can keep several Projects in one repository.
+On Kube-DC Cloud, active customer Projects get GitOps automatically.
+Open **GitOps** → **Project syncs** as a Project admin. Choose **New sync**,
+then connect a publicly reachable Git server over HTTPS or SSH. Cloud
+supports up to three syncs per Project. The default profile accepts
+ConfigMaps, stateless Deployments and internal Services. Creating a Project
+does not give the platform access to a repository or start a deployment.
+
+Other installations can enable the feature and choose their own connection
+methods and capacity limits. Each sync belongs to one Project and follows one Git repository, exact branch and non-root folder. The platform operates Flux for you. You can keep several Projects in one repository.
 
 ```text
 org/
@@ -36,7 +44,7 @@ The example uses the optional internal Application profile for Project A. The de
 Open **Overview** → **Infrastructure map** for your Project. You can explore resources without a Git connection. The map uses the same Project permissions and inventory as search. Select **Pod activity** to see Pod creation history. In a Project with GitOps enabled, you can also open **GitOps** → **Live infrastructure**.
 
 1. In **Overview**, expand a group, then use the arrow beside a resource to see its children. Each group or branch previews six resources. Choose **Show all** for up to 50 siblings or **Filter in List** for larger sets. Counts flag problems and work in progress even while a branch is closed.
-2. Follow an Application through its Deployment and ReplicaSet to a Pod. Expand a virtual machine to see linked snapshots. On a managed Kubernetes cluster with a dedicated datastore, expand the etcd StatefulSet to see its Pods and mounted volume claims.
+2. Follow an Application through its Deployment and ReplicaSet to a Pod. Expand a virtual machine to see linked snapshots. On a Kubernetes cluster with a dedicated datastore, expand the etcd StatefulSet to see its Pods and mounted volume claims.
 3. Filter by name, kind, or status to see matching objects and their parent paths. Select an object to inspect its status, relationships, and link to its resource page. For example, search for a Pod and check which ReplicaSet created it.
 4. Switch to **List** for group filters, page numbers, and bulk selection. The list shows 25 objects per page.
 
@@ -85,8 +93,8 @@ Handoff preserves existing selectors. The first accepted configuration must matc
 1. Open the destination Project, choose **GitOps** and **New sync**. Choose an available connection method. Connecting an Application is a separate operation.
    - For **GitHub App**, install the site's GitOps App on the repository and sign in as a repository administrator.
    - For **GitLab sign-in**, check the displayed server and sign in as a Maintainer or Owner. Use a dedicated account with limited memberships.
-   - For **HTTPS credentials**, choose an approved repository and branch, enter the Git username and a read-only token or password, then choose **Verify repository**.
-   - For **SSH deploy key**, register a dedicated public key for read-only access on that repository. Choose the repository and branch, choose the matching unencrypted private key file and choose **Verify repository**. Keep your personal SSH key separate.
+   - For **HTTPS credentials**, choose the Git host, repository and branch, enter the Git username and a read-only token or password, then choose **Verify repository**.
+   - For **SSH deploy key**, register a dedicated public key for read-only access on that repository. Choose the repository and branch, choose the matching unencrypted private key file and choose **Verify repository**. For a server without a platform pin, verify its SSH host key with the server administrator and enter it when prompted. Keep your personal SSH key separate.
 2. Select the repository, exact branch, directory and check interval. The default is five minutes. Review the source and create the paused sync. The sign-in window expires after ten minutes. If a draft already exists, choose **Connect repository** on its card.
 3. Review the commit and the inventory. Check the files in Git, including images, resource requests, labels and ports. Preview lists planned objects. Quota, admission and runtime checks can still fail during activation.
 4. Choose **Approve and activate** where execution is enabled. Later changes on that branch apply automatically. If the folder changed while you were reviewing, request a fresh preview. A newer commit outside the folder can advance the checked revision without redeploying anything.

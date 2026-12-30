@@ -1531,8 +1531,8 @@ func runApplyEngine(ctx context.Context, out io.Writer, o *clusterinit.InitOptio
 	// external traffic actually ARRIVES at the node. Behind a 1:1
 	// NAT (kube-dc FIP, EC2 elastic IP, floating IPs) the public IP
 	// is never a local address — NODE_EXTERNAL_IP must be the node's
-	// primary IP or the whole 80/443 front door silently RSTs, and
-	// the 6443 passthrough listener must be dropped (see natgate.go).
+	// primary IP. Keep the public address for local web requests and
+	// the Kubernetes API on its own path (see natgate.go).
 	// Runs AFTER the DNS gate (which correctly probes the PUBLIC IP)
 	// and before Apply (which scaffolds the arriving IP). Detection
 	// failure fails OPEN with a warning — behavior without --ssh-host
@@ -1579,7 +1579,7 @@ func runApplyEngine(ctx context.Context, out io.Writer, o *clusterinit.InitOptio
 			if nat {
 				applyNodeIP = arriving
 				singleIPNAT = true
-				fmt.Fprintf(out, "[apply] single-IP NAT detected: %s is not bound on the node; NODE_EXTERNAL_IP=%s (arriving IP), 6443 passthrough listener will be dropped\n",
+				fmt.Fprintf(out, "[apply] single-IP NAT detected: %s is not bound on the node; NODE_EXTERNAL_IP=%s (arriving IP), the Kubernetes API uses a separate path\n",
 					o.NodeExternalIP, arriving)
 			}
 			return nil

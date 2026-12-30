@@ -1,0 +1,6 @@
+{
+  "name": "@kube-dc/domutils-compat",
+  "private": true,
+  "version": "1.0.0",
+  "main": "./index.mjs"
+}

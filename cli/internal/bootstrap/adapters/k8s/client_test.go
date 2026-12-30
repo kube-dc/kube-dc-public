@@ -532,6 +532,31 @@ echo "stub-output"
 	}
 }
 
+func TestRealKubectlStreamerSeparatesDiagnostics(t *testing.T) {
+	stub := t.TempDir() + "/kubectl"
+	script := `#!/bin/sh
+echo 'Defaulted container "openbao" out of: openbao, init (init)' >&2
+printf 'HTTP/1.1 200 OK\r\n\r\n{}'
+exit "$STUB_EXIT"
+`
+	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{}
+	c.kubectlOnce.Do(func() { c.kubectlPath = stub })
+	for _, exit := range []string{"0", "1"} {
+		t.Setenv("STUB_EXIT", exit)
+		out, err := c.realKubectlStreamer(context.Background(), "openbao", "openbao-2", []string{"sh"}, []byte("{}"))
+		if exit == "0" {
+			if err != nil || string(out) != "HTTP/1.1 200 OK\r\n\r\n{}" {
+				t.Fatalf("unexpected exec response %q, err=%v", out, err)
+			}
+		} else if err == nil || !strings.Contains(string(out), "Defaulted container") || !strings.Contains(string(out), "HTTP/1.1") {
+			t.Fatalf("missing exec diagnostics %q, err=%v", out, err)
+		}
+	}
+}
+
 // Kubeconfig pass-through: when the adapter was built with an
 // explicit kubeconfigPath, the child kubectl gets KUBECONFIG=<path>
 // in its env (overriding any inherited value). When the path is

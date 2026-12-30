@@ -5,12 +5,14 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shalb/kube-dc/cli/internal/bootstrap/clusterinit"
 	"github.com/shalb/kube-dc/cli/internal/bootstrap/ports"
+	"github.com/shalb/kube-dc/cli/internal/bootstrap/rke2"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
@@ -33,6 +35,9 @@ func rke2OperationsFixture(t *testing.T) (Compiled, *evidenceHostSSHStub) {
 	t.Helper()
 	s, _ := fixture(t)
 	s.Target.Intent = clusterinit.ModeInstall
+	// Without a saved review the engine has no release record, so RKE2 comes
+	// from the CLI's built-in pins. They cover its default version only.
+	s.Release.RKE2Version = rke2.DefaultVersion()
 	s.Hosts[0].HostKeySHA256 = "SHA256:" + base64.RawStdEncoding.EncodeToString(make([]byte, 32))
 	s.Hosts = append(s.Hosts, Host{ID: "worker-1", Role: "agent", SSHAlias: "admin@worker-1", ManagementAddress: "192.0.2.20", HostKeySHA256: s.Hosts[0].HostKeySHA256})
 	config := baseConfig("demo") + "KUBE_DC_INIT_NODE_NICS=server-1=eth0\nEXT_NET_VLAN_ID=0\nEXT_NET_INTERFACE=eth0\n"
@@ -270,10 +275,15 @@ func TestRKE2HostOperationsRequiresOneUseFreshRecheck(t *testing.T) {
 	if err := engine.RecheckHost(context.Background(), primary, reviewed); err != nil {
 		t.Fatal(err)
 	}
-	// The fake refuses the legacy install write. Reaching it once proves the
-	// permit was consumed; another call must stop before any legacy operation.
-	if err := engine.InstallFirstServer(context.Background(), primary); err == nil || stub.writeCalls != 1 {
-		t.Fatalf("fresh permit did not reach exactly one installer attempt: %v, writes=%d", err, stub.writeCalls)
+	// The fake refuses the installer's own SSH commands. One attempt sends
+	// exactly two of them: the service probe, whose failure reads as "not
+	// active", and the architecture probe of the pinned artifacts, where the
+	// attempt ends before any write. Reaching them once proves the permit was
+	// consumed; another call must stop before any of them.
+	err = engine.InstallFirstServer(context.Background(), primary)
+	attempt := []string{"systemctl is-active rke2-server.service 2>/dev/null || true", "uname -m"}
+	if err == nil || !strings.Contains(err.Error(), "read the node architecture") || !reflect.DeepEqual(stub.uncapped, attempt) || stub.uncappedRuns != len(attempt) || stub.writeCalls != 0 {
+		t.Fatalf("fresh permit did not reach exactly one installer attempt: %v, commands=%q, writes=%d", err, stub.uncapped, stub.writeCalls)
 	}
 	runs, writes := stub.uncappedRuns, stub.writeCalls
 	if err := engine.InstallFirstServer(context.Background(), primary); err == nil || stub.uncappedRuns != runs || stub.writeCalls != writes {

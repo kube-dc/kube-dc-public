@@ -127,8 +127,9 @@ func runAdminLogin(ctx context.Context, guard *loginGuard, domain, caCertFile st
 			// Org/Namespaces intentionally empty for admin identity:
 			// admin is cluster-scoped, no per-namespace context fan-out.
 		},
-		CACert:   caCertPEM,
-		Insecure: insecure,
+		CACert:     caCertPEM,
+		Insecure:   insecure,
+		Generation: config.NewGeneration(),
 	}
 	// Write a single cluster-scope context into ~/.kube/config. Naming
 	// stays consistent with tenant contexts (kube-dc/<domain>/...) so

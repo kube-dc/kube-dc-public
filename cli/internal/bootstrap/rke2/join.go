@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"strconv"
 	"strings"
 
@@ -16,9 +15,9 @@ import (
 )
 
 //go:embed install-agent.sh
-var installAgentScript []byte
+var installAgentTemplate string
 
-const remoteAgentScriptPath = "/tmp/kube-dc-rke2-install-agent.sh"
+var installAgentScript = embedFirewall(installAgentTemplate)
 
 // defaultSupervisorPort is the RKE2 control-plane supervisor port an
 // agent joins on.
@@ -27,12 +26,19 @@ const defaultSupervisorPort = 9345
 // nodeTokenPath is where a control-plane node keeps the join token.
 const nodeTokenPath = "/var/lib/rancher/rke2/server/node-token"
 
+// agentTokenPath is where a control-plane node keeps the token for workers. It
+// cannot add a control-plane node. A cluster installed without a separate one
+// has a link to the server token here.
+const agentTokenPath = "/var/lib/rancher/rke2/server/agent-token"
+
 // JoinWorkerOptions parameterizes joining a NEW worker (rke2-agent) to an
 // existing cluster. The join token + the control-plane's INTERNAL IP are
 // read from an existing control-plane node over SSH (so the agent dials
 // the internal supervisor IP, never a NAT/floating public IP), then the
 // agent is installed on the worker.
 type JoinWorkerOptions struct {
+	Firewall    map[string]string
+	UpdatePeers bool
 	// BeforeConfigure runs after private staging and before any durable host changes.
 	BeforeConfigure func(context.Context) error
 	SSH             ports.SSHClient
@@ -46,8 +52,8 @@ type JoinWorkerOptions struct {
 	// ControlPlane is an existing control-plane node — its node-token and
 	// internal IP are read from here unless JoinToken/CPHost are supplied.
 	ControlPlane ports.SSHHost
-	// JoinToken (node-token) — empty → fetched from ControlPlane. SECRET:
-	// never printed.
+	// JoinToken (agent-token, or the node-token of an older cluster) — empty →
+	// fetched from ControlPlane. SECRET: never printed.
 	JoinToken string
 	// CPHost is the control-plane INTERNAL IP the agent dials. Empty →
 	// detected from ControlPlane.
@@ -56,7 +62,9 @@ type JoinWorkerOptions struct {
 	CPPort int
 
 	RKE2Version string
-	Artifacts   *ArtifactSet
+	// Artifacts and Archive: see InstallOptions.
+	Artifacts *ArtifactSet
+	Archive   ArchiveSource
 	// TrustedCA is the platform's private CA, installed into this worker's OS
 	// trust store before rke2-agent starts. A worker pulls its own images, so it
 	// needs node trust exactly as much as a server does — omitting it here would
@@ -90,6 +98,8 @@ func JoinWorker(ctx context.Context, o JoinWorkerOptions) (resultErr error) {
 		if err := o.Artifacts.Validate(version); err != nil {
 			return err
 		}
+	} else if err := o.Archive.Check(o.RKE2Version); err != nil {
+		return err
 	}
 	if o.WorkerName == "" {
 		return fmt.Errorf("%w: WorkerName", ErrMissingDependency)
@@ -112,15 +122,23 @@ func JoinWorker(ctx context.Context, o JoinWorkerOptions) (resultErr error) {
 	// Resolve the control-plane endpoint IP + join token (over SSH from
 	// the control-plane unless the operator supplied them). Shared with
 	// the control-plane-join path.
-	tok, cpIP, err := ResolveJoinCredentials(ctx, o.SSH, o.ControlPlane, o.JoinToken, o.CPHost, out)
+	tok, cpIP, err := ResolveWorkerJoinCredentials(ctx, o.SSH, o.ControlPlane, o.JoinToken, o.CPHost, out)
 	if err != nil {
 		return err
 	}
 	o.JoinToken, o.CPHost = tok, cpIP
 
+	wasActive := serviceActive(ctx, o.SSH, o.Worker, "rke2-agent")
+	if (wasActive || o.Force) && o.WorkerIP == "" {
+		o.WorkerIP, _, err = configuredAddresses(ctx, o.SSH, o.Worker)
+		if err != nil {
+			return fmt.Errorf("rke2 join: read existing worker address: %w", err)
+		}
+	}
+
 	// Resolve the worker's internal IP.
 	if o.WorkerIP == "" {
-		ip, err := DetectNodeIP(ctx, o.SSH, o.Worker)
+		ip, err := detectForInstall(ctx, o.SSH, o.Worker, o.CPHost)
 		if err != nil {
 			return fmt.Errorf("rke2 join: resolve worker internal IP (pass --node-ip): %w", err)
 		}
@@ -131,14 +149,29 @@ func JoinWorker(ctx context.Context, o JoinWorkerOptions) (resultErr error) {
 		return fmt.Errorf("%w: worker IP %q is not an IP", ErrInvalidOption, o.WorkerIP)
 	}
 
+	env := map[string]string{"NODE_NAME": o.WorkerName}
+	firewallEnv(env, o.Firewall)
+	var source ports.SSHHost
+	if o.UpdatePeers && !wasActive {
+		source = o.ControlPlane
+	}
+	policy, err := resolveJoinPolicy(ctx, o.SSH, source, env, o.Firewall)
+	if err != nil {
+		return err
+	}
 	renderJoinPlan(out, o)
+	if wasActive {
+		env["KDC_KEEP_HOST_POLICIES"] = "true"
+		fmt.Fprintln(out, "  Existing RKE2 installation. Preserve the host firewall and OVN policy.")
+	} else {
+		FirewallPlan(out, env)
+	}
 	if o.DryRun {
 		fmt.Fprintln(out, "[join] --dry-run: no changes made.")
 		return nil
 	}
 
 	// Idempotency: skip when rke2-agent already active unless --force.
-	wasActive := serviceActive(ctx, o.SSH, o.Worker, "rke2-agent")
 	if wasActive && !o.Force {
 		fmt.Fprintf(out, "[join] rke2-agent already active on %s — nothing to do (use --force to re-run).\n", o.WorkerName)
 		return nil
@@ -149,22 +182,33 @@ func JoinWorker(ctx context.Context, o JoinWorkerOptions) (resultErr error) {
 		}
 	}
 
-	fmt.Fprintf(out, "[join] pushing RKE2 agent installer to %s\n", remoteAgentScriptPath)
-	artifactEnv := map[string]string{}
-	if o.Artifacts != nil {
-		version := o.RKE2Version
-		if version == "" {
-			version = defaultRKE2Version
-		}
-		var cleanup func() error
-		var err error
-		artifactEnv, cleanup, err = stageArtifacts(ctx, o.SSH, o.Worker, *o.Artifacts, version, o.TrustedCA)
-		if cleanup != nil {
-			defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
-		}
+	// Stage and check the pinned installer and archive first (see Install).
+	version := o.RKE2Version
+	if version == "" {
+		version = defaultRKE2Version
+	}
+	artifacts, downloadCA := o.Artifacts, o.TrustedCA
+	if artifacts == nil {
+		set, err := o.Archive.forHost(ctx, o.SSH, o.Worker, version, out)
 		if err != nil {
 			return err
 		}
+		artifacts = &set
+		if o.Archive.URL == "" {
+			// The public release download is verified with the node's own CAs.
+			// The private bundle is for the operator's mirror.
+			downloadCA = nil
+		}
+	}
+	artifactEnv, cleanup, err := stageArtifacts(ctx, o.SSH, o.Worker, *artifacts, version, downloadCA)
+	if cleanup != nil {
+		defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
+	}
+	if err != nil {
+		if o.Artifacts == nil {
+			return stageError(err, *artifacts)
+		}
+		return err
 	}
 	if o.BeforeConfigure != nil {
 		if err := o.BeforeConfigure(ctx); err != nil {
@@ -174,36 +218,37 @@ func JoinWorker(ctx context.Context, o JoinWorkerOptions) (resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// Grant a new peer access only after the pinned artifacts pass verification.
+	if o.UpdatePeers && !wasActive {
+		if err := prepareJoin(ctx, o.SSH, o.ControlPlane, o.CPHost, o.WorkerIP, false, env, policy); err != nil {
+			return err
+		}
+	}
 	if o.TrustedCA != nil {
 		if err := o.SSH.Put(ctx, o.Worker, remoteTrustedCAPath, o.TrustedCA.PEM, 0o600); err != nil {
 			return fmt.Errorf("rke2 join: push trusted CA bundle: %w", err)
 		}
 	}
-	scriptPath := remoteAgentScriptPath
-	if o.Artifacts != nil {
-		scriptPath = artifactEnv["INSTALL_RKE2_ARTIFACT_PATH"] + "/install-agent.sh"
-	}
+	scriptPath := artifactEnv["INSTALL_RKE2_ARTIFACT_PATH"] + "/install-agent.sh"
+	fmt.Fprintf(out, "[join] pushing RKE2 agent installer to %s\n", scriptPath)
 	if err := o.SSH.Put(ctx, o.Worker, scriptPath, installAgentScript, 0o755); err != nil {
 		return fmt.Errorf("rke2 join: push agent installer: %w", err)
 	}
 
+	if err := putJoinTokens(ctx, o.SSH, o.Worker, o.JoinToken); err != nil {
+		return err
+	}
+
 	fmt.Fprintln(out, "[join] installing rke2-agent + joining the cluster (~1-3 min)...")
-	// install-agent.sh <token> <cp-host> <node-ip>; NODE_NAME / CP_PORT /
-	// RKE2_VERSION via env. Token is a positional arg (matches the fleet
-	// script) — the command string is built here but NEVER printed, and
-	// both the remote output and any error are run through redactToken
-	// (the SSH adapter embeds the full command, token included, in errors).
-	env := map[string]string{"NODE_NAME": o.WorkerName}
+	// install-agent.sh @<token file> <cp-host> <node-ip>; NODE_NAME / CP_PORT /
+	// RKE2_VERSION via env. The remote output and any error still go through
+	// redactToken, in case the node echoes the token.
+
 	if o.CPPort != defaultSupervisorPort {
 		env["CP_PORT"] = strconv.Itoa(o.CPPort)
 	}
 	if o.RKE2Version != "" {
 		env["RKE2_VERSION"] = o.RKE2Version
-	}
-	// Forward the operator's opt-in DNS fallback (see install-server.sh); the
-	// worker script also defaults to a clean failure that never touches resolv.conf.
-	if v := os.Getenv("RKE2_DNS_PUBLIC_FALLBACK"); v != "" {
-		env["RKE2_DNS_PUBLIC_FALLBACK"] = v
 	}
 	if o.TrustedCA != nil {
 		env[trustedCAEnv] = remoteTrustedCAPath
@@ -220,7 +265,7 @@ func JoinWorker(ctx context.Context, o JoinWorkerOptions) (resultErr error) {
 	for key, value := range artifactEnv {
 		env[key] = value
 	}
-	cmd := reviewedAgentCommand(env, scriptPath, o.JoinToken, o.CPHost, o.WorkerIP, o.Artifacts != nil)
+	cmd := reviewedAgentCommand(env, scriptPath, "@"+remoteJoinTokenPath, o.CPHost, o.WorkerIP)
 	res, err := o.SSH.Run(ctx, o.Worker, cmd)
 	if len(res) > 0 {
 		fmt.Fprintln(out, indent(redactToken(string(res), o.JoinToken), "    | "))
@@ -262,11 +307,19 @@ func ResolveJoinCredentials(ctx context.Context, ssh ports.SSHClient, cp ports.S
 	}
 	// Resolve the control-plane internal IP (the supervisor endpoint).
 	if cpHost == "" {
-		ip, err := DetectNodeIP(ctx, ssh, cp)
+		// Prefer the actual node-ip written by the installer. The default
+		// route can point to an unrelated public bridge. Return only an IP.
+		var err error
+		cpHost, _, err = configuredAddresses(ctx, ssh, cp)
 		if err != nil {
-			return "", "", fmt.Errorf("rke2 join: resolve control-plane internal IP (pass --cp-host): %w", err)
+			return "", "", fmt.Errorf("rke2 join: read control-plane address: %w", err)
 		}
-		cpHost = ip
+		if cpHost == "" {
+			cpHost, err = detectForInstall(ctx, ssh, cp, "")
+			if err != nil {
+				return "", "", fmt.Errorf("rke2 join: resolve control-plane internal IP (pass --cp-host): %w", err)
+			}
+		}
 		fmt.Fprintf(out, "[join] control-plane internal IP: %s\n", cpHost)
 	}
 	if net.ParseIP(cpHost) == nil {
@@ -286,6 +339,72 @@ func ResolveJoinCredentials(ctx context.Context, ssh ports.SSHClient, cp ports.S
 		fmt.Fprintln(out, "[join] fetched join token from control-plane (redacted)")
 	}
 	return token, cpHost, nil
+}
+
+// ResolveWorkerJoinCredentials is ResolveJoinCredentials for a worker: it reads
+// the agent token, which cannot add a control-plane node. RKE2 links the file to
+// the server token where the cluster has no separate one, so a failed read is an
+// error, not a reason to hand the worker the server token.
+func ResolveWorkerJoinCredentials(ctx context.Context, ssh ports.SSHClient, cp ports.SSHHost, token, cpHost string, out io.Writer) (string, string, error) {
+	if token == "" {
+		raw, err := ssh.Fetch(ctx, cp, agentTokenPath)
+		if err != nil {
+			return "", "", fmt.Errorf("rke2 join: read the worker token from control-plane %s (pass --join-token): %w", agentTokenPath, err)
+		}
+		if token = strings.TrimSpace(string(raw)); token == "" {
+			return "", "", fmt.Errorf("rke2 join: control-plane agent-token at %s is empty", agentTokenPath)
+		}
+		if out != nil {
+			fmt.Fprintln(out, "[join] fetched worker join token from control-plane (redacted)")
+		}
+	}
+	return ResolveJoinCredentials(ctx, ssh, cp, token, cpHost, out)
+}
+
+// remoteJoinTokenPath carries the join tokens to the node, one per line. /run is
+// writable by root only and lives in memory; the installer deletes the file. As
+// arguments they would stay in the node's sudo log.
+const remoteJoinTokenPath = "/run/kube-dc-rke2-join"
+
+func putJoinTokens(ctx context.Context, ssh ports.SSHClient, host ports.SSHHost, tokens ...string) error {
+	if err := ssh.Put(ctx, host, remoteJoinTokenPath, []byte(strings.Join(tokens, "\n")+"\n"), 0o600); err != nil {
+		return fmt.Errorf("rke2 join: push the join token: %w", err)
+	}
+	return nil
+}
+
+// ResolveAgentToken returns the cluster's separate worker token for a joining
+// control-plane node, or "" when the cluster has none. supplied, when set, is
+// used in place of the control plane's file. Each control-plane node
+// checks workers against its own copy, so a node that joins without it refuses
+// the workers that reach the cluster through it. SECRET: never print it.
+func ResolveAgentToken(ctx context.Context, ssh ports.SSHClient, cp ports.SSHHost, joinToken, supplied string) (string, error) {
+	if supplied == "" {
+		raw, err := ssh.Fetch(ctx, cp, agentTokenPath)
+		if err != nil {
+			return "", fmt.Errorf("rke2 join: read agent-token from control-plane %s: %w", agentTokenPath, err)
+		}
+		supplied = string(raw)
+	}
+	agent := tokenSecret(supplied)
+	if agent == "" {
+		return "", fmt.Errorf("rke2 join: control-plane agent-token at %s is empty", agentTokenPath)
+	}
+	if agent == tokenSecret(joinToken) {
+		return "", nil
+	}
+	return agent, nil
+}
+
+// tokenSecret strips the CA hash and the user from K10<ca>::<user>:<secret>.
+func tokenSecret(token string) string {
+	token = strings.TrimSpace(token)
+	if _, rest, ok := strings.Cut(token, "::"); ok && strings.HasPrefix(token, "K10") {
+		if _, secret, ok := strings.Cut(rest, ":"); ok {
+			return secret
+		}
+	}
+	return token
 }
 
 // redactToken strips the join token out of any string bound for the user

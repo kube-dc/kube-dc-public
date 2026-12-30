@@ -26,20 +26,23 @@ import (
 )
 
 // vpnCmd is `kube-dc vpn`: VPN access to Projects through the Organization's
-// gateways. The CLI makes no
-// network interface: it downloads profiles for the stock WireGuard and
-// OpenVPN clients and shows what the caller can reach.
+// gateways. connect does it here, with the service of vpn_service.go;
+// profile is for the stock WireGuard and OpenVPN clients.
 func vpnCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "vpn",
 		Short: "Reach Project services from this computer through the Organization's VPN",
 		Long: `VPN access connects this computer to the Projects you may use in an
-Organization, through a gateway the Organization admin runs. Download a
-profile and import it into the stock WireGuard or OpenVPN app.
+Organization, through a gateway the Organization admin runs.
 
-The private key is made on this computer and goes only into the profile
-file; the platform never has it.`,
+On Linux and Windows, kube-dc vpn connect connects directly. Elsewhere,
+download a profile and import it into the stock WireGuard or OpenVPN app.
+
+The private key is made on this computer; the platform never has it.`,
 	}
+	cmd.AddCommand(vpnConnectCmd())
+	cmd.AddCommand(vpnCheckCmd())
+	cmd.AddCommand(vpnServiceCmd())
 	cmd.AddCommand(vpnGatewaysCmd())
 	cmd.AddCommand(vpnProfileCmd())
 	cmd.AddCommand(vpnDevicesCmd())
@@ -55,27 +58,24 @@ var vpnClient = func() (*backend.Client, error) {
 }
 
 func vpnGatewaysCmd() *cobra.Command {
-	var org, output string
+	var f sessionFlags
+	var org string
 	cmd := &cobra.Command{
 		Use:   "gateways",
 		Short: "List the VPN gateways you can use and the Projects each reaches",
-		Args:  cobra.NoArgs,
+		Long: `Lists the VPN gateways you can use and the Projects each reaches.
+
+--server and --realm, as for kube-dc session, name one stored sign-in instead
+of the current context.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			out, err := parseOutput(output)
+			out, err := parseOutput(f.output)
 			if err != nil {
 				return err
 			}
-			o, err := orgFromContextOrFlag(org)
-			if err != nil {
-				return err
-			}
-			cli, err := vpnClient()
-			if err != nil {
-				return err
-			}
-			ctx, cancel := ctxWithTimeout()
-			defer cancel()
-			gws, err := cli.VPNGateways(ctx, o)
+			// Standard output is for the list: programs read it.
+			cmd.SilenceUsage = true
+			gws, err := vpnGateways(cmd, f, org)
 			if err != nil {
 				return err
 			}
@@ -87,9 +87,36 @@ func vpnGatewaysCmd() *cobra.Command {
 			return nil
 		},
 	}
+	f.registerOptional(cmd)
+	cmd.Flags().Lookup("expect-generation").Usage = "Refuse unless the stored sign-in is this login generation"
+	o := cmd.Flags().Lookup("output")
+	o.Usage, o.DefValue = "table|json|yaml", "table"
+	f.output = "table"
 	cmd.Flags().StringVar(&org, "org", "", "Organization (default: current context's Organization)")
-	cmd.Flags().StringVarP(&output, "output", "o", "table", "table|json|yaml")
 	return cmd
+}
+
+// vpnGateways lists the gateways for the sign-in the flags name, or for the
+// current context's.
+func vpnGateways(cmd *cobra.Command, f sessionFlags, org string) ([]backend.VPNGateway, error) {
+	ctx, cancel := ctxWithTimeout()
+	defer cancel()
+	if slices.ContainsFunc([]string{"server", "realm", "expect-generation", "ca-cert-sha256"}, cmd.Flags().Changed) {
+		account, err := vpnAccountOf(cmd, f, org)
+		if err != nil {
+			return nil, err
+		}
+		return account.Gateways(ctx)
+	}
+	o, err := orgFromContextOrFlag(org)
+	if err != nil {
+		return nil, err
+	}
+	cli, err := vpnClient()
+	if err != nil {
+		return nil, err
+	}
+	return cli.VPNGateways(ctx, o)
 }
 
 func printVPNGateways(w io.Writer, gws []backend.VPNGateway) {

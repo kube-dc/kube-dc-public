@@ -117,10 +117,7 @@ func DeriveMgmtSnatIP(cidr, gateway, exclude string) (addr, newExclude string, e
 		}
 		start, end = a, b
 		if ip4ToU32(gw) < ip4ToU32(start) || ip4ToU32(gw) > ip4ToU32(end) {
-			// The reserved block does not even cover the gateway; keep the
-			// block as the operator wrote it and reserve the gateway's
-			// neighbour instead of guessing at their layout.
-			start, end = gw, gw
+			return "", "", fmt.Errorf("%s %q must include gateway %s; use EXT_NET_EXTRA_EXCLUDE_IPS for a separate reservation", keyExtExclude, ex, gw)
 		}
 	}
 	cand := u32ToIP4(ip4ToU32(end) + 1)
@@ -154,12 +151,16 @@ func ValidateMgmtSnatIP(envMap map[string]string) string {
 	if gw := net.ParseIP(strings.TrimSpace(envMap[keyExtGateway])); gw != nil && gw.Equal(ip) {
 		return fmt.Sprintf("%s is the gateway (%s) — the SNAT address must be a free host", v, keyExtGateway)
 	}
-	if ex := strings.TrimSpace(envMap[keyExtExclude]); ex != "" && !strings.Contains(ex, ",") {
-		if a, b, ok := parseExcludeEntry(ex); ok {
-			if ip4ToU32(ip) < ip4ToU32(a) || ip4ToU32(ip) > ip4ToU32(b) {
-				return fmt.Sprintf("%s is not covered by %s=%s — widen the reserved block to include it, or kube-ovn may hand the same address to a tenant", v, keyExtExclude, ex)
-			}
-		}
+	ex := strings.TrimSpace(envMap[keyExtExclude])
+	a, b, ok := parseExcludeEntry(ex)
+	if !ok || !ipnet.Contains(a) || !ipnet.Contains(b) {
+		return fmt.Sprintf("%s must be a single contiguous reservation in %s, covering the gateway and SNAT address; use EXT_NET_EXTRA_EXCLUDE_IPS for separate reservations", keyExtExclude, ipnet)
+	}
+	if ip4ToU32(ip) < ip4ToU32(a) || ip4ToU32(ip) > ip4ToU32(b) {
+		return fmt.Sprintf("%s is not covered by %s=%s — widen the reserved block to include it, or kube-ovn may hand the same address to a tenant", v, keyExtExclude, ex)
+	}
+	if gw := net.ParseIP(strings.TrimSpace(envMap[keyExtGateway])).To4(); gw == nil || ip4ToU32(gw) < ip4ToU32(a) || ip4ToU32(gw) > ip4ToU32(b) {
+		return fmt.Sprintf("%s must include the gateway and SNAT address; use EXT_NET_EXTRA_EXCLUDE_IPS for separate reservations", keyExtExclude)
 	}
 	return ""
 }

@@ -60,7 +60,9 @@ theme keep their names.
   `KEYCLOAK_FEATURES=preview,organization,admin-fine-grained-authz:v1`.
   Legacy token exchange grants are v1 fine-grained permissions. The 26.8
   `preview` profile enables v2 instead, and the exchange fails with
-  `unknown_error`.
+  `unknown_error`. Every other installation keeps the default,
+  `organization,cimd`: `preview` turns on legacy token exchange, with which
+  anyone who holds an access token can get a refresh token.
 
 ## Procedure
 

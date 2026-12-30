@@ -44,7 +44,7 @@ login available, neither the disk nor its new size was checked inside the guest.
 | Fedora 42 | Yes (baked or first boot) | Yes | Yes | Yes, seen in guest | Yes, seen in guest | Yes | Yes |
 | openSUSE Leap 15.6 | Yes (baked or first boot) | Yes | Yes | Yes, seen in guest | Yes, seen in guest | Yes | Yes |
 | Alpine Linux 3.21 | Yes (first boot, `apk`) | Yes | Yes | Yes, seen in guest | Yes, seen in guest | Yes | Yes |
-| Gentoo Linux | **No** (not in the image) | **No**: the console says the agent is not connected | Yes | Yes, seen in guest | Yes, seen in guest | Yes | Yes |
+| Gentoo Linux (regular image) | **No** (not in the image) | **No**: the console says the agent is not connected | Yes | Yes, seen in guest | Yes, seen in guest | Yes | Yes |
 | Talos Linux 1.14 | Yes (in the image) | Yes | Yes | Yes (API only, no login) | Yes (API only, no login) | Yes | Yes |
 | CirrOS (test) | **No** | **No**: the console says the agent is not connected | Yes | Not qualified | Not qualified | Yes | Yes |
 | Windows 11 (golden) | Yes (in the golden image) | Yes | Not in the harness | Not in the harness | Not in the harness | Not in the harness | Not in the harness |
@@ -58,11 +58,11 @@ publish baked artifacts serves the plain mirror image, so the Ubuntu, Debian, Ce
 Stream, Fedora and openSUSE families get the agent at first boot there. The
 openSUSE entry installs it with `zypper`, like the bake recipe. The matrix row was
 measured with the baked image. Talos and the
-Windows golden image include the agent. Gentoo and CirrOS have none (below).
+Windows golden image include the agent. The regular Gentoo and CirrOS images lack it. The approved managed Gentoo image includes both the QEMU guest agent and the managed SSH agent. Check `AgentConnected=True` after boot.
 
 ### Why a capability is missing
 
-- **Gentoo: no guest agent.** The Gentoo cloud-init autobuild ships no
+- **Regular Gentoo image.** The Gentoo cloud-init autobuild ships no
   qemu-guest-agent package, and Portage cannot install one at first boot without
   syncing a tree and building. The catalog marks the family `guestAgent: false`. The
   wizard then delivers the SSH key with `noCloud` propagation and leaves out the

@@ -20,8 +20,9 @@ import (
 // arrived from a user instead.
 func bootstrapAcceptCmd(fleetRepo *string) *cobra.Command {
 	var (
-		domain  string
-		timeout time.Duration
+		domain         string
+		hostPortReport string
+		timeout        time.Duration
 	)
 	cmd := &cobra.Command{
 		Use:           "accept [cluster]",
@@ -82,10 +83,11 @@ required check never yields "usable" — "I could not tell" must not read as
 			}
 
 			rep, err := accept.Run(ctx, accept.Options{
-				K8s:         session.K8s,
-				Cluster:     firstNonEmpty(cluster, "current-context"),
-				Domain:      domain,
-				HTTPTimeout: timeout,
+				K8s:            session.K8s,
+				HostPortReport: hostPortReport,
+				Cluster:        firstNonEmpty(cluster, "current-context"),
+				Domain:         domain,
+				HTTPTimeout:    timeout,
 			})
 			if err != nil {
 				return err
@@ -103,6 +105,7 @@ required check never yields "usable" — "I could not tell" must not read as
 			}
 		},
 	}
+	cmd.Flags().StringVar(&hostPortReport, "host-port-report", "", "JSON observations from an independent external TCP check")
 	cmd.Flags().StringVar(&domain, "domain", "",
 		"Cluster domain for the front-door TLS check (default: the cluster's own DOMAIN from the fleet)")
 	cmd.Flags().DurationVar(&timeout, "timeout", 15*time.Second,

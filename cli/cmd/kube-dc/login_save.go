@@ -148,14 +148,20 @@ func storeLogin(g *loginGuard, credMgr *config.CredentialsManager, creds *config
 	// Wait for a refresh of this sign-in that is in flight before the save
 	// starts, as Store does, so that a stop during that wait (up to
 	// CredentialsManager.LockWait) still ends the login at once. Like Store,
-	// the login goes ahead without the lock when it cannot be taken.
+	// the login goes ahead without the lock when it cannot be taken, unless
+	// the sign-in it replaces is desktop-shared.
 	release, lockErr := credMgr.Lock(creds)
+	if lockErr != nil && !credMgr.MayProceedUnlocked(creds) {
+		return fmt.Errorf("cannot replace the sign-in that Kube-DC Desktop shares, so nothing was stored (%w); if a kube-dc or kubectl command is suspended, resume or stop it, then log in again", lockErr)
+	}
 	return g.save(func() error {
-		err := credMgr.Save(creds)
+		// The lock is held until the contexts are written too, so that a
+		// logout of this realm that also removes its contexts comes wholly
+		// before this login or wholly after it.
 		if lockErr == nil {
-			release()
+			defer release()
 		}
-		if err != nil {
+		if err := credMgr.SaveLogin(creds, lockErr == nil); err != nil {
 			return fmt.Errorf("failed to save credentials: %w", err)
 		}
 		if err := kubeMgr.AddKubeDCContexts(contexts); err != nil {

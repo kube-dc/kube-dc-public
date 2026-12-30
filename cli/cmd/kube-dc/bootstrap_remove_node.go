@@ -21,16 +21,17 @@ import (
 // delete, then node-side rke2 teardown over SSH).
 func bootstrapRemoveNodeCmd(fleetRepo *string) *cobra.Command {
 	var (
-		sshHost      string
-		kubeconfig   string
-		drainTimeout string
-		uninstall    bool
-		skipDrain    bool
-		force        bool
-		dryRun       bool
-		yes          bool
-		sshJump      string
-		sshAcceptNew bool
+		sshHost          string
+		retryFirewallIPs []string
+		kubeconfig       string
+		drainTimeout     string
+		uninstall        bool
+		skipDrain        bool
+		force            bool
+		dryRun           bool
+		yes              bool
+		sshJump          string
+		sshAcceptNew     bool
 	)
 	cmd := &cobra.Command{
 		Use:           "remove-node <node-name>",
@@ -80,6 +81,9 @@ Without --yes this only prints the plan (a forced dry-run); re-run with
 			if name == "" {
 				return fmt.Errorf("bootstrap remove-node: a <node-name> argument is required")
 			}
+			if cmd.Flags().Changed("retry-firewall-ips") && len(retryFirewallIPs) == 0 {
+				return fmt.Errorf("bootstrap remove-node: --retry-firewall-ips requires the removed addresses")
+			}
 			kbin, err := exec.LookPath("kubectl")
 			if err != nil {
 				return fmt.Errorf("bootstrap remove-node: kubectl not found on $PATH (required to talk to the cluster): %w", err)
@@ -107,16 +111,17 @@ Without --yes this only prints the plan (a forced dry-run); re-run with
 			// Without --yes, force a dry-run: print the plan and stop.
 			effectiveDryRun := dryRun || !yes
 			err = noderemove.Remove(cmd.Context(), noderemove.Options{
-				Kubectl:      &kubectlRunner{bin: kbin, kubeconfig: kubeconfig},
-				SSH:          sshClient,
-				Node:         node,
-				NodeName:     name,
-				Uninstall:    uninstall,
-				SkipDrain:    skipDrain,
-				DrainTimeout: drainTimeout,
-				Force:        force,
-				DryRun:       effectiveDryRun,
-				Out:          out,
+				Kubectl:          &kubectlRunner{bin: kbin, kubeconfig: kubeconfig},
+				SSH:              sshClient,
+				Node:             node,
+				NodeName:         name,
+				RetryFirewallIPs: retryFirewallIPs,
+				Uninstall:        uninstall,
+				SkipDrain:        skipDrain,
+				DrainTimeout:     drainTimeout,
+				Force:            force,
+				DryRun:           effectiveDryRun,
+				Out:              out,
 			})
 			if err != nil {
 				return err
@@ -127,6 +132,7 @@ Without --yes this only prints the plan (a forced dry-run); re-run with
 			return nil
 		},
 	}
+	cmd.Flags().StringSliceVar(&retryFirewallIPs, "retry-firewall-ips", nil, "Retry only peer firewall cleanup after Node deletion. Supply the removed IPs, comma-separated, and --ssh-host for surviving peers' SSH settings")
 	cmd.Flags().StringVar(&sshHost, "ssh-host", "", "SSH endpoint of the node being removed (for rke2 teardown): user@host or a ~/.ssh/config alias. Omit to skip node-side teardown")
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "Kubeconfig for the target cluster (default: $KUBECONFIG, then kubectl's default)")
 	cmd.Flags().BoolVar(&uninstall, "uninstall", false, "Node-side teardown runs rke2-uninstall.sh (full removal) instead of rke2-killall.sh (stop only)")

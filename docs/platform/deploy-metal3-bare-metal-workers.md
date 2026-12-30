@@ -286,8 +286,8 @@ virt-customize -a resolute-server-cloudimg-amd64.img --no-network \
 virt-customize -a resolute-server-cloudimg-amd64.img \
   --mkdir /etc/dracut.conf.d \
   --copy-in 90-generic.conf:/etc/dracut.conf.d \
-  --install curl,iptables,linux-generic,linux-firmware,nfs-common,open-iscsi \
-  --run-command 'curl -sfL https://get.rke2.io | INSTALL_RKE2_VERSION=v1.35.9+rke2r1 INSTALL_RKE2_TYPE=agent sh -' \
+  --install curl,iptables,linux-generic,linux-firmware,nftables,open-iscsi \
+  --run-command 'curl -sfL https://get.rke2.io | INSTALL_RKE2_VERSION=v1.35.12+rke2r1 INSTALL_RKE2_TYPE=agent sh -' \
   --run-command 'systemctl enable rke2-agent.service' \
   --write /etc/modules-load.d/kube-dc.conf:'nf_conntrack' \
   --run-command 'echo "fs.inotify.max_user_watches=1524288" >> /etc/sysctl.d/99-kube-dc.conf' \
@@ -296,6 +296,10 @@ virt-customize -a resolute-server-cloudimg-amd64.img \
   --run-command 'dracut --force --regenerate-all' \
   --run-command 'truncate -s 0 /etc/machine-id && cloud-init clean --logs --seed'
 ```
+
+Install `nfs-common` only if a workload needs NFS. It starts `rpcbind`, which
+can expose TCP and UDP port 111. Check existing mounts and keep that port
+private before enabling NFS.
 
 Use the RKE2 version of the running cluster in `INSTALL_RKE2_VERSION`.
 
@@ -659,7 +663,7 @@ spec:
         apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
         kind: Metal3MachineTemplate
         name: worker-machine-template
-      version: v1.35.9                    # The Kubernetes version of the RKE2 agent in the image
+      version: v1.35.12                   # The Kubernetes version of the RKE2 agent in the image
 ```
 
 ```bash
@@ -902,7 +906,7 @@ CAPM3 will:
 ### Image management
 
 - **Pre-bake** RKE2 agent, kernel modules, and system packages into the OS image to reduce first-boot time
-- Maintain versioned images (for example, `ubuntu-26.04-rke2-v1.35.9.qcow2`) for reproducible deployments
+- Maintain versioned images (for example, `ubuntu-26.04-rke2-v1.35.12.qcow2`) for reproducible deployments
 - Host images on a local HTTP server inside the management network. A download from the internet during provisioning is slow and unreliable
 
 ### Node reuse

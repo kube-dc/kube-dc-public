@@ -53,6 +53,21 @@ The following diagram shows a KubeVirt-backed example for Project `production`, 
 - A Kube-DC [Project](first-project.md) with sufficient resource quota
 - For kubectl access: [kubeconfig configured](cli-kubeconfig.md) for the platform Project
 
+## What a Managed Cluster costs
+
+On a pay-as-you-go Organization, a Managed Cluster has two parts to its cost:
+
+- **Management fee:** one hourly fee for each cluster. A control plane with one
+  or two replicas is charged at the Standard rate, three or more at the HA rate.
+  The fee is the same whether you create the cluster in the console, with
+  kubectl, or through GitOps. It starts when the control plane is ready and
+  ends when you delete the cluster.
+- **Resources:** the CPU, memory, storage and public IPs that the control
+  plane, etcd and workers use, at your Organization's rates.
+
+See [Billing and usage](billing-usage.md#managed-service-fees-and-resources)
+for how fees are calculated.
+
 ## Managed clusters page
 
 To list the Managed Clusters in your Project, select **Managed clusters** in the section rail.

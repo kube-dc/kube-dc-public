@@ -5,10 +5,10 @@ webhooks. Kube-DC offers it as the class `forgejo` with one plan,
 `forgejo-basic`. It runs one Forgejo 11 server with its built-in SQLite
 database on a volume in your Project.
 
-Use it for a team's private repositories next to the workloads that build
-from them. Read [Limits](#limits) first: it is one server without a standby,
-it answers plain HTTP inside your Project only, and its backups are dumps
-that you restore by hand.
+Forgejo is private by default. Where your provider offers HTTPS publication,
+you can share the web interface and Git over HTTPS through the platform
+Gateway. SSH stays inside your Project. The single server has no standby,
+and you restore dumps by hand. See [Limits](#limits).
 
 Not every provider offers this class. The plan appears in your Project's
 catalog (**Managed services → New service**) where it is available. It is a
@@ -47,6 +47,7 @@ A new service is usually Ready within a few minutes.
 |---|---|---|
 | `appName` | `Forgejo` | Site title shown in the web interface. You can change it later |
 | `adminEmail` | `kdc-admin@localhost` | E-mail address of the administrator account. Fixed after creation |
+| `publishHTTPS` | Off | Publish the web interface and Git over HTTPS on shared placement where offered. Changes restart the server |
 | `sshEnabled` | `true` | Serve Git over SSH and publish the `ssh` endpoint. Fixed after creation |
 | `backupStorageSize` | Twice the data volume, at most the plan maximum | Size of the volume that receives backups. Fixed after creation |
 | `settings` | None | Forgejo settings from the [list below](#settings) |
@@ -56,8 +57,8 @@ Clusters; see [Run a service on your own cluster](managed-services-tenant-cluste
 
 ## Reach it
 
-Forgejo has two endpoints, both inside your Project's network. The console
-shows them on the service's Overview.
+The service’s **Overview** shows its Project endpoints and the HTTPS
+address when you publish one.
 
 | Endpoint | Address | Use |
 |---|---|---|
@@ -65,11 +66,34 @@ shows them on the service's Overview.
 | `ssh` | `<name>-ssh.<project namespace>.svc`, port 22 | Git over SSH. Absent when `sshEnabled` is `false` |
 
 - Workloads in the same Project reach both by these names.
-- There is no public address and no TLS. The plan does not publish Forgejo
-  outside the Project.
-- Forgejo builds its links and clone addresses from the `web` and `ssh`
-  names above. If you serve it under another address, set
-  `server.ROOT_URL` and `server.SSH_DOMAIN` in [settings](#settings).
+
+## Publish with an HTTPS hostname
+
+On shared placement, select **Publish with an HTTPS hostname** when you
+create the service or under **Settings → Connectivity**. In YAML, set
+`spec.parameters.publishHTTPS` to `true`. Leave `connectivity.classRef`
+unchanged. If the option is missing, your catalog or placement does not
+offer this feature.
+
+The platform Gateway provides the hostname and certificate without allocating
+a dedicated public IP. Wait for the `https` endpoint to show as verified.
+Open that address in a browser or use the HTTPS clone URL shown by Forgejo.
+The public address also serves the API. Review the visibility of existing
+repositories and the registration setting before publishing. Self-registration
+is disabled by default. An explicit setting that enables it still applies.
+
+The platform sets `server.ROOT_URL` to the HTTPS address. Remove any manual
+`server.ROOT_URL` or `server.SSH_DOMAIN` overrides before publishing. SSH
+and credentials delivered to applications keep their Project addresses.
+
+To return to Project-only access, turn the option off or set it to `false`.
+Changing the option restarts the server. Wait for route removal and verify
+that the former address no longer serves the site. The HTTP clone address
+returns to the Project hostname.
+
+**Retain keeps a published site online.** Turn publication off and check
+that the hostname has stopped serving the site before releasing management
+if you want the retained server to stay private.
 
 ## Sign in
 
@@ -205,8 +229,8 @@ are charged until they are removed.
   fails, Forgejo is down until the volume is attached on another node.
 - **SQLite.** The database is a file on the data volume. The plan does not
   offer an external database.
-- **Inside the Project only**, over plain HTTP and SSH. No public address
-  and no TLS.
+- **Project networking.** HTTP and SSH use Project addresses. Only web and
+  Git over HTTPS can be published through the shared Gateway.
 - **Version.** The plan runs Forgejo 11. `engineVersion` is fixed after
   creation.
 - **Storage counts twice.** Capacity is reserved for the data volume and

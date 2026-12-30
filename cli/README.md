@@ -270,6 +270,19 @@ Switched to context "kube-dc/stage.kube-dc.com/shalb/demo".
 | `~/.kube-dc/config.yaml` | CLI configuration |
 | `~/.kube-dc/credentials/` | Cached tokens (0600 permissions) |
 
+## For programs
+
+`kube-dc version -o json` prints one JSON object. A program checks it before it
+uses this binary:
+
+```json
+{"version":"v0.9.41","sessionApiVersions":["session.kube-dc.com/v1"]}
+```
+
+`sessionApiVersions` lists the `kube-dc session` contracts the binary speaks. A
+`kube-dc` that does not know `-o json` exits with an error and is too old for
+`kube-dc session`. See `kube-dc session --help` for the commands and exit codes.
+
 ## Development
 
 ```bash

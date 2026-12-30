@@ -51,8 +51,8 @@ docs/prd/installer-agentic-implementation-plan.md §13 (V4).`)
   # 1. Copy the join scripts to the new node:
   scp <fleet-repo>/bootstrap/rke2/{add-worker.sh,setup-worker-network.sh,install-agent.sh} root@<node-ip>:/tmp/
 
-  # 2. Read the control-plane join token (on a master):
-  cat /var/lib/rancher/rke2/server/node-token
+  # 2. Read the join token for workers (on a master):
+  cat /var/lib/rancher/rke2/server/agent-token
 
   # 3. Run the orchestrator on the new node (see the script header for
   #    the full env contract — network values are cluster-specific):

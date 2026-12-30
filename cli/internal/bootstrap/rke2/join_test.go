@@ -31,7 +31,7 @@ func joinSSH() *fakeSSH {
 			"systemctl is-active rke2-agent": "inactive",
 			"bash " + remoteAgentScriptPath:  "agent joined",
 		},
-		fetch: map[string]string{nodeTokenPath: testToken + "\n"},
+		fetch: map[string]string{nodeTokenPath: "K10secret::server:never-for-a-worker\n", agentTokenPath: testToken + "\n"},
 	}
 }
 
@@ -101,15 +101,15 @@ func TestJoinWorker_HappyPath(t *testing.T) {
 	if err := JoinWorker(context.Background(), joinBase(ssh, &out)); err != nil {
 		t.Fatalf("join: %v", err)
 	}
-	if ssh.putCalls != 1 || ssh.putPath != remoteAgentScriptPath || ssh.putMode != 0o755 {
+	if ssh.putCalls != 3 || ssh.putPath != remoteAgentScriptPath || ssh.putMode != 0o755 {
 		t.Errorf("agent installer not pushed: calls=%d path=%s mode=%o", ssh.putCalls, ssh.putPath, ssh.putMode)
 	}
 	if !strings.Contains(string(ssh.putBody), "rke2-agent") {
 		t.Error("pushed body should be the agent installer")
 	}
-	// The agent command must carry the token as a positional arg...
-	if !ssh.ranAny("bash " + remoteAgentScriptPath + " '" + testToken + "'") {
-		t.Errorf("agent cmd missing token positional: %v", ssh.ranCmds)
+	// The token goes into the file, never into a command...
+	if !ssh.ranAny("bash "+remoteAgentScriptPath+" '@"+remoteJoinTokenPath+"'") || ssh.ranAny(testToken) || ssh.putJoin != testToken+"\n" {
+		t.Errorf("token file %q, commands %v", ssh.putJoin, ssh.ranCmds)
 	}
 	// ...but the token must not be in operator output.
 	if strings.Contains(out.String(), testToken) {
@@ -204,7 +204,7 @@ func TestJoinWorker_ExplicitTokenSkipsFetch(t *testing.T) {
 	if err := JoinWorker(context.Background(), o); err != nil {
 		t.Fatalf("explicit token: %v", err)
 	}
-	if ssh.putCalls != 1 {
+	if ssh.putCalls != 3 {
 		t.Error("should install with an explicitly-supplied token")
 	}
 }
@@ -253,5 +253,51 @@ func TestEmbeddedAgent_EnvContractAndInvariants(t *testing.T) {
 		if !strings.Contains(s, k) {
 			t.Errorf("agent installer missing %q", k)
 		}
+	}
+}
+
+const testAgentToken = "K10secret::node:cafef00d" // fixture, not a real token
+
+// A worker must never get the server token because a read failed.
+func TestJoinWorker_NoFallbackToServerToken(t *testing.T) {
+	for name, mutate := range map[string]func(*fakeSSH){
+		"unreadable": func(f *fakeSSH) { f.fetchErr = map[string]error{agentTokenPath: fmt.Errorf("denied")} },
+		"empty":      func(f *fakeSSH) { f.fetch[agentTokenPath] = "\n" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			ssh := joinSSH()
+			mutate(ssh)
+			if err := JoinWorker(context.Background(), joinBase(ssh, &out)); err == nil {
+				t.Fatal("joined without the worker token")
+			}
+			if ssh.putJoin != "" || ssh.putCalls != 0 {
+				t.Errorf("wrote to the node: %q", ssh.putJoin)
+			}
+		})
+	}
+}
+
+func TestResolveAgentToken(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file, supplied, want string
+		fetchErr             error
+		wantErr              bool
+	}{
+		"separate":              {file: testAgentToken + "\n", want: "cafef00d"},
+		"link to server token":  {file: testToken + "\n", want: ""},
+		"supplied whole":        {supplied: testAgentToken, fetchErr: fmt.Errorf("must not read"), want: "cafef00d"},
+		"supplied secret":       {supplied: "cafef00d", want: "cafef00d"},
+		"supplied server token": {supplied: testToken, want: ""},
+		"empty file":            {wantErr: true},
+		"unreadable":            {fetchErr: fmt.Errorf("denied"), wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ssh := &fakeSSH{fetch: map[string]string{agentTokenPath: tc.file}, fetchErr: map[string]error{agentTokenPath: tc.fetchErr}}
+			got, err := ResolveAgentToken(context.Background(), ssh, ports.SSHHost{}, testToken, tc.supplied)
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Fatalf("got %q, %v; want %q, error %v", got, err, tc.want, tc.wantErr)
+			}
+		})
 	}
 }

@@ -204,7 +204,7 @@ spec:
 
 | Field | What it does |
 |---|---|
-| `source.image.reference` or `source.github` (`repository`, `branch`, `contextDir`) | Where the app comes from. The kind of source and the repository cannot change later: create another Application |
+| `source.image.reference`, `source.github` (`repository`, `branch`, `contextDir`) or, where offered, `source.git` ([another Git server](deploy-from-git-server.md)) | Where the app comes from. The kind of source and the repository cannot change later: create another Application |
 | `image.registry.managedService` (`name`, `project`) | A managed registry for built images; `project` defaults to the app's own Project. Or `image.repository` with `image.pushSecretRef` for a registry you run (see [Deploy from GitHub](deploy-from-github.md#where-images-go)) |
 | `build` | `strategy` (`Auto`, `Dockerfile` or `Railpack`), `dockerfile`, `args`, `secretRefs`, `cache`, and `automatic: false` to build only when asked |
 | `run.type` | `Web` (default) or `Worker`, which has no port, address or health check |
@@ -215,7 +215,7 @@ spec:
 | `run.replicas`, `run.resources` (`cpu` limit, `memory`), `run.autoscale` | Size of the app (see [Autoscaling](app-jobs-and-workers.md#autoscaling)) |
 | `run.volume` (`path`, `size`, `storageClass`) | A data volume `<app>-data`; see [A volume](app-jobs-and-workers.md#a-volume) |
 | `run.releaseCommand`, `run.keepPreviousWarm` | See [Release commands, workers and cron jobs](app-jobs-and-workers.md) and [Roll back an application](rollback.md) |
-| `previews` | Previews of pull requests (see [Deploy from GitHub](deploy-from-github.md#previews)) |
+| `previews` | [GitHub pull requests](deploy-from-github.md#previews) or [GitLab merge requests](deploy-from-git-server.md#optional-gitlab-features) where offered |
 | `release.pin`, `release.attempt` | Roll back to a release; run a failed release command again |
 | `suspend` | `true` pauses builds and rollouts |
 | `deletionPolicy.volume` | `Retain` (default) keeps the data volume when the app is deleted; `Delete` deletes it |

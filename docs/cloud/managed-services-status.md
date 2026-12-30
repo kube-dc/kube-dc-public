@@ -24,7 +24,7 @@ The service reports one of these phases:
 | `Rejected` | The service was refused before it was placed. The `Accepted` condition gives the reason |
 | `Placing` | Placement is in progress |
 | `Provisioning` | The service is placed, but not every required condition is `True` yet. The `Ready` condition's message lists what it is waiting for |
-| `Ready` | `Accepted`, `Placed`, `Reconciled` and `ConnectivityReady` are `True`; `BackupReady` is also `True` when the plan and the service enable backups; and the service is not frozen |
+| `Ready` | The service is available for connections. `Accepted`, `Placed`, `Reconciled`, `EngineReady` and `ConnectivityReady` are true. The observation is current and the service is unfrozen. Check `BackupReady` separately |
 | `Degraded` | The service is not ready and the engine reports itself degraded. Read the conditions |
 | `Failed` | The engine reports a failure, or the platform cannot continue with the service's placement or restore. Read the conditions |
 | `Frozen` | The `Frozen` condition is `True` and new operations are refused. Ask your provider |
@@ -44,8 +44,8 @@ Read each condition with its reason, message, and observed generation:
 | `EngineReady` | The engine itself is healthy, independent of pending changes |
 | `ConnectivityReady` | The service's endpoints were probed successfully |
 | `BackupReady` | Whether the service's backup checks pass. Read its reason and message; confirm a requested backup through the outcome of its `Backup` operation |
-| `Ready` | Every condition the plan requires is true |
-| `Stale` | The last observation is older than the staleness threshold, so the status shown is last-known |
+| `Ready` | You can use the service while its first backup is pending |
+| `Stale` | The platform cannot confirm current engine health. Check the last observation time and the data plane connection |
 | `Frozen` | Destructive changes are blocked and new operations are refused |
 | `CatalogPinned` | The service's pinned catalog revisions match the current catalog |
 
@@ -55,6 +55,24 @@ Print them with their generations and reasons:
 kubectl get managedservice <service> -n <project> \
   -o jsonpath='generation={.metadata.generation}{"\n"}{range .status.conditions[*]}{.type}={.status} observedGeneration={.observedGeneration} reason={.reason} {.message}{"\n"}{end}'
 ```
+
+### Is the service protected?
+
+**Ready** can appear before the first backup finishes. In the console,
+check **Backup status** on **Overview** or open **Backups**. For a service
+that uses scheduled backups, wait for `BackupReady=True` before relying on
+its backup coverage. A failed backup or unreachable backup store needs
+attention even when the service accepts connections.
+
+For example, to wait for backup checks to pass on a service with backups enabled, run
+
+```bash
+kubectl wait --for=condition=BackupReady managedservice/<service> -n <project> --timeout=30m
+```
+
+Check the [backup record](managed-services-backup-restore.md) for the
+specific recovery point you plan to use. A historical completed backup
+alone does not confirm that the backup is still available.
 
 ### Is the result current?
 

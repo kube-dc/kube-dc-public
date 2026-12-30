@@ -99,7 +99,8 @@ The following problems can occur:
 - **The first `(gcim ...)` command takes several seconds**: this is expected. Wait for the output.
 - **You need the password of `kube-dc`**: open the VM and click **Reveal guest credentials**. It is also in the Secret `<vm-name>-console-credentials` in your Project. Do not show the password in a screen share.
 - **You want a different password**: click **Reset password** on the VM page, then choose **Generate** or **Set my own**. A running VM takes it within about a minute, without a restart. A password changed inside Windows does not last: the platform puts its own back within five minutes.
-- **The image is an evaluation edition**: it reports `Windows 11 Enterprise Evaluation`. Check the license terms of Microsoft before you use it for more than a test.
+- **The image is an evaluation edition**: it reports `Windows 11 Enterprise Evaluation`. Its 90 days start with the first boot, and the VM needs Internet access for that. Afterwards Windows shuts down every hour. Microsoft offers no way to turn this edition into a licensed one, so a product key does not help. For more than a test, ask your platform operator for an image made from your own licensed media. `cscript //nologo C:\Windows\System32\slmgr.vbs /xpr` in PowerShell shows when the evaluation ends.
+- **Windows shuts down after an hour**: the evaluation is over, or a new VM could not reach Microsoft to start it. If the VM is new, check its Internet access, then run `cscript //nologo C:\Windows\System32\slmgr.vbs /ato` in PowerShell.
 - **The VM does not fit in your quota**: Windows needs 8 GiB of memory and 75 GiB of storage. See [How quotas work](../capacity-and-cost/how-quotas-work.md).
 
 ## Related tutorials

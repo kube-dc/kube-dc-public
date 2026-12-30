@@ -94,8 +94,10 @@ kubectl get managedservice wordpress-db -w            # PHASE: Ready
 kubectl get servicebinding wordpress-db-password      # READY: True
 ```
 
-The database takes 5 to 6 minutes to become `Ready`: the platform starts
-it and takes a first backup. The binding is ready a few minutes earlier.
+The database can accept connections before its first backup finishes.
+Check that the binding is ready before starting WordPress. Check
+[`BackupReady` separately](managed-services-status.md#is-the-service-protected)
+before relying on the database backups.
 
 The binding pins the service it found by name; add `serviceUID` to pin a
 specific instance. The Secret `wordpress-db-password` holds `host`, `port`,
@@ -436,8 +438,11 @@ what you need.
 
 Then change the policy and confirm the name, for that UID and the version
 you reviewed. The API refuses the change if the UID no longer matches, and
-answers `Conflict` if the database changed since you read it; in either
-case, start again from the review. The command first checks that you
+answers `Conflict` if the database changed since you read it. Stop if the
+UID changed. Otherwise, check with the Project's other administrators and
+any automation managing the database. A sync may have restored a removed
+confirmation. Agree with whoever changed the deletion settings before
+starting the review again. The command first checks that you
 may delete this database: a policy change you could make but a delete you
 could not would leave it deletable by someone else's later delete (a
 GitOps prune), with its data:
@@ -497,7 +502,8 @@ Read the output in this order:
 - The UID you reviewed, no deletion time, without them, at another `rv=`
   with the generation you reviewed (`$DB_RGEN`): nothing was written, and it
   can no longer be (it was written only to `$DB_RV`, and changing the policy
-  and back would have moved the generation). Start again from the review.
+  and back would have moved the generation). Make the same checks as for
+  a `Conflict` before starting the review again.
 - The UID you reviewed, no deletion time, without them, at another `rv=`
   and another generation: your change may have been written and changed
   back since; the database cannot tell you which. Treat it as
@@ -568,16 +574,23 @@ kubectl --context "$DB_CTX" -n "$DB_NS" get pods,pvc -l services.kube-dc.com/ser
 While the service is listed with that UID **and** a deletion time, it is
 being deleted
 ([Status during deletion](managed-services-status-deletion.md#status-during-deletion)
-shows progress). With that UID and no deletion time, the delete has not happened yet. If
-the delete was refused (its answer says why), start again from the review.
-If it got no answer (a timeout, a lost connection) and the database is still
-at the `rv=` you deleted (`$NOW_RV`), the delete may still be carried out
-(for as long as the API server may still process it; one minute by default,
-your provider may allow longer): do not use the database or start again;
-read it again later. Only once it shows another `rv=` without a deletion
-time has the delete not happened, and it can no longer (it named that
-`rv=`): start again from the review. The service you deleted is gone when the name answers
-`NotFound` or shows a different UID (another database now has the name).
+shows progress). If the name answers `NotFound` or shows a different UID,
+the original database is gone. Never retry against its replacement.
+
+If you see the same UID without a deletion time, keep `$DB_UID` and the
+attempted version `$NOW_RV`. Do not rerun the review command yet.
+
+- If the delete got no answer and `rv=` still equals `$NOW_RV`, the delete
+  can still take effect while the API server processes it (one minute by
+  default, possibly longer with your provider). Leave the database alone
+  and repeat the read.
+- If the delete was refused, or a later read shows a different `rv=`
+  without a deletion time, this attempt can no longer delete the database.
+  Check with the Project's other administrators and any automation managing
+  the database. A confirmation may have been removed and restored. Agree
+  with whoever changed the deletion settings before starting a new review
+  or retrying in the console.
+
 It is done when that service is gone and no pods or volumes carry its UID. A `DeletionPolicyDowngraded` event for that
 UID means the platform applied another policy than `Delete`; the event
 names it and the cause (for example a plan that no longer allows `Delete`).

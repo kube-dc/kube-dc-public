@@ -23,16 +23,37 @@ type fakeSSH struct {
 	putPath  string
 	putBody  []byte
 	putMode  uint32
-	putCalls int
+	putCalls int // installer scripts and CA bundles; join tokens are in putJoin
+	putJoin  string
 	ranCmds  []string
 }
 
+// Every install stages pinned artifacts in a root-only directory and runs the
+// pushed script from there.
+const (
+	fakeArtifactDir       = "/var/lib/kube-dc-rke2.test123"
+	remoteScriptPath      = fakeArtifactDir + "/install-server.sh"
+	remoteAgentScriptPath = fakeArtifactDir + "/install-agent.sh"
+)
+
 func (f *fakeSSH) Run(_ context.Context, _ ports.SSHHost, cmd string) ([]byte, error) {
+	// Record what `sudo -n bash -o pipefail -c '<script>'` executes, so that
+	// assertions on environment and arguments read as for a direct command.
+	if script, ok := strings.CutPrefix(cmd, "sudo -n bash -o pipefail -c '"); ok {
+		cmd = strings.ReplaceAll(strings.TrimSuffix(script, "'"), `'\''`, "'")
+	}
 	f.ranCmds = append(f.ranCmds, cmd)
 	for sub, out := range f.runs {
 		if strings.Contains(cmd, sub) {
 			return []byte(out), f.runErr[sub]
 		}
+	}
+	// A plain amd64 node, unless the test says otherwise.
+	switch {
+	case cmd == "uname -m":
+		return []byte("x86_64\n"), nil
+	case strings.HasPrefix(cmd, "sudo -n mktemp -d /var/lib/kube-dc-rke2."):
+		return []byte(fakeArtifactDir + "\n"), nil
 	}
 	return nil, nil
 }
@@ -46,6 +67,13 @@ func (f *fakeSSH) Fetch(_ context.Context, _ ports.SSHHost, remotePath string) (
 	return nil, nil
 }
 func (f *fakeSSH) Put(_ context.Context, _ ports.SSHHost, remotePath string, body []byte, mode uint32) error {
+	if remotePath == remoteJoinTokenPath {
+		if mode != 0o600 {
+			return fmt.Errorf("join tokens pushed with mode %o", mode)
+		}
+		f.putJoin = string(body)
+		return nil
+	}
 	f.putCalls++
 	f.putPath, f.putBody, f.putMode = remotePath, body, mode
 	return nil
@@ -342,7 +370,7 @@ func TestInstall_HappyPath(t *testing.T) {
 	if err := Install(context.Background(), baseOpts(ssh)); err != nil {
 		t.Fatalf("happy path: %v", err)
 	}
-	if ssh.putCalls != 1 || ssh.putPath != remoteScriptPath || ssh.putMode != 0o755 {
+	if ssh.putCalls != 3 || ssh.putPath != remoteScriptPath || ssh.putMode != 0o755 {
 		t.Errorf("installer not pushed correctly: calls=%d path=%s mode=%o", ssh.putCalls, ssh.putPath, ssh.putMode)
 	}
 	if len(ssh.putBody) == 0 || !strings.Contains(string(ssh.putBody), "cni: none") {
@@ -389,6 +417,7 @@ func TestInstall_ForceFailsClosedWhenVMProbeFails(t *testing.T) {
 
 func TestInstall_ForceReinstallsEvenIfActive(t *testing.T) {
 	ssh := &fakeSSH{runs: map[string]string{
+		"sudo -n awk":                     "10.77.0.10\n203.0.113.8\n",
 		"ip -4 route get":                 "1.1.1.1 dev eth0 src 198.51.100.5",
 		"systemctl is-active rke2-server": "active",
 		"bash " + remoteScriptPath:        "ok",
@@ -398,8 +427,14 @@ func TestInstall_ForceReinstallsEvenIfActive(t *testing.T) {
 	if err := Install(context.Background(), o); err != nil {
 		t.Fatalf("force: %v", err)
 	}
-	if ssh.putCalls != 1 {
+	if ssh.putCalls != 3 {
 		t.Error("--force must re-install even when active")
+	}
+	if !ssh.ranAny("KDC_KEEP_HOST_POLICIES='true'") || ssh.ranAny("peers --json") {
+		t.Error("--force must preserve the running policies")
+	}
+	if !ssh.ranAny("NODE_IP='10.77.0.10'") || !ssh.ranAny("EXTERNAL_IP='203.0.113.8'") || ssh.ranAny("ip -4 route get") {
+		t.Error("--force must keep configured addresses even on a separate default route")
 	}
 	// --force over a running node must restart to apply the rewritten config.
 	if !ssh.ranAny("systemctl restart rke2-server") {
@@ -413,7 +448,24 @@ func serverJoinOpts(ssh ports.SSHClient) InstallOptions {
 	o := baseOpts(ssh)
 	o.JoinToken = testToken // defined in join_test.go (same package)
 	o.JoinServer = "203.0.113.10"
+	o.Firewall = map[string]string{
+		"KDC_OVN_GUARD_SERVERS": "203.0.113.10,198.51.100.5",
+		"KDC_OVN_GUARD_NODES":   "203.0.113.10,198.51.100.5,198.51.100.6",
+	}
 	return o
+}
+
+func TestServerJoinRequiresInventoryOrSource(t *testing.T) {
+	for _, key := range []string{"KDC_OVN_GUARD_SERVERS", "KDC_OVN_GUARD_NODES"} {
+		t.Setenv(key, "")
+		ssh := &fakeSSH{}
+		o := serverJoinOpts(ssh)
+		o.NodeIP = "198.51.100.5"
+		delete(o.Firewall, key)
+		if err := Install(t.Context(), o); err == nil || !strings.Contains(err.Error(), "--join-server") || ssh.putCalls != 0 {
+			t.Fatal("joined a server without a full OVN plan", key, err)
+		}
+	}
 }
 
 func TestInstall_ServerJoin_HappyPath(t *testing.T) {
@@ -428,12 +480,15 @@ func TestInstall_ServerJoin_HappyPath(t *testing.T) {
 	if err := Install(context.Background(), o); err != nil {
 		t.Fatalf("server join: %v", err)
 	}
-	if ssh.putCalls != 1 || ssh.putPath != remoteScriptPath {
+	if ssh.putCalls != 3 || ssh.putPath != remoteScriptPath {
 		t.Errorf("installer not pushed: calls=%d path=%s", ssh.putCalls, ssh.putPath)
 	}
-	// The join token + server IP must be appended as positional args...
-	if !ssh.ranAny("bash " + remoteScriptPath + " '" + testToken + "' '203.0.113.10'") {
-		t.Errorf("join positional args missing: %v", ssh.ranCmds)
+	// The tokens go into the file, never into a command...
+	if !ssh.ranAny("bash "+remoteScriptPath+" '@"+remoteJoinTokenPath+"' '203.0.113.10'") || ssh.ranAny(testToken) {
+		t.Errorf("join arguments wrong: %v", ssh.ranCmds)
+	}
+	if ssh.putJoin != testToken+"\n"+testToken+"\n" {
+		t.Errorf("token file is %q", ssh.putJoin)
 	}
 	// ...but the token must never appear in operator output.
 	if strings.Contains(out.String(), testToken) {
@@ -594,5 +649,39 @@ func TestInstall_FreshDoesNotRestart(t *testing.T) {
 	}
 	if ssh.ranAny("systemctl restart rke2-server") {
 		t.Error("fresh install must not restart rke2-server")
+	}
+}
+
+func TestInstall_ServerJoin_AgentToken(t *testing.T) {
+	const agent = "cafef00d"
+	leaked := "bash " + remoteScriptPath + " '" + testToken + "' '203.0.113.10' '" + agent + "'"
+	for _, fail := range []bool{false, true} {
+		ssh := &fakeSSH{runs: map[string]string{
+			"ip -4 route get":                 "1.1.1.1 dev eth0 src 198.51.100.5",
+			"systemctl is-active rke2-server": "inactive",
+			"bash " + remoteScriptPath:        leaked,
+		}}
+		if fail {
+			ssh.runErr = map[string]error{"bash " + remoteScriptPath: fmt.Errorf("ssh: run %q: exit status 1", leaked)}
+		}
+		o := serverJoinOpts(ssh)
+		o.AgentToken = agent
+		var out bytes.Buffer
+		o.Out = &out
+		err := Install(context.Background(), o)
+		if (err != nil) != fail {
+			t.Fatalf("fail=%v: %v", fail, err)
+		}
+		if ssh.putJoin != testToken+"\n"+agent+"\n" || ssh.ranAny(agent) || ssh.ranAny(testToken) {
+			t.Errorf("tokens: file %q, commands %v", ssh.putJoin, ssh.ranCmds)
+		}
+		if text := out.String() + fmt.Sprint(err); strings.Contains(text, agent) || strings.Contains(text, testToken) {
+			t.Errorf("token leaked: %s", text)
+		}
+	}
+	o := baseOpts(&fakeSSH{})
+	o.AgentToken = agent
+	if err := o.validate(); err == nil {
+		t.Error("an agent token without a join must be refused")
 	}
 }

@@ -180,8 +180,8 @@ Renewal follows compatible writer image changes and additions of recognized
 unpriced families. Existing fee families, SKUs, authority and keys remain
 fixed. Removing a family or changing a priced family, SKU or another source
 term stops the pass with an error and needs the billing operator. The pass
-then logs `payg task attempt failed` on each slot and the `PaygTaskSlotsMissed`
-alert fires. The affected hours stay uncharged until it is resolved.
+then logs `payg task attempt failed` on each slot and the `PaygMeterDown`
+alert fires after an hour. The affected hours stay uncharged until it is resolved.
 
 ## Turning it off
 

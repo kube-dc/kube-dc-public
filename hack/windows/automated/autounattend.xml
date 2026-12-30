@@ -1,23 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Windows 11 unattended BUILD answer file — kube-dc golden bake.
-  Rewritten 2026-08-06 against docs/prd/windows-bake-review-2026-08-06.md.
+  Unattended BUILD answer file for Windows 11 and Windows Server 2022 and 2025.
+  bake.sh renders it with envsubst and says there how the versions differ.
 
   THIS FILE IS BUILD-ONLY. It is deleted before sealing, and a CLONE never sees
   it: sysprep seals with cloudbase-init's own Unattend.xml, so tenant VMs boot
-  into cloudbase-init (user, password, SSH keys, hostname, volume-extend) rather
-  than into OOBE.
+  into cloudbase-init (user, SSH keys, hostname, volume-extend) rather than into OOBE.
 
-  Fixes vs the first draft (all from the codex pre-run review):
-   - viostor (virtio-blk) is loaded, not vioscsi — the root disk is bus: virtio,
+   - viostor (virtio-blk) is loaded, not vioscsi: the root disk is bus: virtio,
      so with vioscsi alone Setup sees NO target disk.
-   - vioserial is loaded — qemu-guest-agent talks to KubeVirt over virtio-serial;
-     without it the service runs but AgentConnected stays false (the exact defect
-     of the 2026-07-09 golden).
-   - <ProductKey> removed entirely (an empty <Key/> is invalid for eval media).
-   - Driver paths are searched across drive letters instead of hard-coding E:.
-   - ONE FirstLogonCommand -> bootstrap.ps1. <Order> does not serialize on modern
-     Windows, so the previous five parallel commands could seal mid-install.
+   - vioserial is loaded: qemu-guest-agent talks to KubeVirt over virtio-serial;
+     without it the service runs but AgentConnected stays false.
+   - No <ProductKey>: evaluation media needs none, and an empty <Key/> is invalid.
+   - ONE FirstLogonCommand, which runs bootstrap.ps1. <Order> does not serialize on
+     modern Windows, so several commands could seal in the middle of an install.
    - Administrator is set via <AdministratorPassword>, not as a LocalAccount.
 -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
@@ -48,21 +44,36 @@
         <!-- The virtio ISO's letter is not stable in WinPE, so every plausible
              drive is listed; missing paths are ignored by Setup. viostor is the
              one that makes the virtio-blk root disk visible. -->
-        <PathAndCredentials wcm:action="add" wcm:keyValue="1"><Path>D:\viostor\w11\amd64</Path></PathAndCredentials>
-        <PathAndCredentials wcm:action="add" wcm:keyValue="2"><Path>E:\viostor\w11\amd64</Path></PathAndCredentials>
-        <PathAndCredentials wcm:action="add" wcm:keyValue="3"><Path>F:\viostor\w11\amd64</Path></PathAndCredentials>
-        <PathAndCredentials wcm:action="add" wcm:keyValue="4"><Path>D:\vioserial\w11\amd64</Path></PathAndCredentials>
-        <PathAndCredentials wcm:action="add" wcm:keyValue="5"><Path>E:\vioserial\w11\amd64</Path></PathAndCredentials>
-        <PathAndCredentials wcm:action="add" wcm:keyValue="6"><Path>F:\vioserial\w11\amd64</Path></PathAndCredentials>
-        <PathAndCredentials wcm:action="add" wcm:keyValue="7"><Path>D:\NetKVM\w11\amd64</Path></PathAndCredentials>
-        <PathAndCredentials wcm:action="add" wcm:keyValue="8"><Path>E:\NetKVM\w11\amd64</Path></PathAndCredentials>
-        <PathAndCredentials wcm:action="add" wcm:keyValue="9"><Path>F:\NetKVM\w11\amd64</Path></PathAndCredentials>
-        <PathAndCredentials wcm:action="add" wcm:keyValue="10"><Path>D:\Balloon\w11\amd64</Path></PathAndCredentials>
-        <PathAndCredentials wcm:action="add" wcm:keyValue="11"><Path>E:\Balloon\w11\amd64</Path></PathAndCredentials>
-        <PathAndCredentials wcm:action="add" wcm:keyValue="12"><Path>F:\Balloon\w11\amd64</Path></PathAndCredentials>
-        <PathAndCredentials wcm:action="add" wcm:keyValue="13"><Path>D:\viorng\w11\amd64</Path></PathAndCredentials>
-        <PathAndCredentials wcm:action="add" wcm:keyValue="14"><Path>E:\viorng\w11\amd64</Path></PathAndCredentials>
-        <PathAndCredentials wcm:action="add" wcm:keyValue="15"><Path>F:\viorng\w11\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="1"><Path>D:\viostor\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="2"><Path>E:\viostor\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="3"><Path>F:\viostor\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="4"><Path>G:\viostor\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="5"><Path>H:\viostor\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="6"><Path>I:\viostor\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="7"><Path>D:\vioserial\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="8"><Path>E:\vioserial\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="9"><Path>F:\vioserial\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="10"><Path>G:\vioserial\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="11"><Path>H:\vioserial\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="12"><Path>I:\vioserial\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="13"><Path>D:\NetKVM\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="14"><Path>E:\NetKVM\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="15"><Path>F:\NetKVM\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="16"><Path>G:\NetKVM\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="17"><Path>H:\NetKVM\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="18"><Path>I:\NetKVM\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="19"><Path>D:\Balloon\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="20"><Path>E:\Balloon\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="21"><Path>F:\Balloon\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="22"><Path>G:\Balloon\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="23"><Path>H:\Balloon\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="24"><Path>I:\Balloon\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="25"><Path>D:\viorng\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="26"><Path>E:\viorng\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="27"><Path>F:\viorng\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="28"><Path>G:\viorng\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="29"><Path>H:\viorng\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
+        <PathAndCredentials wcm:action="add" wcm:keyValue="30"><Path>I:\viorng\${WIN_VIRTIO_DIR}\amd64</Path></PathAndCredentials>
       </DriverPaths>
     </component>
 
@@ -88,11 +99,10 @@
       <ImageInstall>
         <OSImage>
           <InstallFrom>
-            <!-- Verify against the staged ISO before a bake:
-                 dism /Get-WimInfo /WimFile:<mount>\sources\install.wim -->
+            <!-- What an ISO holds: dism /Get-WimInfo /WimFile:<mount>\sources\install.wim -->
             <MetaData wcm:action="add">
-              <Key>/IMAGE/NAME</Key>
-              <Value>Windows 11 Enterprise Evaluation</Value>
+              <Key>/IMAGE/${WIN_IMAGE_KEY}</Key>
+              <Value>${WIN_IMAGE}</Value>
             </MetaData>
           </InstallFrom>
           <InstallTo><DiskID>0</DiskID><PartitionID>3</PartitionID></InstallTo>
@@ -105,6 +115,7 @@
         <FullName>kube-dc</FullName>
         <Organization>kube-dc</Organization>
       </UserData>
+      <!-- Windows 11 only; Windows Server checks none of these. -->
       <RunSynchronous>
         <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
         <RunSynchronousCommand wcm:action="add"><Order>2</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassSecureBootCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
@@ -142,7 +153,7 @@
                xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
       <!-- Build-time hostname only; cloudbase-init's SetHostNamePlugin renames
            each tenant clone from its NoCloud metadata. -->
-      <ComputerName>win11-build</ComputerName>
+      <ComputerName>${WIN}-build</ComputerName>
       <TimeZone>UTC</TimeZone>
     </component>
   </settings>
@@ -183,7 +194,7 @@
         <SynchronousCommand wcm:action="add">
           <Order>1</Order>
           <Description>kube-dc golden bootstrap (QGA, OpenSSH, cloudbase-init, cleanup, sysprep)</Description>
-          <CommandLine>cmd /c for %d in (D E F G H I) do if exist %d:\bootstrap.ps1 powershell -ExecutionPolicy Bypass -NoProfile -File %d:\bootstrap.ps1</CommandLine>
+          <CommandLine>cmd /c for %d in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist %d:\launch-bootstrap.cmd call %d:\launch-bootstrap.cmd</CommandLine>
         </SynchronousCommand>
       </FirstLogonCommands>
     </component>

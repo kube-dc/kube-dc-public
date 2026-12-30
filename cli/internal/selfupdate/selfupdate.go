@@ -7,10 +7,11 @@
 // The user is told after their command finished.
 //
 // Signing is prepared but off: with PublicKey set, the release must also
-// carry checksums.txt.sig, an ed25519 signature of checksums.txt
-// (cli/hack/release-signing), and an unsigned or wrongly signed release is
-// refused. A build with a key never accepts an unsigned release, so turning
-// signing on cannot be undone by leaving the signature out.
+// carry checksums.txt.sig, an ed25519 signature of its tag and checksums.txt
+// (SignedMessage, cli/hack/release-signing), and an unsigned or wrongly
+// signed release is refused. A build with a key never accepts an unsigned
+// release, so turning signing on cannot be undone by leaving the signature
+// out.
 //
 // Nothing is changed when the build is a development build, when
 // KUBE_DC_NO_UPDATE is set, in CI or when the terminal is not interactive,
@@ -45,7 +46,8 @@ import (
 // Empty for now: releases are verified against checksums.txt over HTTPS only.
 // To turn signing on, follow cli/hack/release-signing/README.md: the release
 // workflow signs with the matching private key, and this constant gets its
-// public half.
+// public half. Kube-DC Desktop pins the same key
+// (kube-dc/ui, apps/desktop/resources/kube-dc-cli.json).
 const PublicKey = ""
 
 // DefaultAPI is the GitHub API base; KUBE_DC_UPDATE_URL overrides it (tests).
@@ -135,8 +137,15 @@ func SkipReason(current string, args []string, env func(string) string, interact
 		switch args[0] {
 		// The kubectl exec plugin: its stdout is read by kubectl, it runs on
 		// every kubectl call, and it must stay fast and quiet.
-		case "credential", "completion", "__complete", "__completeNoDesc", "update", "help":
+		// kube-dc session: read by Kube-DC Desktop, with the same constraints.
+		case "credential", "session", "completion", "__complete", "__completeNoDesc", "update", "help":
 			return "command " + args[0]
+		case "vpn":
+			// The service and its installation run as administrator, and
+			// connect stays: none of them may replace the program.
+			if len(args) > 1 && (args[1] == "service" || args[1] == "connect") {
+				return "command vpn " + args[1]
+			}
 		}
 	}
 	if managedPath(exe) {
@@ -297,16 +306,25 @@ func (u *Updater) download(ctx context.Context, r *Release, name string, limit i
 	return nil, fmt.Errorf("release %s has no %s", r.Tag, name)
 }
 
+// SignedMessage is what a release's signature covers: its tag, then its
+// checksums.txt. The list names no version, so without the tag an old signed
+// release could be published again under a newer tag and install as an update.
+// Kube-DC Desktop checks the same message (kube-dc/ui,
+// apps/desktop/scripts/bundle-cli.ts); a change here breaks both.
+func SignedMessage(tag string, checksums []byte) []byte {
+	return append([]byte("kube-dc CLI release "+tag+"\n"), checksums...)
+}
+
 // Verified returns the SHA-256 the checksums list gives for name. With a key
-// the list must carry its valid signature; without one (signing off) the
-// signature is not read.
-func Verified(checksums, signature []byte, key ed25519.PublicKey, name string) (string, error) {
+// the list must carry its valid signature for this tag; without one (signing
+// off) the signature is not read.
+func Verified(tag string, checksums, signature []byte, key ed25519.PublicKey, name string) (string, error) {
 	if key != nil {
 		sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(signature)))
 		if err != nil || len(sig) != ed25519.SignatureSize {
 			return "", errors.New("checksums signature is malformed")
 		}
-		if !ed25519.Verify(key, checksums, sig) {
+		if !ed25519.Verify(key, SignedMessage(tag, checksums), sig) {
 			return "", errors.New("checksums signature does not verify")
 		}
 	}
@@ -336,7 +354,7 @@ func (u *Updater) Install(ctx context.Context, r *Release) error {
 			return err
 		}
 	}
-	want, err := Verified(sums, sig, u.PublicKey, u.AssetName())
+	want, err := Verified(r.Tag, sums, sig, u.PublicKey, u.AssetName())
 	if err != nil {
 		return err
 	}
@@ -346,7 +364,7 @@ func (u *Updater) Install(ctx context.Context, r *Release) error {
 	}
 	got := sha256.Sum256(bin)
 	if hex.EncodeToString(got[:]) != want {
-		return fmt.Errorf("%s does not match its signed checksum", u.AssetName())
+		return fmt.Errorf("%s does not match its checksum in checksums.txt", u.AssetName())
 	}
 	return replace(u.Executable, bin, u.GOOS)
 }

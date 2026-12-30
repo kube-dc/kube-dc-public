@@ -15,38 +15,37 @@ console password. Cloudbase-Init reads SSH public keys from the NoCloud disk.
 
 In the commands below, replace `<backing-namespace>` with the generated `<organization>-<project>` namespace for the operator Project used to build and validate the image.
 
-Before publishing, validate the restored golden in the project namespace.
-
-```sh
-./hack/windows/automated/validate-clone.sh <backing-namespace> <block-snapshot-name>
-```
-
-A passing gate reports key-based SSH and an authenticated RDP desktop. To
-qualify a Filesystem snapshot, set `EXPECTED_VOLUME_MODE=Filesystem` explicitly.
+Before publishing, start a clone of the golden's snapshot and check it. See
+[Gating](os-image-operations.md#gating).
 
 ## Licensing model: bring your own license
 
-Kube-DC ships the Windows golden image as an **evaluation-based starter build**:
-it is produced from the Microsoft Windows 11 Enterprise **Evaluation** ISO and is
-intended to let a Project user start working immediately (instant clone, drivers,
-guest-agent and SSH/RDP pre-configured).
+Kube-DC makes its Windows images from Microsoft's public **evaluation** ISOs, without a
+product key. A Project user can start working at once: the clone is ready in minutes, with
+drivers, guest agent, SSH and RDP set up.
 
 **The platform does not provide a Windows license.** The customer is responsible
-for licensing every Windows VM they run:
+for licensing every Windows VM they run.
 
-- Activate with your own key inside the VM (`slmgr /ipk <product-key>` then
-  `slmgr /ato`), or point the VM at your organisation's KMS
-  (`slmgr /skms kms.example.com` + `slmgr /ato`).
-- Evaluation builds are time-limited by Microsoft (90 days). Assign a license
-  before the evaluation window ends; an expired evaluation shuts down hourly.
-- Operators: never publish a pre-activated or volume-licensed image as the
-  shared golden. The shared image must stay the neutral evaluation base, so
-  each customer applies their own entitlement.
+- **The evaluation belongs to the VM.** It starts when the VM starts for the first time:
+  90 days for Windows 11 Enterprise, 180 days for Windows Server. The VM needs HTTPS to
+  Microsoft for that. `cscript //nologo C:\Windows\System32\slmgr.vbs /xpr` in the VM shows
+  when it ends.
+- **Without a running evaluation, Windows shuts the VM down every hour.** This happens
+  when the period is over, and in a new VM that could not reach Microsoft. For the second
+  case, open the network and run the same command with `/ato` in the VM.
+- **Windows Server can be converted** to the licensed edition with the customer's own key.
+  See [Activate Windows](/cloud/tutorials/virtual-machines/windows-server-vm#activate-windows).
+- **Windows 11 cannot be converted.** Microsoft offers no upgrade from this evaluation to
+  a licensed edition, and it refuses other product keys (error `0xC004F069`). A customer
+  with a Windows 11 license needs an image made from their own licensed media. Import it
+  into their Project only, never into the shared bucket.
+- **Never publish an activated or volume-licensed image as the shared golden.** The shared
+  image must stay the neutral evaluation copy.
 - The golden and installer media live in the **anonymously readable**
   `cdi-os-images` bucket (CDI imports without credentials). That is an accepted,
   documented posture *because* the media is evaluation-grade and key-free. See
-  "Windows media in the public image bucket" in
-  [OS-image operations](os-image-operations.md). It is exactly why the rule above
+  [Distribution](os-image-operations.md#distribution). It is exactly why the rule above
   is absolute: publishing an activated or licensed image there would turn an
   accepted exposure into a redistribution problem.
 

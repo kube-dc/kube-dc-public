@@ -62,7 +62,7 @@ kubectl -n kube-dc create job --from=cronjob/cdi-os-mirror-bucket-policy cdi-os-
 A generation stays while anything can still need it:
 
 - the selection ConfigMap `vm-ssh-image-candidates/vm-ssh-managed-images`. It holds the selected record in `managed-ssh-images.json`, the record for a rollback in `previous.json`, and entries built but not yet selected in `pending.json`.
-- Project image catalogs, whose mirrors point at the generation's snapshots. A superseded catalog entry is kept for 30 days, so where Project catalogs run, a generation lives at least that long.
+- Project image catalogs, whose mirrors point at the generation's snapshots. A superseded catalog entry is kept for 30 days (`backend.vmSSH.projectCatalog.retentionDays`), so where Project catalogs run, a generation lives at least that long.
 - VMs cloned from those snapshots, and any other snapshot content that uses the same Ceph snapshot.
 - a hold on the selection (`security.kube-dc.com/vm-ssh-site-hold`, set by a rollback). While it is set, nothing is collected.
 - Fleet-managed goldens (objects with Flux labels).
@@ -85,6 +85,14 @@ Both collectors follow one mode:
 | `on` | also deletes | also deletes |
 
 The manager takes it from the chart value `backend.vmSSH.candidateCollection` (`mode`, `graceDays` from 1 to 3650). The site job takes it from `VM_SSH_SITE_COLLECT` on its CronJob. Run `report` for a pass, read the decisions in the manager log, then switch both to `on`.
+
+Where storage is short, lower `backend.vmSSH.projectCatalog.retentionDays` first: a generation goes only after both times, one after the other. Know before you lower it:
+
+- It applies at once. Generations replaced longer ago leave every Project's catalog at the manager's next start, in `report` mode too. That frees no storage by itself, and a higher value later does not bring them back.
+- The selected and the previous release stay, so a rollback by one release needs no new build. A Project that no longer has the previous image first gets its copy of the snapshot again, which takes no extra storage.
+- VMs made from a collected generation keep running. The Project key can still be enabled on them while the Project's catalog has another version of the same OS.
+- A blocked image leaves the catalogs after this time too. The block stays in its own store. Lift a block only after the selected and the previous release no longer contain the image, because later the catalogs do not remember it.
+- While Project catalogs are paused, nothing leaves them. Generations whose time has passed by then leave soon after the pause ends.
 
 Metrics:
 

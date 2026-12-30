@@ -708,16 +708,15 @@ func (c *Client) realKubectlStreamer(ctx context.Context, ns, pod string, cmd []
 		child.Stdin = bytes.NewReader(stdin)
 	}
 
-	// Combined stdout+stderr matches the WS streamer's contract.
-	var combined bytes.Buffer
-	child.Stdout = &combined
-	child.Stderr = &combined
-	err := child.Run()
-	out := combined.Bytes()
-	if err != nil {
-		return out, fmt.Errorf("k8s: kubectl exec %s/%s: %w", ns, pod, err)
+	// kubectl can announce its default container on stderr even when exec
+	// succeeds. Keep those diagnostics out of structured HTTP and JSON replies.
+	var stdout, stderr bytes.Buffer
+	child.Stdout = &stdout
+	child.Stderr = &stderr
+	if err := child.Run(); err != nil {
+		return append(stdout.Bytes(), stderr.Bytes()...), fmt.Errorf("k8s: kubectl exec %s/%s: %w", ns, pod, err)
 	}
-	return out, nil
+	return stdout.Bytes(), nil
 }
 
 // resolveKubectl returns the absolute path to `kubectl` if it's on

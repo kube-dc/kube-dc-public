@@ -44,6 +44,10 @@ func vpnError(err error) error {
 		out.Message = msg
 	}
 	if out.Code == "" && out.Message == "" {
+		if api.Status >= 300 && api.Status < 400 {
+			out.Message = "The cloud answered with a redirect, which is not followed."
+			return out
+		}
 		if api.Status == 404 {
 			// The backend answers 404 before anything else when VPN
 			// access is off on the installation.
@@ -117,12 +121,15 @@ type VPNDevice struct {
 
 // VPNConnection is what a client needs besides its private key.
 type VPNConnection struct {
-	Engine          string       `json:"engine" yaml:"engine"`
-	Host            string       `json:"host" yaml:"host"`
-	Port            int          `json:"port" yaml:"port"`
-	Transport       string       `json:"transport" yaml:"transport"`
-	TunnelAddress   string       `json:"tunnelAddress" yaml:"tunnelAddress"`
-	GatewayAddress  string       `json:"gatewayAddress" yaml:"gatewayAddress"`
+	Engine         string `json:"engine" yaml:"engine"`
+	Host           string `json:"host" yaml:"host"`
+	Port           int    `json:"port" yaml:"port"`
+	Transport      string `json:"transport" yaml:"transport"`
+	TunnelAddress  string `json:"tunnelAddress" yaml:"tunnelAddress"`
+	GatewayAddress string `json:"gatewayAddress" yaml:"gatewayAddress"`
+	// MTU is the largest tunnel MTU the gateway takes (WireGuard), or 0
+	// while the gateway has not reported it.
+	MTU             int          `json:"mtu,omitempty" yaml:"mtu,omitempty"`
 	ServerPublicKey string       `json:"serverPublicKey,omitempty" yaml:"serverPublicKey,omitempty"`
 	CA              string       `json:"ca,omitempty" yaml:"ca,omitempty"`
 	Certificate     string       `json:"certificate,omitempty" yaml:"certificate,omitempty"`
@@ -222,6 +229,16 @@ func (c *Client) VPNDevices(ctx context.Context, org string, all bool, gateway s
 func (c *Client) VPNRegister(ctx context.Context, org string, req VPNRegisterRequest) (*VPNRegistration, error) {
 	var out VPNRegistration
 	if err := c.doWithLimit(ctx, "POST", vpnPath(org, "devices"), req, &out, vpnMaxResponse); err != nil {
+		return nil, vpnError(err)
+	}
+	return &out, nil
+}
+
+// VPNRenew gives a WireGuard app device a new expiry, and wakes its gateway.
+// A device that has ended is refused as NotRenewable: register again.
+func (c *Client) VPNRenew(ctx context.Context, org, id string) (*VPNDevice, error) {
+	var out VPNDevice
+	if err := c.doWithLimit(ctx, "POST", vpnPath(org, "devices", id, "renew"), nil, &out, vpnMaxResponse); err != nil {
 		return nil, vpnError(err)
 	}
 	return &out, nil

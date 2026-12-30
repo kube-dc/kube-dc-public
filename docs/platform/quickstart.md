@@ -193,8 +193,13 @@ sight. A key that later *changes* is always refused, whichever you pick.
 :::
 
 ```bash
+# The same patched Kubernetes release on every node. The default of CLI v0.9.36
+# and earlier, 1.35.9, has known vulnerabilities (Installation Guide §2.0).
+RKE2_VERSION=v1.35.12+rke2r1
+
 # First control-plane node. Review with --dry-run first if you like.
 kube-dc bootstrap install dc1-master-1 \
+  --rke2-version "$RKE2_VERSION" \
   --ssh-host "$KUBE_DC_SSH_USER@192.168.0.11" \
   --name dc1-master-1 \
   --domain dc.example.com \
@@ -205,11 +210,13 @@ kube-dc bootstrap install dc1-master-1 \
 # Second and third control-plane nodes. --domain and --preset must MATCH the
 # first node, or the API certificate SANs diverge between control planes.
 kube-dc bootstrap install dc1-master-2 \
+  --rke2-version "$RKE2_VERSION" \
   --ssh-host "$KUBE_DC_SSH_USER@192.168.0.12" --name dc1-master-2 \
   --join-server "$KUBE_DC_SSH_USER@192.168.0.11" --role server \
   --domain dc.example.com --preset cloud-vlan --node-ip 192.168.0.12
 
 kube-dc bootstrap install dc1-master-3 \
+  --rke2-version "$RKE2_VERSION" \
   --ssh-host "$KUBE_DC_SSH_USER@192.168.0.13" --name dc1-master-3 \
   --join-server "$KUBE_DC_SSH_USER@192.168.0.11" --role server \
   --domain dc.example.com --preset cloud-vlan --node-ip 192.168.0.13

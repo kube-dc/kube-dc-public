@@ -39,6 +39,11 @@ The standard shared plans use `tenant-native`. It publishes the service
 as internal Services inside your Project's network. Workloads in the same
 Project connect to them directly. It allocates no public address.
 
+If your provider bills Ceph RBD by measured usage, you can create, resize
+or expand storage for `forgejo-basic` and `registry-development` without a
+fixed quote. Your organization's compute and storage rates still apply.
+Neither plan adds a management fee. The plan's size limits still apply.
+
 The console's creation sheet lists the published plans of a class under
 **Advanced · pick a published plan**, and its **or get the YAML for GitOps**
 link shows the names it selected.

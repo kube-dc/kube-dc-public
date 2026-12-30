@@ -99,13 +99,13 @@ export function ManagedSshGenerationLifecycleDiagram(): React.JSX.Element {
   return (
     <LinearFlowDiagram
       caption="A generation is built and imported as pending, becomes the selected image, stays as the rollback record and in Project catalogs after the next build, and is collected only after nothing has named it for the grace period."
-      description="A generation starts as pending: built, published and imported, but not yet selected. It then becomes selected, and new VMs clone it. When a newer generation is selected, it is kept as the rollback record in previous.json, and Project catalogs keep its entry as Retained for 30 days. Once no record, catalog, mirror, snapshot content or hold names it, it is unused, and a 7-day grace period starts. After the grace period the manager deletes the candidate, and a later site job run removes its directory in the bucket."
+      description="A generation starts as pending: built, published and imported, but not yet selected. It then becomes selected, and new VMs clone it. When a newer generation is selected, it is kept as the rollback record in previous.json, and Project catalogs keep its entry as Retained for the retention time, 30 days by default. Once no record, catalog, mirror, snapshot content or hold names it, it is unused, and a 7-day grace period starts. After the grace period the manager deletes the candidate, and a later site job run removes its directory in the bucket."
       diagramId="managed-ssh-generation-lifecycle"
       sectionLabel="THE LIFE OF ONE GENERATION"
       steps={[
         {title: 'Pending', detail: ['built, imported', 'not selected'], tone: 'source', icon: Boxes},
         {title: 'Selected', detail: ['new VMs', 'clone it'], tone: 'accent', icon: ListChecks},
-        {title: 'Superseded', detail: ['rollback record', 'catalog 30 days'], icon: Boxes},
+        {title: 'Superseded', detail: ['rollback record', 'catalog retention'], icon: Boxes},
         {title: 'Unused', detail: ['nothing names it', '7-day grace'], tone: 'muted', icon: Boxes},
         {title: 'Collected', detail: ['candidate, then', 'bucket copy'], tone: 'muted', icon: Boxes},
       ]}

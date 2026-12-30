@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -182,9 +183,29 @@ func (o *RKE2HostOperations) recheckPermit(ctx context.Context, host Host, permi
 	return RecheckFreshHost(ctx, o.compiled, host, permit.reviewed, o.ssh)
 }
 
+// Every reviewed host is authorized before the first start. No additional
+// SSH hosts are discovered or written outside the approved setup plan.
+func (o *RKE2HostOperations) firewallSettings() map[string]string {
+	settings := map[string]string{"POD_CIDR": o.podCIDR}
+	for key, value := range o.compiled.Init.Sets {
+		settings[key] = value
+	}
+	var servers, nodes []string
+	for _, host := range o.compiled.Spec.Hosts {
+		nodes = append(nodes, host.ManagementAddress)
+		if host.Role == "server" {
+			servers = append(servers, host.ManagementAddress)
+		}
+	}
+	settings["KDC_OVN_GUARD_SERVERS"] = strings.Join(servers, ",")
+	settings["KDC_OVN_GUARD_NODES"] = strings.Join(nodes, ",")
+	return settings
+}
+
 func (o *RKE2HostOperations) serverOptions(host Host) rke2.InstallOptions {
 	return rke2.InstallOptions{
-		SSH: o.ssh, Host: o.pinnedHost(host), NodeName: host.ID, Domain: o.compiled.Init.Domain,
+		Firewall: o.firewallSettings(),
+		SSH:      o.ssh, Host: o.pinnedHost(host), NodeName: host.ID, Domain: o.compiled.Init.Domain,
 		PodCIDR: o.podCIDR, ServiceCIDR: o.serviceCIDR, ClusterDNS: o.clusterDNS,
 		NodeIP: host.ManagementAddress, RKE2Version: o.compiled.Spec.Release.RKE2Version,
 		TrustedCA: o.trustedCA, Out: io.Discard, Artifacts: o.artifactsFor(host), BeforeConfigure: o.beforeConfigure(host),
@@ -267,6 +288,10 @@ func (o *RKE2HostOperations) JoinServer(ctx context.Context, primary, host Host)
 	if err != nil {
 		return err
 	}
+	agentToken, err := rke2.ResolveAgentToken(ctx, o.ssh, o.pinnedHost(primary), token, "")
+	if err != nil {
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -274,7 +299,7 @@ func (o *RKE2HostOperations) JoinServer(ctx context.Context, primary, host Host)
 		return err
 	}
 	opts := o.serverOptions(host)
-	opts.JoinToken, opts.JoinServer = token, cpIP
+	opts.JoinToken, opts.JoinServer, opts.AgentToken = token, cpIP, agentToken
 	return rke2.Install(ctx, opts)
 }
 
@@ -301,7 +326,7 @@ func (o *RKE2HostOperations) JoinWorker(ctx context.Context, primary, host Host)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	token, cpIP, err := rke2.ResolveJoinCredentials(ctx, o.ssh, o.pinnedHost(primary), "", primary.ManagementAddress, io.Discard)
+	token, cpIP, err := rke2.ResolveWorkerJoinCredentials(ctx, o.ssh, o.pinnedHost(primary), "", primary.ManagementAddress, io.Discard)
 	if err != nil {
 		return err
 	}
@@ -309,7 +334,8 @@ func (o *RKE2HostOperations) JoinWorker(ctx context.Context, primary, host Host)
 		return err
 	}
 	return rke2.JoinWorker(ctx, rke2.JoinWorkerOptions{
-		SSH: o.ssh, Worker: o.pinnedHost(host), WorkerName: host.ID, WorkerIP: host.ManagementAddress,
+		Firewall: o.firewallSettings(),
+		SSH:      o.ssh, Worker: o.pinnedHost(host), WorkerName: host.ID, WorkerIP: host.ManagementAddress,
 		ControlPlane: o.pinnedHost(primary), JoinToken: token, CPHost: cpIP,
 		RKE2Version: o.compiled.Spec.Release.RKE2Version, TrustedCA: o.trustedCA, Out: io.Discard, Artifacts: o.artifactsFor(host), BeforeConfigure: o.beforeConfigure(host),
 	})

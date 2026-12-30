@@ -551,9 +551,13 @@ add_drivers+=" megaraid_sas mpt3sas ahci nvme sd_mod "
 To check an image, list the initramfs contents with `lsinitrd` and confirm that
 your storage driver is present.
 
+Install `nfs-common` only if a workload needs NFS. It starts `rpcbind`, which
+can expose TCP and UDP port 111. Check existing mounts and keep that port
+private before enabling NFS.
+
 Also install the packages and settings that Kube-DC hosts need:
 
-- `chrony`, `curl`, `iptables`, `jq`, `ethtool`, `lldpd`, `nfs-common`,
+- `chrony`, `curl`, `iptables`, `jq`, `ethtool`, `lldpd`, `nftables`,
   `open-iscsi`, `multipath-tools`, and `sg3-utils`;
 - `nf_conntrack` in `/etc/modules-load.d/`;
 - `net.ipv4.ip_forward=1`, `fs.inotify.max_user_watches=1524288`, and

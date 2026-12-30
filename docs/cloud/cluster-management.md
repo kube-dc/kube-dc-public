@@ -5,7 +5,7 @@ import {
 
 # Manage a Managed Cluster
 
-After your Managed Cluster is running, you can deploy workloads, expose Services, use persistent storage, scale worker pools, and manage its lifecycle.
+After your Managed Cluster is running, you can deploy workloads, expose Services, use persistent storage, scale worker pools, tune the kube-scheduler, and manage its lifecycle.
 
 ## Get the kubeconfig
 
@@ -605,10 +605,156 @@ kubectl get kdccluster dev -n acme-production \
 | `Placement` | The infrastructure could not place another node right now. |
 | `RollingUpdate` | An upgrade or rollout is in progress; scaling resumes afterwards. |
 
+## Tune the kube-scheduler
+
+Each Managed Cluster runs its own kube-scheduler. Its settings decide which
+node a new Pod lands on. Use `spec.scheduler` to change how it ranks nodes. For
+example, you can give more weight to nodes that already hold a Pod's images
+(ImageLocality), pack Pods onto fewer nodes instead of spreading them, turn
+score plugins off, or add more scheduler profiles. Pods that are already
+running stay where they are.
+
+Scheduler settings need a cluster managed through Cluster API
+(`spec.enableClusterAPI: true`). Without `spec.scheduler`, the platform passes
+no scheduler configuration to the control plane.
+
+### How a change is applied
+
+The platform does not put new settings on the control plane straight away:
+
+1. It runs the cluster's own kube-scheduler image, with the control plane's
+   feature gates, on the settings in a short check outside the cluster. The
+   state is `Checking`.
+2. If kube-scheduler can build its configuration from them, the control
+   plane rolls out with the new settings (`Applying`), then reports `Applied`.
+3. If kube-scheduler refuses them, the state is `Rejected` and the message
+   gives kube-scheduler's reason. The cluster keeps the scheduler it runs.
+
+During a Kubernetes upgrade, the settings are checked again with the new
+version first. The control plane upgrade waits up to 5 minutes for that check.
+If the new version refuses the settings, or the check takes longer, the
+upgrade goes ahead with the Kubernetes defaults, and the status says why. Fix
+the settings, and they are checked again. While the check runs, worker pools
+stay on the control plane's current Kubernetes version (and the cluster
+autoscaler on its matching image); other worker pool changes, such as a new
+node image, can still roll out.
+
+The check depends on the kube-scheduler image and the control plane's feature
+gates as well as the settings. When either changes without a version upgrade,
+the settings come off at once and are checked again: the control plane rolls
+out without them, and rolls out a second time with them once they pass. In
+between, Pods that name another profile in `spec.schedulerName` stay
+`Pending`, and the default profile places Pods with the Kubernetes defaults.
+Settings the control plane now refuses stay off until you fix them.
+
+### Change the settings in the console
+
+1. Open the cluster detail page and select the **Configuration** tab.
+2. In the **Scheduler settings** card, click **Edit**.
+3. In **Fields**, set the score plugin weights, turn plugins on or off, pick
+   the **NodeResourcesFit scoring** strategy (spread or bin-pack), and set the
+   share of nodes to score. Leave a weight empty for the Kubernetes default.
+4. Use **YAML** for more profiles, plugins turned off everywhere
+   (`multiPoint`), and plugin arguments. Field edits keep everything else in
+   the YAML.
+5. Click **Apply**. The card shows the state and, when the settings are
+   refused, kube-scheduler's reason.
+
+**Remove settings** followed by **Apply** removes all scheduler
+settings, including extra profiles.
+
+### Change the settings with kubectl
+
+This example gives ImageLocality weight 10 in the default profile, packs Pods
+onto the most used nodes, and adds a `batch` profile that skips ImageLocality:
+
+```yaml
+spec:
+  scheduler:
+    profiles:
+      - schedulerName: default-scheduler
+        plugins:
+          score:
+            enabled:
+              - name: ImageLocality
+                weight: 10
+        pluginConfig:
+          - name: NodeResourcesFit
+            args:
+              scoringStrategy:
+                type: MostAllocated
+      - schedulerName: batch
+        plugins:
+          multiPoint:
+            disabled:
+              - name: ImageLocality
+```
+
+Save it as `scheduler.yaml` and apply it as a merge patch. A merge patch
+replaces the whole `profiles` list: include every profile the cluster
+already has (with its plugins and arguments), or Pods that name a profile
+you left out stay Pending.
+
+```bash
+kubectl patch kdccluster dev -n acme-production --type=merge --patch-file scheduler.yaml
+kubectl get kdccluster dev -n acme-production \
+  -o jsonpath='{.metadata.generation} {.status.conditions[?(@.type=="SchedulerConfigured")].observedGeneration}{"\n"}{.status.scheduler}{"\n"}'
+```
+
+The state describes your change only once the `SchedulerConfigured`
+condition's `observedGeneration` (the second number) has reached the
+cluster's `metadata.generation` (the first). Until then it still shows the
+outcome of the previous settings.
+
+Pods choose a profile with `spec.schedulerName`; Pods without it use
+`default-scheduler`. To remove the settings:
+
+```bash
+kubectl patch kdccluster dev -n acme-production --type=merge -p '{"spec":{"scheduler":null}}'
+```
+
+The `SchedulerConfigured` condition is removed as soon as the removal
+starts, so the `observedGeneration` check above does not apply to it. While
+the control plane rolls out without the settings the state is `Default`;
+the removal is done when `status.scheduler` is gone as well:
+
+```bash
+kubectl get kdccluster dev -n acme-production -o jsonpath='{.spec.scheduler}{"|"}{.status.scheduler}{"\n"}'
+```
+
+prints only `|` once it is done.
+
+### What you can set
+
+| Field | Allowed values |
+|---|---|
+| `profiles` | 1 to 5 profiles. One must be `default-scheduler`. Names are lowercase DNS labels. |
+| `percentageOfNodesToScore` | 0 to 100. 0 lets kube-scheduler choose by cluster size. |
+| `plugins.score.enabled` | `ImageLocality`, `InterPodAffinity`, `NodeAffinity`, `NodeResourcesBalancedAllocation`, `NodeResourcesFit`, `PodTopologySpread`, `TaintToleration`, each with `weight` 1 to 100. |
+| `plugins.score.disabled` | The same plugins, or `*` for all of them. A plugin cannot be both enabled and disabled. |
+| `plugins.multiPoint.disabled` | Turns a plugin off at every extension point: `DefaultPreemption`, `ImageLocality`, `InterPodAffinity`, `NodeResourcesBalancedAllocation`, `PodTopologySpread`. A plugin turned off here cannot be enabled in `score`. |
+| `pluginConfig` | Up to 6 entries with `args` for `DefaultPreemption`, `InterPodAffinity`, `NodeAffinity`, `NodeResourcesBalancedAllocation`, `NodeResourcesFit`, `PodTopologySpread`, in the kube-scheduler `v1` format. Binding timeouts (`VolumeBinding`, `DynamicResources`) stay with the platform. On Kubernetes 1.35 with the `DRAExtendedResource` feature gate on, `NodeResourcesBalancedAllocation` may not list an extended resource such as `nvidia.com/gpu` (kube-scheduler 1.35 crashes scoring Pods with it; fixed in 1.36): such settings are `Rejected`, unless that profile turns `NodeResourcesBalancedAllocation` off everywhere (`plugins.multiPoint.disabled`). |
+
+`NodeResourcesFit` `ignoredResources` and `ignoredResourceGroups` are refused:
+they would let Pods land on nodes without the resources they request.
+
+### Scheduler states
+
+| State | Meaning |
+|---|---|
+| `Checking` | kube-scheduler is being started with the settings. |
+| `Applying` | The settings passed; the control plane rolls out with them. |
+| `Applied` | kube-scheduler runs the settings. |
+| `Rejected` | kube-scheduler refused the settings; the message says why. The cluster keeps what it runs, unless that is refused too (after an upgrade or a feature gate change), in which case it runs the Kubernetes defaults. |
+| `Waiting` | The platform waits before it can go on: the check could not run yet or did not finish, the control plane is rolling out or has no available replica, or an update was refused for a while. The message says which; the platform retries. |
+| `Invalid` | The settings cannot be turned into a kube-scheduler configuration; the message says why. |
+| `Unsupported` | This cluster cannot take scheduler settings. |
+| `Default` | The settings were removed; the control plane rolls out without the platform's scheduler configuration. |
+
 ## Upgrade the Kubernetes version
 
-A Managed Cluster upgrade updates the control plane first and then replaces
-workers using a rolling strategy. Plan a maintenance window: application
+When you upgrade the control plane and worker images together, the platform
+updates the control plane first and then rolls out the worker images. Plan a maintenance window: application
 availability depends on replicas, disruption budgets, spare capacity, and
 storage topology.
 
@@ -621,7 +767,9 @@ version.
 
 | Version | Worker Image | Status |
 |---------|-------------|--------|
-| v1.36.1 | `docker.io/shalb/ubuntu-2404-container-disk:v1.36.1` | Latest |
+| v1.37.2 | `docker.io/shalb/ubuntu-2604-container-disk:v1.37.2` | Latest |
+| v1.36.6 | `docker.io/shalb/ubuntu-2604-container-disk:v1.36.6` | Supported |
+| v1.36.1 | `docker.io/shalb/ubuntu-2404-container-disk:v1.36.1` | Supported |
 | v1.35.0 | `docker.io/shalb/ubuntu-2404-container-disk:v1.35.2` | Supported |
 | v1.34.0 | `quay.io/capk/ubuntu-2404-container-disk:v1.34.1` | Supported |
 
@@ -651,7 +799,14 @@ kubectl get kdccluster dev -n acme-production
 
 **Step 2: Upgrade version and worker image**
 
-Patch both `spec.version` and the worker image in a single command:
+Check `status.workerPools[].observedVersion` and the node versions first.
+A pool can trail the control plane by up to two minor versions and can
+never run a newer version. Bring a pool that is two minors behind closer
+before moving the control plane up a minor.
+
+The examples below assume unpinned KubeVirt pools. Recheck pool order
+before applying the patch. For a single pool, change `spec.version` and
+the worker image together.
 
 ```bash
 kubectl patch kdccluster dev -n acme-production --type=json -p '[
@@ -660,7 +815,7 @@ kubectl patch kdccluster dev -n acme-production --type=json -p '[
 ]'
 ```
 
-For clusters with multiple worker pools, update each pool's image:
+For two unpinned pools that should both move to the new version, use this patch.
 
 ```bash
 kubectl patch kdccluster dev -n acme-production --type=json -p '[
@@ -669,6 +824,19 @@ kubectl patch kdccluster dev -n acme-production --type=json -p '[
   {"op":"replace","path":"/spec/workers/1/image","value":"docker.io/shalb/ubuntu-2404-container-disk:v1.35.2"}
 ]'
 ```
+
+Changing only `spec.version` leaves existing workers on their current
+version. To upgrade a pool with its own `spec.workers[].version`, change
+that field and its paired image together. Verify each pool against its
+intended version, which may differ from the control plane. The worker
+image may also have a different patch version from the control plane.
+
+Changing only the image of an unpinned pool targets the current
+control-plane version. Use its matching image. For an intermediate
+minor, set the pool's version and paired image together. For example,
+to move held v1.35 workers to v1.36 under a v1.37 control plane, set
+the pool version to a supported v1.36 release and select its exact
+catalog image.
 
 **Step 3: Monitor the upgrade**
 
@@ -707,7 +875,35 @@ kubectl --kubeconfig=/tmp/dev-kubeconfig get nodes -o wide
 - **Sequential minor versions only**: You must upgrade one minor version at a time (for example, v1.34 → v1.35). Skipping versions is not supported.
 - **No downgrades**: Kubernetes version downgrades are not supported. The system will reject any attempt to lower the version.
 - **Rolling replacement**: A new worker is created before an old worker is removed. Keep multiple application replicas, suitable disruption budgets, and enough spare quota; the platform does not guarantee uninterrupted workloads.
-- **Image must match version**: Always update the worker image alongside the version. The image contains the matching kubelet and kubeadm binaries.
+- **Worker images** must match the version you want each pool to run.
+
+### Automatic patch updates
+
+Where supported, set the KdcCluster annotation
+`k8s.kube-dc.com/auto-patch: "true"` to opt into automatic rollouts of
+the latest catalog patch within your current minor. Check first that
+GitOps allows the controller to change the version and worker images.
+A reverted patch may be skipped on later checks.
+
+The cluster must be Ready, use Cluster API and have settled KubeVirt pools.
+Each image must match its catalog entry. For a pinned pool use its own
+version. For an unpinned pool use the current control-plane version. A
+mismatch in any pool blocks automatic updates. The controller changes
+the control plane and unpinned pool images. Check the annotation
+`k8s.kube-dc.com/auto-patch-last` and verify the node versions.
+Remove the opt-in to stop future automatic updates.
+
+### Public issuer for workload identity
+
+If your provider supports workload identity federation, the annotation
+`k8s.kube-dc.com/public-oidc-issuer: "true"` on the KdcCluster publishes
+the discovery document and public keys. Plan an API server rollout.
+The issuer changes for new service account tokens, so check dependent
+workloads before enabling or disabling this feature. When the route is
+ready, the controller records the issuer in
+`k8s.kube-dc.com/public-oidc-issuer-url`. Check the hostname and TLS
+trust before configuring a relying party. Leave that URL annotation under
+controller management.
 
 ## Delete a cluster
 

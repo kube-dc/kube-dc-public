@@ -257,3 +257,73 @@ func TestRemove_MissingDeps(t *testing.T) {
 		t.Errorf("empty NodeName → ErrMissingDependency, got %v", err)
 	}
 }
+
+type retrySSH struct {
+	fakeSSH
+	fail bool
+}
+
+func (s *retrySSH) Run(_ context.Context, _ ports.SSHHost, cmd string) ([]byte, error) {
+	s.ran = append(s.ran, cmd)
+	if strings.Contains(cmd, "KDC_JOIN_POLICY") {
+		return []byte(`{"host":true,"ovn":true,"settings":{"POD_CIDR":"10.12.0.0/16"}}`), nil
+	}
+	if s.fail && strings.Contains(cmd, "upgrade --servers") {
+		return nil, errors.New("unavailable peer")
+	}
+	return nil, nil
+}
+
+type inaccessiblePeer struct{ fakeSSH }
+
+func (s *inaccessiblePeer) Run(_ context.Context, host ports.SSHHost, cmd string) ([]byte, error) {
+	if host.Hostname == "192.0.2.1" && strings.Contains(cmd, "KDC_JOIN_POLICY") {
+		return nil, errors.New("route unavailable")
+	}
+	return nil, nil
+}
+
+func TestFirewallRetryAfterDeletion(t *testing.T) {
+	const survivor = `{"metadata":{"name":"first","labels":{"node-role.kubernetes.io/control-plane":""}},"status":{"addresses":[{"type":"InternalIP","address":"192.0.2.1"}]}}`
+	const departing = `{"metadata":{"name":"departing"},"status":{"addresses":[{"type":"InternalIP","address":"192.0.2.3"}]}}`
+	k := &fakeKubectl{responses: map[string]string{"get nodes": `{"items":[` + survivor + "," + departing + `]}`}}
+	s := &retrySSH{fail: true}
+	o := Options{NodeName: "departing", Node: ports.SSHHost{User: "operator", Hostname: "192.0.2.3"}, Kubectl: k, SSH: s}
+	o.SSH = &inaccessiblePeer{}
+	if err := Remove(t.Context(), o); err == nil || !strings.Contains(err.Error(), "--ssh-jump") || k.ran("delete node") || k.ran("cordon") {
+		t.Fatal("unreachable survivor must stop before deletion", err)
+	}
+	o.SSH = s
+	if err := Remove(t.Context(), o); err == nil || !strings.Contains(err.Error(), "--retry-firewall-ips 192.0.2.3") || !k.ran("delete node") {
+		t.Fatal("missing recovery", err)
+	}
+	if !strings.Contains(s.ran[len(s.ran)-1], "peers --json") {
+		t.Fatal("failed OVN command must not skip the remaining host cleanup")
+	}
+	k.calls = nil
+	s.ran = nil
+	s.fail = false
+	o.RetryFirewallIPs = []string{"192.0.2.3"}
+	if err := Remove(t.Context(), o); err == nil {
+		t.Fatal("retry against live node")
+	}
+	k.responses["get nodes"] = `{"items":[` + survivor + `]}`
+	for _, ip := range []string{"192.0.2.1", "invalid"} {
+		o.RetryFirewallIPs = []string{ip}
+		if err := Remove(t.Context(), o); err == nil {
+			t.Fatal("accepted live or malformed IP", ip)
+		}
+	}
+	o.RetryFirewallIPs = []string{"192.0.2.3"}
+	o.DryRun = true
+	if err := Remove(t.Context(), o); err != nil || len(s.ran) != 0 {
+		t.Fatal("mutating preview", err)
+	}
+	o.DryRun = false
+	if err := Remove(t.Context(), o); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.ran) != 3 || !strings.Contains(s.ran[1], "upgrade --servers") || !strings.Contains(s.ran[2], `"remove":["192.0.2.3"]`) || k.ran("delete node") || k.ran("drain") {
+		t.Fatal("expected firewall-only retry")
+	}
+}

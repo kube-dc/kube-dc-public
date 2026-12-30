@@ -1,7 +1,9 @@
 package kubeconfig
 
 import (
+	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/shalb/kube-dc/cli/internal/atomicfile"
+	"github.com/shalb/kube-dc/cli/internal/config"
 	"gopkg.in/yaml.v3"
 )
 
@@ -101,7 +104,11 @@ func NewManager() (*Manager, error) {
 		}
 		path = filepath.Join(homeDir, ".kube", "config")
 	}
+	return NewManagerAt(path)
+}
 
+// NewManagerAt is NewManager for the kubeconfig at path.
+func NewManagerAt(path string) (*Manager, error) {
 	// Ensure directory exists
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -161,7 +168,10 @@ func (m *Manager) ClusterCA(clusterName, server string) (string, error) {
 
 // Load loads the kubeconfig file
 func (m *Manager) Load() (*Config, error) {
-	data, err := atomicfile.ReadFile(m.path)
+	return parse(atomicfile.ReadFile(m.path))
+}
+
+func parse(data []byte, err error) (*Config, error) {
 	if err != nil {
 		if os.IsNotExist(err) {
 			// Return empty config
@@ -208,7 +218,47 @@ func (m *Manager) Load() (*Config, error) {
 // On Windows a program that keeps the kubeconfig open for the 2 seconds the
 // replace retries makes Save fail with an error that matches
 // atomicfile.ErrInUse and says the file was left as it was.
-func (m *Manager) Save(config *Config) error {
+func (m *Manager) Save(config *Config) error { return m.save(config, nil) }
+
+// errChanged stops a save whose kubeconfig was changed since it was read.
+var errChanged = errors.New("the kubeconfig kept changing while it was updated; try again")
+
+// afterRead runs between the read and the save of an update. Tests use it to
+// change the file at exactly that point.
+var afterRead = func() {}
+
+// update reads the kubeconfig, applies change and saves the result, unless
+// change reports that there is nothing to save. An edit that another program
+// makes in between is kept: the file is compared with what was read when only
+// the replace is left to do, and a changed one is read and changed again.
+func (m *Manager) update(change func(*Config) (save bool, err error)) error {
+	defer config.LockKubeconfig()()
+	for attempt := 0; ; attempt++ {
+		read, readErr := atomicfile.ReadFile(m.path)
+		cfg, err := parse(read, readErr)
+		if err != nil {
+			return err
+		}
+		if save, err := change(cfg); err != nil || !save {
+			return err
+		}
+		afterRead()
+		err = m.save(cfg, func() error {
+			now, err := atomicfile.ReadFile(m.path)
+			if os.IsNotExist(err) != os.IsNotExist(readErr) || !bytes.Equal(now, read) {
+				return errChanged
+			}
+			return nil
+		})
+		if !errors.Is(err, errChanged) || attempt == 20 {
+			return err
+		}
+	}
+}
+
+// save is Save. unchanged, when not nil, is called for a regular or new file
+// when only the replace is left to do, and its error stops the save.
+func (m *Manager) save(config *Config, unchanged func() error) error {
 	data, err := yaml.Marshal(config)
 	if err != nil {
 		return fmt.Errorf("failed to marshal kubeconfig: %w", err)
@@ -221,7 +271,7 @@ func (m *Manager) Save(config *Config) error {
 	old, err := os.Stat(target)
 	switch {
 	case os.IsNotExist(err):
-		err = atomicfile.Write(target, data, 0600)
+		err = atomicfile.WriteIf(target, data, 0600, unchanged)
 	case err != nil:
 	case !old.Mode().IsRegular():
 		// A device or pipe, such as KUBECONFIG=/dev/null to keep no
@@ -231,7 +281,7 @@ func (m *Manager) Save(config *Config) error {
 	default:
 		err = checkWritable(target, old)
 		if err == nil {
-			err = atomicfile.Replace(target, data, old)
+			err = atomicfile.ReplaceIf(target, data, old, unchanged)
 		}
 	}
 	if err != nil {
@@ -313,7 +363,7 @@ func (m *Manager) AddKubeDCContext(params AddContextParams) error {
 }
 
 // AddKubeDCContexts adds or updates several Kube-DC contexts with one read and
-// one Save, so a login writes all of its contexts or none of them. Entries it
+// one save, so a login writes all of its contexts or none of them. Entries it
 // does not name are kept. A parameter that is not valid fails the whole call
 // before anything is written. With no parameters it writes nothing.
 func (m *Manager) AddKubeDCContexts(params []AddContextParams) error {
@@ -325,14 +375,12 @@ func (m *Manager) AddKubeDCContexts(params []AddContextParams) error {
 			return fmt.Errorf("cannot set both a CA bundle and system CA trust")
 		}
 	}
-	config, err := m.Load()
-	if err != nil {
-		return err
-	}
-	for _, p := range params {
-		applyContext(config, p)
-	}
-	return m.Save(config)
+	return m.update(func(config *Config) (bool, error) {
+		for _, p := range params {
+			applyContext(config, p)
+		}
+		return true, nil
+	})
 }
 
 // applyContext adds or updates one Kube-DC cluster, user and context in config.
@@ -465,7 +513,7 @@ func applyContext(config *Config, params AddContextParams) {
 	}
 
 	// Set as current context if requested
-	if params.SetCurrent {
+	if params.SetCurrent && (config.CurrentContext == "" || !params.KeepCurrent) {
 		config.CurrentContext = contextName
 	}
 }
@@ -481,6 +529,7 @@ type AddContextParams struct {
 	UseSystemCA bool   // Explicitly clear old CA data/files instead of preserving them
 	Insecure    bool   // Skip TLS verification
 	SetCurrent  bool
+	KeepCurrent bool // SetCurrent only when the kubeconfig has no current context
 
 	// Realm, when non-empty, is passed to the exec plugin so it can
 	// pick the right cached credentials when more than one identity is logged
@@ -531,75 +580,69 @@ func execArgs(p AddContextParams) []string {
 	return args
 }
 
-// RemoveContext deletes a single named context from the kubeconfig and
-// also drops the cluster and user entries it referenced **only if** no
-// other surviving context still uses them. This is the surgical
-// counterpart to RemoveKubeDCContexts, matching what an operator
-// expects from `kx -d`: hit one row, lose one row.
+// RemoveContexts deletes the named contexts from the kubeconfig in one save and
+// also drops the cluster and user entries they referenced **only if** no
+// surviving context still uses them. This is the surgical counterpart to
+// RemoveKubeDCContexts, matching what an operator expects from `kx -d`: hit
+// one row, lose one row.
 //
-// If the deleted context was current-context, current-context is
-// cleared (operator can switch with `kube-dc bootstrap context` or
-// `kx`).
+// If a deleted context was current-context, current-context is cleared
+// (operator can switch with `kube-dc bootstrap context` or `kx`).
 //
-// Returns nil if the context didn't exist (idempotent).
-func (m *Manager) RemoveContext(name string) error {
-	config, err := m.Load()
-	if err != nil {
-		return err
-	}
-
-	// Find the doomed context and remember which cluster + user it
-	// pointed at so we can decide whether they're now orphaned.
-	var (
-		victim      Context
-		victimFound bool
-		newContexts = make([]NamedContext, 0, len(config.Contexts))
-	)
-	for _, c := range config.Contexts {
-		if c.Name == name {
-			victim = c.Context
-			victimFound = true
-			continue
+// Contexts that don't exist are skipped; when none does, nothing is written.
+func (m *Manager) RemoveContexts(names ...string) error {
+	return m.update(func(config *Config) (bool, error) {
+		doomed := make(map[string]bool, len(names))
+		for _, name := range names {
+			doomed[name] = true
 		}
-		newContexts = append(newContexts, c)
-	}
-	if !victimFound {
-		return nil // already gone
-	}
-	config.Contexts = newContexts
 
-	// Cluster GC: keep it iff some surviving context still points at it.
-	if victim.Cluster != "" && !clusterStillReferenced(victim.Cluster, config.Contexts) {
-		filtered := make([]NamedCluster, 0, len(config.Clusters))
+		// Remember which clusters + users the doomed contexts pointed at so we can
+		// decide whether they're now orphaned.
+		clusters, users := map[string]bool{}, map[string]bool{}
+		kept := make([]NamedContext, 0, len(config.Contexts))
+		for _, c := range config.Contexts {
+			if doomed[c.Name] {
+				clusters[c.Context.Cluster] = true
+				users[c.Context.User] = true
+				continue
+			}
+			kept = append(kept, c)
+		}
+		if len(kept) == len(config.Contexts) {
+			return false, nil // already gone
+		}
+		config.Contexts = kept
+
+		keptClusters := make([]NamedCluster, 0, len(config.Clusters))
 		for _, cl := range config.Clusters {
-			if cl.Name != victim.Cluster {
-				filtered = append(filtered, cl)
+			if !clusters[cl.Name] || clusterStillReferenced(cl.Name, kept) {
+				keptClusters = append(keptClusters, cl)
 			}
 		}
-		config.Clusters = filtered
-	}
+		config.Clusters = keptClusters
 
-	// User GC: same rule.
-	if victim.User != "" && !userStillReferenced(victim.User, config.Contexts) {
-		filtered := make([]NamedUser, 0, len(config.Users))
+		keptUsers := make([]NamedUser, 0, len(config.Users))
 		for _, u := range config.Users {
-			if u.Name != victim.User {
-				filtered = append(filtered, u)
+			if !users[u.Name] || userStillReferenced(u.Name, kept) {
+				keptUsers = append(keptUsers, u)
 			}
 		}
-		config.Users = filtered
-	}
+		config.Users = keptUsers
 
-	// If we just deleted the current context, clear it. Picking a
-	// "next" context automatically would surprise the operator;
-	// silence is a safer default and `kube-dc bootstrap context`
-	// makes switching trivial.
-	if config.CurrentContext == name {
-		config.CurrentContext = ""
-	}
+		// Clear a deleted current context. Picking a "next" one automatically
+		// would surprise the operator; silence is a safer default and
+		// `kube-dc bootstrap context` makes switching trivial.
+		if doomed[config.CurrentContext] {
+			config.CurrentContext = ""
+		}
 
-	return m.Save(config)
+		return true, nil
+	})
 }
+
+// RemoveContext is RemoveContexts for one context.
+func (m *Manager) RemoveContext(name string) error { return m.RemoveContexts(name) }
 
 func clusterStillReferenced(cluster string, contexts []NamedContext) bool {
 	for _, c := range contexts {
@@ -621,90 +664,81 @@ func userStillReferenced(user string, contexts []NamedContext) bool {
 
 // RemoveKubeDCContexts removes all Kube-DC contexts for a server
 func (m *Manager) RemoveKubeDCContexts(server string) error {
-	config, err := m.Load()
-	if err != nil {
-		return err
-	}
-
-	// Find clusters matching the server
-	var clusterNames []string
-	var newClusters []NamedCluster
-	for _, c := range config.Clusters {
-		if c.Cluster.Server == server && strings.HasPrefix(c.Name, "kube-dc-") {
-			clusterNames = append(clusterNames, c.Name)
-		} else {
-			newClusters = append(newClusters, c)
+	return m.update(func(config *Config) (bool, error) {
+		// Find clusters matching the server
+		var clusterNames []string
+		var newClusters []NamedCluster
+		for _, c := range config.Clusters {
+			if c.Cluster.Server == server && strings.HasPrefix(c.Name, "kube-dc-") {
+				clusterNames = append(clusterNames, c.Name)
+			} else {
+				newClusters = append(newClusters, c)
+			}
 		}
-	}
-	config.Clusters = newClusters
+		config.Clusters = newClusters
 
-	// Remove users and contexts for those clusters
-	var newUsers []NamedUser
-	for _, u := range config.Users {
-		if !strings.HasPrefix(u.Name, "kube-dc@") {
-			newUsers = append(newUsers, u)
+		// Remove users and contexts for those clusters
+		var newUsers []NamedUser
+		for _, u := range config.Users {
+			if !strings.HasPrefix(u.Name, "kube-dc@") {
+				newUsers = append(newUsers, u)
+			}
 		}
-	}
-	config.Users = newUsers
+		config.Users = newUsers
 
-	var newContexts []NamedContext
-	for _, c := range config.Contexts {
-		if !strings.HasPrefix(c.Name, "kube-dc/") {
-			newContexts = append(newContexts, c)
+		var newContexts []NamedContext
+		for _, c := range config.Contexts {
+			if !strings.HasPrefix(c.Name, "kube-dc/") {
+				newContexts = append(newContexts, c)
+			}
 		}
-	}
-	config.Contexts = newContexts
+		config.Contexts = newContexts
 
-	// Reset current context if it was a Kube-DC context
-	if strings.HasPrefix(config.CurrentContext, "kube-dc/") {
-		if len(newContexts) > 0 {
-			config.CurrentContext = newContexts[0].Name
-		} else {
-			config.CurrentContext = ""
+		// Reset current context if it was a Kube-DC context
+		if strings.HasPrefix(config.CurrentContext, "kube-dc/") {
+			if len(newContexts) > 0 {
+				config.CurrentContext = newContexts[0].Name
+			} else {
+				config.CurrentContext = ""
+			}
 		}
-	}
 
-	return m.Save(config)
+		return true, nil
+	})
 }
 
 // SetCurrentContext sets the current context
 func (m *Manager) SetCurrentContext(contextName string) error {
-	config, err := m.Load()
-	if err != nil {
-		return err
-	}
-
-	// Verify context exists
-	found := false
-	for _, c := range config.Contexts {
-		if c.Name == contextName {
-			found = true
-			break
+	return m.update(func(config *Config) (bool, error) {
+		// Verify context exists
+		found := false
+		for _, c := range config.Contexts {
+			if c.Name == contextName {
+				found = true
+				break
+			}
 		}
-	}
-	if !found {
-		return fmt.Errorf("context %s not found", contextName)
-	}
+		if !found {
+			return false, fmt.Errorf("context %s not found", contextName)
+		}
 
-	config.CurrentContext = contextName
-	return m.Save(config)
+		config.CurrentContext = contextName
+		return true, nil
+	})
 }
 
 // SetNamespace sets the namespace for the current context
 func (m *Manager) SetNamespace(namespace string) error {
-	config, err := m.Load()
-	if err != nil {
-		return err
-	}
-
-	for i, c := range config.Contexts {
-		if c.Name == config.CurrentContext {
-			config.Contexts[i].Context.Namespace = namespace
-			return m.Save(config)
+	return m.update(func(config *Config) (bool, error) {
+		for i, c := range config.Contexts {
+			if c.Name == config.CurrentContext {
+				config.Contexts[i].Context.Namespace = namespace
+				return true, nil
+			}
 		}
-	}
 
-	return fmt.Errorf("current context not found")
+		return false, fmt.Errorf("current context not found")
+	})
 }
 
 // ListKubeDCContexts lists all Kube-DC contexts

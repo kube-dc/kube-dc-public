@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // release serves one GitHub release: its metadata, checksums.txt, its
@@ -31,7 +33,11 @@ func newRelease(t *testing.T, priv ed25519.PrivateKey, tag, binary string) *rele
 	sum := sha256.Sum256([]byte(binary))
 	sums := fmt.Sprintf("%s  kube-dc_linux_amd64\n%s  kube-dc_darwin_arm64\n", hex.EncodeToString(sum[:]), strings.Repeat("0", 64))
 	return &release{tag: tag, binary: binary, sums: sums,
-		sig: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(sums))), hits: map[string]int{}}
+		sig: sign(priv, tag, sums), hits: map[string]int{}}
+}
+
+func sign(priv ed25519.PrivateKey, tag, sums string) string {
+	return base64.StdEncoding.EncodeToString(ed25519.Sign(priv, SignedMessage(tag, []byte(sums))))
 }
 
 func (r *release) serve(t *testing.T) *httptest.Server {
@@ -42,6 +48,9 @@ func (r *release) serve(t *testing.T) *httptest.Server {
 		case "/releases/latest":
 			assets := []Asset{}
 			for _, n := range []string{"checksums.txt", "checksums.txt.sig", "kube-dc_linux_amd64"} {
+				if n == "checksums.txt.sig" && r.sig == "" {
+					continue
+				}
 				assets = append(assets, Asset{Name: n, URL: srv.URL + "/download/" + n})
 			}
 			_ = json.NewEncoder(w).Encode(Release{Tag: r.tag, URL: "https://example.test/" + r.tag, Pre: r.pre, Assets: assets})
@@ -116,13 +125,17 @@ func TestNeverReplacesWithoutAValidSignatureAndChecksum(t *testing.T) {
 	pub, priv := keys(t)
 	_, otherPriv := keys(t)
 	cases := map[string]func(r *release){
-		"signed by another key":   func(r *release) { r.sig = base64.StdEncoding.EncodeToString(ed25519.Sign(otherPriv, []byte(r.sums))) },
+		"signed by another key":   func(r *release) { r.sig = sign(otherPriv, r.tag, r.sums) },
 		"checksums changed after": func(r *release) { r.sums = strings.Replace(r.sums, "0000", "1111", 1) },
-		"malformed signature":     func(r *release) { r.sig = "not base64!" },
-		"binary does not match":   func(r *release) { r.binary = "tampered binary" },
+		"the list alone signed": func(r *release) {
+			r.sig = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(r.sums)))
+		},
+		"an older release under a newer tag": func(r *release) { r.sig = sign(priv, "v0.9.9", r.sums) },
+		"malformed signature":                func(r *release) { r.sig = "not base64!" },
+		"binary does not match":              func(r *release) { r.binary = "tampered binary" },
 		"binary not in the listing": func(r *release) {
 			r.sums = strings.Repeat("0", 64) + "  kube-dc_darwin_arm64\n"
-			r.sig = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(r.sums)))
+			r.sig = sign(priv, r.tag, r.sums)
 		},
 	}
 	for name, breakIt := range cases {
@@ -234,6 +247,13 @@ func TestNewer(t *testing.T) {
 }
 
 func TestTheBuiltInKeyIsEmptyOrAnEd25519PublicKey(t *testing.T) {
+	u, err := New("0.9.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base64.StdEncoding.EncodeToString(u.PublicKey) != PublicKey {
+		t.Fatalf("an updater checks with %x, not with PublicKey", u.PublicKey)
+	}
 	if PublicKey == "" {
 		return // signing off
 	}
@@ -275,8 +295,12 @@ func TestWithAKeyAnUnsignedReleaseIsRefused(t *testing.T) {
 	rel := newRelease(t, priv, "v0.9.12", "new binary")
 	u := updater(t, rel.serve(t).URL, pub, "0.9.10")
 	rel.sig = ""
-	if res, err := u.Run(context.Background(), true, false); err == nil || res.Installed {
-		t.Fatalf("unsigned release installed: %+v %v", res, err)
+	res, err := u.Run(context.Background(), true, false)
+	if err == nil || res.Installed || !strings.Contains(err.Error(), "has no checksums.txt.sig") {
+		t.Fatalf("unsigned release: %+v %v", res, err)
+	}
+	if got, _ := os.ReadFile(u.Executable); string(got) != "old binary" {
+		t.Fatalf("binary changed: %q", got)
 	}
 }
 
@@ -295,5 +319,54 @@ func TestAnInterruptedInstallIsRetriedWithinTheHourNotTheDay(t *testing.T) {
 	u.Now = func() time.Time { return base.Add(RetryAfterFailure + time.Second) }
 	if !u.Due() {
 		t.Fatal("not retried after an hour")
+	}
+}
+
+// The signed format, fixed: Kube-DC Desktop's bundling step (kube-dc/ui,
+// apps/desktop/tests/bundle-cli.test.ts) checks this same signature.
+func TestTheSignedFormatIsTheOneKubeDCDesktopChecks(t *testing.T) {
+	const (
+		sums = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae  kube-dc_linux_amd64\n"
+		sig  = "hIksWVqgs8mvM6Lzi1cbgRt1vz4kcXzDUXXgQjPHU/KLYS4gWKufBfCMlSeZ+/VqaKkhpsG+fhxMKLcaFoAKBA=="
+		pub  = "gyClGXfYw4yopJJ8Zw31gh5El2GUXhXp77JqFQnSMOo="
+	)
+	priv := ed25519.NewKeyFromSeed([]byte(strings.Repeat("k", ed25519.SeedSize)))
+	if got := base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey)); got != pub {
+		t.Fatalf("public key %s", got)
+	}
+	if got := sign(priv, "v9.9.9", sums); got != sig {
+		t.Fatalf("signature %s", got)
+	}
+}
+
+// Half of the switch would stop updates (a key, and unsigned releases) or
+// sign for nobody, so both change in one commit.
+func TestReleasesAreSignedExactlyWhenTheCLIRequiresIt(t *testing.T) {
+	raw, err := os.ReadFile("../../.goreleaser.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Signs []struct {
+			ID, Artifacts, Cmd, Signature string
+			Args                          []string
+		}
+	}
+	if err := yaml.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	if PublicKey == "" {
+		if len(config.Signs) != 0 {
+			t.Fatal(".goreleaser.yaml signs releases, but PublicKey is empty")
+		}
+		return
+	}
+	if len(config.Signs) != 1 {
+		t.Fatalf("PublicKey is set, but .goreleaser.yaml has %d signs entries", len(config.Signs))
+	}
+	s := config.Signs[0]
+	if s.Artifacts != "checksum" || s.Cmd != "go" || s.Signature != "${artifact}.sig" ||
+		strings.Join(s.Args, " ") != "run ./hack/signchecksums {{ .Tag }} ${artifact} ${signature}" {
+		t.Fatalf("not the entry of hack/release-signing/README.md: %+v", s)
 	}
 }

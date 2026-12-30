@@ -17,6 +17,13 @@ type Claims struct {
 	ExpiresAt int64  `json:"exp"`
 	IssuedAt  int64  `json:"iat"`
 
+	// OpenID Connect and Keycloak claims the session commands check
+	// (kube-dc session token): the token type, the client the token was
+	// issued to, and the provider session it belongs to.
+	Type            string `json:"typ"`
+	AuthorizedParty string `json:"azp"`
+	SessionID       string `json:"sid"`
+
 	// Kube-DC specific claims
 	Email      string   `json:"email"`
 	Org        string   `json:"org"`

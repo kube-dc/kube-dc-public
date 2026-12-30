@@ -607,6 +607,52 @@ func EnvMapFor(p Preset, sets map[string]string) (map[string]string, error) {
 		out[k] = v
 	}
 
+	// Derive the dependent addresses before both plan validation and
+	// scaffolding. Otherwise a new range inherits the starter's old addresses.
+	if p != PresetCustom {
+		for _, pair := range [][2]string{{"POD_CIDR", "POD_GATEWAY"}, {"SVC_CIDR", "K8S_SERVICE_IP"}, {"SVC_CIDR", "CLUSTER_DNS"}, {keyExtCIDR, keyExtGateway}} {
+			cidr, key := pair[0], pair[1]
+			// A real VLAN gateway is a site choice, never infer it from its prefix.
+			if key == keyExtGateway && p != PresetInternalOnly {
+				continue
+			}
+			if _, changed := sets[cidr]; !changed {
+				continue
+			}
+			if _, pinned := sets[key]; !pinned {
+				out[key] = PresetHost(out[cidr], key)
+			}
+		}
+		_, network := sets[keyExtCIDR]
+		_, gateway := sets[keyExtGateway]
+		if _, reserved := sets[keyExtExclude]; !reserved && (network || gateway) {
+			out[keyExtExclude] = out[keyExtGateway]
+		}
+		if _, pinned := sets["EXT_NET_PREFIX"]; network && !pinned {
+			if _, block, err := net.ParseCIDR(out[keyExtCIDR]); err == nil {
+				ones, _ := block.Mask.Size()
+				out["EXT_NET_PREFIX"] = strconv.Itoa(ones)
+			}
+		}
+	}
+
+	// Custom means that the operator manages all values directly. A partial
+	// network override would silently retain unrelated starter addresses.
+	if p == PresetCustom {
+		for _, pair := range [][2]string{{"POD_CIDR", "POD_GATEWAY"}, {"SVC_CIDR", "K8S_SERVICE_IP"}, {"SVC_CIDR", "CLUSTER_DNS"}, {keyExtCIDR, keyExtGateway}, {keyExtCIDR, keyExtExclude}, {keyExtCIDR, "EXT_NET_PREFIX"}} {
+			if _, override := sets[pair[1]]; override {
+				if _, parent := sets[pair[0]]; !parent {
+					return nil, fmt.Errorf("%w: custom %s also requires --set %s", ErrPresetMissingRequired, pair[1], pair[0])
+				}
+			}
+			if _, changed := sets[pair[0]]; changed {
+				if _, pinned := sets[pair[1]]; !pinned {
+					return nil, fmt.Errorf("%w: custom %s also requires --set %s", ErrPresetMissingRequired, pair[0], pair[1])
+				}
+			}
+		}
+	}
+
 	// Required-key check.
 	var missing []string
 	for _, k := range spec.RequiredKeys {
@@ -1014,7 +1060,43 @@ func ValidatePresetValues(p Preset, envMap map[string]string) error {
 	checkGatewayInCIDR(envMap, "EXT_PUBLIC_GATEWAY", publicCIDR, publicCIDRok, &errs)
 	validateExcludeIPRanges(envMap, publicCIDR, publicCIDRok, &errs)
 	extCIDR, extCIDRok := parseCIDRIfPresent(envMap, "EXT_NET_CIDR", &errs)
-	checkGatewayInCIDR(envMap, "EXT_NET_GATEWAY", extCIDR, extCIDRok, &errs)
+	if !extCIDRok {
+		checkGatewayInCIDR(envMap, keyExtGateway, extCIDR, false, &errs)
+	}
+	if extCIDRok {
+		ones, _ := extCIDR.Mask.Size()
+		if prefix := strings.TrimSpace(envMap["EXT_NET_PREFIX"]); prefix != "" && prefix != strconv.Itoa(ones) {
+			errs = append(errs, fmt.Sprintf("EXT_NET_PREFIX %q disagrees with %s", prefix, extCIDR))
+		}
+	}
+	for _, pair := range [][2]string{{"POD_CIDR", "POD_GATEWAY"}, {"SVC_CIDR", "K8S_SERVICE_IP"}, {"SVC_CIDR", "CLUSTER_DNS"}} {
+		cidr, key := envMap[pair[0]], pair[1]
+		if value, present := envMap[key]; present && cidr != "" {
+			if key == "K8S_SERVICE_IP" && strings.TrimSpace(value) == "" {
+				continue
+			} // Explicit external API mode.
+			if err := ValidatePresetHost(cidr, key, value); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
+	}
+	if service := strings.TrimSpace(envMap["K8S_SERVICE_IP"]); service != "" && envMap["SVC_CIDR"] != "" && service != PresetHost(envMap["SVC_CIDR"], "K8S_SERVICE_IP") {
+		errs = append(errs, "K8S_SERVICE_IP must be the first host in SVC_CIDR")
+	}
+	if dns := envMap["CLUSTER_DNS"]; dns != "" && dns == PresetHost(envMap["SVC_CIDR"], "K8S_SERVICE_IP") {
+		errs = append(errs, "CLUSTER_DNS must differ from K8S_SERVICE_IP")
+	}
+	if gw, supplied := envMap[keyExtGateway]; supplied && strings.TrimSpace(gw) == "" {
+		errs = append(errs, keyExtGateway+" must not be empty")
+	} else if extCIDRok && gw != "" {
+		if err := ValidatePresetHost(envMap[keyExtCIDR], keyExtGateway, envMap[keyExtGateway]); err != nil {
+			errs = append(errs, err.Error())
+		} else if v := strings.TrimSpace(envMap[keyMgmtSnatIP]); v == mgmtSnatUnsetV || v == "" && envMap[keyExtExclude] != "" {
+			if _, _, err := DeriveMgmtSnatIP(envMap[keyExtCIDR], envMap[keyExtGateway], envMap[keyExtExclude]); err != nil {
+				errs = append(errs, err.Error()+"; select --set EXT_NET_MGMT_SNAT_IP and --set EXT_NET_EXCLUDE_IPS covering both the gateway and SNAT address")
+			}
+		}
+	}
 	// Management-VPC SNAT address (mgmtsnat.go): an explicit value must be a
 	// free host inside EXT_NET_CIDR and covered by the reserved block, or
 	// kube-ovn can hand the same address to a tenant EIP.
@@ -1565,6 +1647,31 @@ func validateNICName(v string) string {
 		return fmt.Sprintf("%q is %d chars; Linux IFNAMSIZ limits NIC names to 15", v, len(v))
 	}
 	return ""
+}
+
+// PresetHost uses the first host for gateways and the Kubernetes service,
+// and the eleventh for DNS. Both bootstrap install and init use this rule.
+// An unusable address is rejected during validation, never wrapped around.
+func PresetHost(cidr, key string) string {
+	_, block, err := net.ParseCIDR(strings.TrimSpace(cidr))
+	if err != nil || block.IP.To4() == nil {
+		return ""
+	}
+	offset := uint32(1)
+	if key == "CLUSTER_DNS" {
+		offset = 11
+	}
+	return u32ToIP4(ip4ToU32(block.IP) + offset).String()
+}
+
+// ValidatePresetHost checks addresses before writing any node or site state.
+func ValidatePresetHost(cidr, key, value string) error {
+	_, block, err := net.ParseCIDR(strings.TrimSpace(cidr))
+	ip := net.ParseIP(strings.TrimSpace(value)).To4()
+	if err != nil || ip == nil || !block.Contains(ip) || ip.Equal(block.IP) || isBroadcast(ip, block) {
+		return fmt.Errorf("%s %q is outside CIDR %s or is not a usable IPv4 host", key, value, cidr)
+	}
+	return nil
 }
 
 // parseCIDRIfPresent looks up `key` in envMap; if present and

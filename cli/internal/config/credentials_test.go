@@ -6,13 +6,24 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/shalb/kube-dc/cli/internal/testaccess"
 )
 
 // newTestManager builds a CredentialsManager rooted in a tmp dir so the
 // test never touches a real ~/.kube-dc/credentials/.
 func newTestManager(t *testing.T) *CredentialsManager {
 	t.Helper()
-	return &CredentialsManager{baseDir: t.TempDir()}
+	// The store must be restricted to the account (checkPrivateStore): an
+	// owner-only folder in a folder nobody else can write to.
+	parent := t.TempDir()
+	testaccess.Private(t, parent)
+	dir := filepath.Join(parent, "credentials")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	testaccess.Private(t, dir)
+	return &CredentialsManager{baseDir: dir}
 }
 
 func sampleCreds(server, realm string) *Credentials {
@@ -109,8 +120,8 @@ func TestLoad_LegacyFallback(t *testing.T) {
 	}
 }
 
-// TestDeleteForRealm leaves other realms intact.
-func TestDeleteForRealm(t *testing.T) {
+// TestSignOutRealmKeepsOtherRealms leaves other realms intact.
+func TestSignOutRealmKeepsOtherRealms(t *testing.T) {
 	m := newTestManager(t)
 	const server = "https://kube-api.example.com:6443"
 
@@ -119,15 +130,15 @@ func TestDeleteForRealm(t *testing.T) {
 			t.Fatalf("save %s: %v", r, err)
 		}
 	}
-	if err := m.DeleteForRealm(server, "shalb"); err != nil {
+	if _, left, err := m.SignOutRealm(server, "shalb", nil); err != nil || len(left) != 0 {
 		t.Fatalf("delete tenant: %v", err)
 	}
 
 	if _, err := m.LoadForRealm(server, "shalb"); err == nil {
-		t.Error("tenant creds still loadable after DeleteForRealm(shalb)")
+		t.Error("tenant creds still loadable after SignOutRealm(shalb)")
 	}
 	if _, err := m.LoadForRealm(server, "master"); err != nil {
-		t.Errorf("admin creds gone after DeleteForRealm(shalb): %v", err)
+		t.Errorf("admin creds gone after SignOutRealm(shalb): %v", err)
 	}
 }
 

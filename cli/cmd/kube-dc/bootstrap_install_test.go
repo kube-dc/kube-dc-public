@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"github.com/shalb/kube-dc/cli/internal/bootstrap/clusterinit"
 	"strings"
 	"testing"
 )
@@ -45,9 +46,9 @@ func TestResolveInstallCIDRs_SetOverrides(t *testing.T) {
 		t.Errorf("--set overrides not applied: %s/%s/%s", pod, svc, dns)
 	}
 	// SVC_CIDR is the canonical service-CIDR key (matches bootstrap init).
-	_, svc2, _, err := resolveInstallCIDRs("internal-only", []string{"SVC_CIDR=10.202.0.0/16"})
-	if err != nil || svc2 != "10.202.0.0/16" {
-		t.Errorf("SVC_CIDR: got %q err %v", svc2, err)
+	_, svc2, dns2, err := resolveInstallCIDRs("internal-only", []string{"SVC_CIDR=10.202.0.0/16"})
+	if err != nil || svc2 != "10.202.0.0/16" || dns2 != "10.202.0.11" {
+		t.Errorf("SVC_CIDR: got %q DNS %q err %v", svc2, dns2, err)
 	}
 }
 
@@ -245,5 +246,73 @@ func TestBootstrapInstall_RequiredFlags(t *testing.T) {
 		} else if !strings.Contains(err.Error(), "required") {
 			t.Errorf("args %v: want a 'required' error, got %v", args, err)
 		}
+	}
+}
+
+func TestBootstrapInstall_UnpinnedRKE2FailsPreSSH(t *testing.T) {
+	// The CLI carries RKE2 pins for its default version only. Another version
+	// without --rke2-archive-sha256, or a malformed pin, must be refused before
+	// any SSH on the first-server, worker-join and server-join paths (these
+	// shapes would otherwise dial the node or read the join token).
+	shapes := [][]string{
+		{"--ssh-host", "root@192.0.2.10", "--name", "dc1", "--domain", "example.com"},
+		{"--ssh-host", "root@192.0.2.20", "--name", "worker-1", "--join-server", "root@192.0.2.10"},
+		{"--ssh-host", "root@192.0.2.30", "--name", "m2", "--join-server", "root@192.0.2.10", "--role", "server", "--domain", "example.com"},
+	}
+	for _, pin := range []struct {
+		args    []string
+		wantSub string
+	}{
+		{[]string{"--rke2-version", "v1.35.12+rke2r1"}, "pass --rke2-archive-sha256 <hash>"},
+		{[]string{"--rke2-version", "v1.35.12+rke2r1", "--rke2-archive-sha256", "not-a-hash"}, "64 lowercase hexadecimal"},
+		{[]string{"--rke2-archive-url", "http://mirror.example.com/rke2.linux-amd64.tar.gz"}, "--rke2-archive-url must be an https://"},
+	} {
+		for _, shape := range shapes {
+			args := append(append([]string{}, shape...), pin.args...)
+			var buf bytes.Buffer
+			repo := ""
+			cmd := bootstrapInstallCmd(&repo)
+			cmd.SetOut(&buf)
+			cmd.SetErr(&buf)
+			cmd.SetArgs(args)
+			err := cmd.Execute()
+			if err == nil || !strings.Contains(err.Error(), pin.wantSub) {
+				t.Errorf("args %v: want an error naming %q, got %v", args, pin.wantSub, err)
+			}
+		}
+	}
+}
+
+func TestNetworkOverridesAgreeAcrossInstallAndInit(t *testing.T) {
+	for _, test := range []struct {
+		override string
+		valid    bool
+	}{
+		{"K8S_SERVICE_IP=10.203.0.1", true}, {"K8S_SERVICE_IP=10.203.0.5", false}, {"CLUSTER_DNS=10.203.0.10", true}, {"CLUSTER_DNS=10.203.0.1", false}, {"CLUSTER_DNS=10.101.0.11", false},
+	} {
+		args := []string{"SVC_CIDR=10.203.0.0/16", "POD_CIDR=10.202.0.0/16", "EXT_NET_INTERFACE=ens1", "EXT_NET_VLAN_ID=0", test.override}
+		sets := map[string]string{}
+		for _, arg := range args {
+			k, v, _ := strings.Cut(arg, "=")
+			sets[k] = v
+		}
+		env, err := clusterinit.EnvMapFor(clusterinit.PresetInternalOnly, sets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		initErr := clusterinit.ValidatePresetValues(clusterinit.PresetInternalOnly, env)
+		pod, svc, dns, installErr := resolveInstallCIDRs("internal-only", args)
+		if (initErr == nil) != test.valid || (installErr == nil) != test.valid {
+			t.Fatalf("%s: init %v install %v", test.override, initErr, installErr)
+		}
+		if test.valid && (pod != env["POD_CIDR"] || svc != env["SVC_CIDR"] || dns != env["CLUSTER_DNS"]) {
+			t.Fatalf("network mismatch for %s", test.override)
+		}
+	}
+}
+
+func TestResolveInstallDNSOutOfRange(t *testing.T) {
+	if _, _, _, err := resolveInstallCIDRs("internal-only", []string{"SVC_CIDR=10.203.0.0/29"}); err == nil || !strings.Contains(err.Error(), "CLUSTER_DNS") {
+		t.Fatal(err)
 	}
 }

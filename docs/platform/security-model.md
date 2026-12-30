@@ -403,6 +403,15 @@ The platform trusts two kinds of owner edge:
 
 The classifier follows the same edges.
 
+A tenant may create one trusted edge: a new Job may name a CronJob as its
+controller, which is what `kubectl create job <job> --from=cronjob/<cronjob>`
+sends. The name decides, because the policy cannot read the CronJob. Names that
+end in `-etcd-backup` or `-postprocess` are refused, because the platform uses
+them for its own schedules in a Project. The classifier itself grants a role
+through a CronJob only when it is named `<cluster>-etcd-backup`. A registered
+family that lists CronJob as a through kind would add another way, so with such
+a family the chart leaves this exception out.
+
 A managed CNPG Cluster's *status* is written by its own instance and nobody
 else. The managed-services policy excludes that subresource, and the reference
 gate judges it with UID-verified provenance: the instance ServiceAccount is

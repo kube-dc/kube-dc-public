@@ -41,8 +41,9 @@ func TestLoginDevice(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/realms/" + realm + "/protocol/openid-connect/auth/device":
-					if r.Form.Get("scope") != "openid offline_access" {
-						t.Errorf("offline tokens must be requested: %v", r.Form)
+					// DT1.32: offline tokens, and the profile and e-mail claims.
+					if r.Form.Get("scope") != "openid offline_access profile email" {
+						t.Errorf("the four login scopes must be requested: %v", r.Form)
 					}
 					json.NewEncoder(w).Encode(deviceAuthorization{DeviceCode: "private-device", UserCode: "ABCD-EFGH", VerificationURI: "https://login.example/realms/" + realm + "/device", ExpiresIn: 600, Interval: 1})
 				case "/realms/" + realm + "/protocol/openid-connect/token":

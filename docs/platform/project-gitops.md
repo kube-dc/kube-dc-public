@@ -1,9 +1,48 @@
 # Operate Project GitOps
 
-Project GitOps is an opt-in alpha. Both charts default to off. This runbook
-covers preparation and controlled testing. General availability requires a
-separate release decision. Read [the tenant workflow](/cloud/gitops)
-before enrolling a Project.
+Project GitOps is available on Kube-DC Cloud. Both charts default to off
+for other installations. Read [the tenant workflow](/cloud/gitops)
+before configuring access.
+
+## Choose the enrollment mode
+
+The static pilot uses an explicit list of Project and namespace UID pairs.
+The installation instructions below describe that mode. New sites can
+choose automatic enrollment **only with a qualified release**. Look for
+`project-gitops` in the Starter product release record and follow the
+included instructions in `bootstrap/project-gitops/README.md`. A release
+without the entry cannot use the installer. Existing pilots require a
+separate migration with a pause, credential cleanup and fresh approval.
+
+For automatic enrollment, start in preview with one Organization UID.
+The manager and coordinator must both have self-service enabled. Configure
+`projectGitOps.entitlement` on the platform with `organizationUIDs` or
+`projectUIDs`. Select `all: true` only after sizing and qualifying the site.
+`excludedProjectUIDs` takes precedence. Leave the static pins empty.
+For older namespaces without a creation marker, an operator can record
+`entitlement.reviewedNamespaces[namespace]` as the exact
+`organizationUID/projectUID/namespaceUID` after verifying ownership against
+the Project status, the manager's namespace UID annotation and the live
+namespace. Never add a creation marker retroactively. A conflicting marker
+fails closed. The exception expires with any identity change. A replacement
+namespace requires its own enrollment and consent.
+
+The elected manager checks membership every 30 seconds. It provisions
+a Project-specific credential mount under the Organization in OpenBao.
+The coordinator watches enrolled namespaces and verifies current rights,
+Project identity and readiness before use. Enrollment changes have a
+separate generation per Project. The execution epoch applies to the
+entire site. A Project admin must still connect a read-only repository,
+inspect a preview and approve the selected revision before first apply.
+
+Keep the directory manager, coordinator and policies running during
+withdrawal. Check the directory for pending cleanup and investigate any
+remaining writer or revoked credential. For a full removal, set
+`projectGitOps.entitlement.drain: true` and wait for `data.drained` on
+the private `project-gitops-directory` ConfigMap. Verify the absence of
+writers and credentials before removing the components. Retained workloads
+may still incur charges. Keep the Fleet watch exclusion while any tenant
+Flux resources remain.
 
 ## Installation order
 
@@ -83,9 +122,11 @@ before enrolling a Project.
 
 ### Change the repository or workload profile
 
-The site binds grants to the installation UID, GitHub App ID and
-Application setting. Changing either setting invalidates existing grants,
-including direct Git connections. Before switching profiles, inventory all
+Grants bind to the installation UID and Application setting. The current
+release uses a separate direct Git profile so enabling the GitHub App on a
+direct-only installation preserves HTTPS and SSH grants. Older releases
+can bind all methods to the App ID. In automatic mode the directory UID
+and Project generation also bind each grant. Before switching profiles, inventory all
 grants, confirm that owners can reconnect, pause the syncs and verify that
 their writers have stopped. Rehearse reauthorization, preview, approval
 and rollback in a disposable Project first. Preserve existing workload
@@ -349,14 +390,24 @@ Check reachability after prefix changes. Do not broaden egress on failure.
 
 ## Check capacity and failures
 
-A site allows up to 64 enrolled Projects. Enrollment by itself reserves no
+Automatic enrollment allows up to 100 Projects on a site and ten per
+Organization. It starts with 16 connected syncs and eight assigned writers.
+Operators can configure the limits up to 300 after measuring site capacity.
+One Organization can use up to one quarter of each limit, rounded up and
+capped at 30. A writer consumes capacity until it closes. Projects waiting
+for space do not displace existing members. Check the directory metrics
+and provider usage before expanding access. A preview load test does not
+establish how many active workloads a site can sustain.
+
+The static pilot allows up to 64 enrolled Projects. Enrollment by itself reserves no
 sync slots. The site still allows up to 16 connected syncs in total.
 At most eight Projects may execute. Their connected syncs reserve up to
 eight slots in total, including paused grants. Preview-only Projects do
 not use these slots. Before selecting Projects count their existing grants.
 The controller checks the limits at consent and again at initial activation.
-Excess grants must be revoked or disconnected before activation. Each
-Project allows up to three syncs. Each sync allows 100 desired and 100
+Excess grants must be revoked or disconnected before activation.
+
+In both modes each Project allows up to three syncs. Each sync allows 100 desired and 100
 retained objects. For execution the controller estimates
 worst-interval recurring reads per GitHub installation, limits enrollment
 to 2,250 estimated requests per hour and rate-limits provider reads at 3,500

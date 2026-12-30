@@ -3,7 +3,7 @@
 # WHY THIS EXISTS. Every cluster has its own S3 bucket, and the fleet's golden URL
 # substitutes the local hostname (${S3_HOSTNAME:=s3.${DOMAIN}}). So a release published
 # from the bake cluster is NOT visible anywhere else: the receiving cluster resolves
-# .../releases/<date>/sha256-<short>/... against its OWN bucket and gets 403, and the
+# .../releases/<date>/sha256/<digest>/... against its OWN bucket and gets 403, and the
 # CDI importer crash-loops (observed 2026-08-28: cloud and prod1 both at 20
 # restarts, ~80 minutes, while their previous golden kept serving).
 #
@@ -24,9 +24,9 @@
 #
 # USAGE (run against the RECEIVING cluster):
 #   # Supply a short-lived presigned source URL for this private object.
-#   SRC=https://s3.example.com/cdi-os-images/private/windows/11/releases/2026-08-28/sha256-f0dea74da9c5/windows11-x64-golden.qcow2
-#   KEY=private/windows/11/releases/2026-08-28/sha256-f0dea74da9c5/windows11-x64-golden.qcow2
 #   SHA=f0dea74da9c54ba4728b2f4841316490cadd66b7ab1ed10de46549d457eb5018
+#   KEY=windows/11/releases/2026-08-28/sha256/$SHA/windows11-x64-golden.qcow2
+#   SRC=https://s3.example.com/cdi-os-images/$KEY
 #   sed -e "s|__SRC__|$SRC|" -e "s|__KEY__|$KEY|" -e "s|__SHA__|$SHA|" \
 #     hack/windows/automated/replicate-golden.yaml | kubectl apply -f -
 ---

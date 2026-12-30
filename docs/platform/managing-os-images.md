@@ -17,6 +17,10 @@ For the choices in a Project, see [Choose the image and compute](/cloud/creating
   **discovery adapter** that queries the upstream (streams JSON,
   releases JSON, or autoindex HTML) for new versions; up to
   `RETENTION_KEEP` (default 4) newest versions are kept per family.
+  The same number applies to accepted baked images under
+  `<family>/baked/sha256/`, with at least two kept. A baked image stays for
+  at least 90 days after a newer one replaced it. To keep one for longer, for example because a
+  manifest names its digest, set `"retain": true` in its `manifest.json`.
 - The catalog is materialised as a `cdi-os-catalog` ConfigMap
   (schema v2) and consumed by the UI backend so tenants can pick a
   specific version or take "latest".
@@ -114,16 +118,16 @@ Each chart entry under `osImages.catalog` optionally carries a
 `discovery.type`; entries without a discovery block fall back to
 `StaticURLAdapter` (single-version, always flagged latest).
 
-| Adapter type | Upstream shape | sha256 source | Used for |
+| Adapter type | Upstream shape | Checksum source | Used for |
 |---|---|---|---|
-| `ubuntu-streams` | Canonical streams JSON | streams JSON | Ubuntu 22.04, 24.04 LTS |
-| `debian-html` | autoindex HTML, dated build dirs | none (computed locally) | Debian 12 |
+| `ubuntu-streams` | Canonical streams JSON | SHA-256 in the streams JSON | Ubuntu 24.04 LTS |
+| `debian-html` | autoindex HTML, dated build dirs | `SHA512SUMS` of the build directory | Debian 12, 13 |
 | `centos-stream-html` | autoindex HTML | `.SHA256SUM` (BSD format) | CentOS Stream 9 |
-| `alpine-html` | autoindex HTML | none (computed locally) | Alpine 3.21 |
-| `opensuse-leap-html` | autoindex HTML | `.sha256` (GNU format) | openSUSE Leap 15.6 |
+| `alpine-html` | autoindex HTML | `<file>.sha512` | Alpine 3.21, 3.24 |
+| `opensuse-leap-html` | autoindex HTML | `.sha256` (GNU format) | openSUSE Leap 15.6, 16.0 |
 | `gentoo-html` | autoindex HTML (cloudinit autobuilds) | PGP-wrapped `.sha256` | Gentoo |
-| `fedora-releases` | `fedoraproject.org/releases.json` | from JSON | Fedora 42 |
-| `static-url` | single URL (no discovery) | computed locally | Ubuntu 26.04, CirrOS, Windows |
+| `fedora-releases` | `fedoraproject.org/releases.json` | SHA-256 in the JSON | Fedora 45 |
+| `static-url` | single URL (no discovery) | the entry's `sha256` or `checksumURL` | Ubuntu 26.04, AlmaLinux, Oracle Linux, Fedora 42, CirrOS |
 
 Each adapter caps at `RETENTION_KEEP` newest versions (default 4) so
 the per-cycle download budget stays bounded.
@@ -158,9 +162,12 @@ the per-cycle download budget stays bounded.
 ### Windows prepared image
 
 Set `preparedOnly: true` for a family that uses Ready project snapshots. The
-chart publishes its boot and sizing metadata, and the public mirror job skips
-the family. The backend combines the prepared entry with the mirror catalog.
-The default Windows entry uses this setting.
+chart publishes its boot and sizing metadata. Without a `mirrorPath` the public
+mirror job skips the family, as in the default Windows entries. With one, as in
+the Fedora 45, openSUSE Leap 16.0 and Alpine Linux 3.24 entries, the mirror keeps
+the vendor's file as the source of the prepared copy, and the console still
+offers only the prepared copy. The backend combines the prepared entry with the
+mirror catalog.
 
 ```yaml
 - osName: "Windows 11 Enterprise (Golden Image)"
@@ -173,6 +180,85 @@ Prepare the Windows image in the operator's golden-image namespace and select
 its Ready snapshot for the `windows-11-golden` family. Verify that the project
 has a Ready snapshot on compatible CSI storage before creating a VM. For the
 import, snapshot, and promotion procedure, see [OS-image operations](os-image-operations.md).
+
+## Checksums
+
+The refresh job uploads an image only after its bytes matched a checksum. The
+checksum comes from one of three places:
+
+| Entry | What to set | Example |
+|---|---|---|
+| A single URL whose file never changes | `sha256`: the SHA-256 the vendor publishes for the file, 64 lowercase hex characters | Oracle Linux, Fedora 42, CirrOS |
+| A single URL whose file the vendor replaces in place (`latest`, `current`) | `checksumURL`: the HTTPS URL of the vendor's checksum file (`SHA256SUMS`, `CHECKSUM`, `<file>.sha256`) | Ubuntu 26.04, AlmaLinux |
+| An entry with a `discovery` block | nothing: the adapter reads the vendor's checksum for every version it finds | see the table above |
+
+```yaml
+- osName: "AlmaLinux 9"
+  upstreamURL: "https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/AlmaLinux-9-GenericCloud-latest.x86_64.qcow2"
+  checksumURL: "https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/CHECKSUM"
+  mirrorPath: "almalinux/9/latest/AlmaLinux-9-GenericCloud.x86_64.qcow2"
+```
+
+Rules the job applies:
+
+- The checksum file must name the upstream file exactly. `sha256` wins when an
+  entry sets both fields.
+- A checksum counts only if it arrived over HTTPS. The job drops the answer to
+  an HTTPS request that was redirected to plain HTTP. It does not check PGP
+  signatures on checksum files.
+- The chart refuses to render a `sha256` that is not 64 lowercase hex
+  characters, and a `checksumURL` that is not an `https://` URL.
+
+An entry that has no checksum, or whose download does not match, is refused:
+
+- The job log has a line that starts with `[<OS name>] REFUSED` and says why.
+- The run still mirrors every other entry and publishes the catalog, then ends
+  failed, so the `cdi-os-mirror-refresh` job alert fires.
+- What is already mirrored for the refused entry stays in the bucket and in the
+  catalog. The console keeps offering the last mirrored version. A new
+  installation has no version of that family until the entry is fixed.
+
+`osImages.requireChecksum` (default `true`) is the switch for this rule. Set it
+to `false` only while an entry of your own has no checksum yet. The job then
+imports such an image as before and logs `UNVERIFIED import of <URL>` on every
+run. A download that does not match its checksum is refused either way.
+
+```yaml
+osImages:
+  requireChecksum: false   # temporary: remove once every entry has a checksum
+```
+
+The refresh image and the chart can be upgraded in either order. A refresh
+image that reads the catalog of an older chart keeps the old behavior and logs
+one warning per run. The rule applies once both are upgraded.
+
+An upgrade with `helm upgrade --reuse-values` keeps the values of the previous
+chart: the old catalog, and no `requireChecksum`. The check then stays off, with
+the same warning. To turn it on, upgrade without `--reuse-values`, or set
+`osImages.requireChecksum: true` together with the catalog entries of the new
+chart (their `sha256` and `checksumURL`).
+
+The Talos Linux image factory publishes no checksum for the files it builds, so
+the default entry pins the `sha256` of the file that was boot-tested. For a new
+Talos version, or any vendor without a checksum, take the pin the same way:
+download the file twice, from two networks, compare the digests, and boot-test
+that file before you pin it.
+
+### Checksums and VM imports
+
+The mirror is where an image is verified: its bytes are checked before they
+enter the installation's own object store, and VMs import from there. The
+catalog row that VM creation reads states the SHA-256 of the mirrored file at
+`OS_IMAGE_URL` as `OS_IMAGE_SHA256`, for information. A family with a
+digest-pinned containerdisk is pulled by that digest.
+
+CDI does not check that digest again on a VM import. A VM's
+`dataVolumeTemplates` has no `source.http.checksum` field (KubeVirt embeds a
+DataVolume schema without it), so neither the console nor the MCP `create_vm`
+tool sets one, and you should not add it to a VM manifest. It follows that an
+installation without a mirror (`osImages.mirrorBaseURL` empty) imports straight
+from the vendor's URL, and nothing verifies those bytes. Configure the mirror
+to close that gap.
 
 ## Refresh CronJob
 
@@ -266,7 +352,9 @@ cdiMirrorAlerts:
 ## Add a family to the catalog
 
 The minimum viable entry has `osName`, `cloudUser`, `upstreamURL`,
-and `mirrorPath`. That gives you single-version mirroring through
+`mirrorPath`, and a checksum source: `checksumURL` for a file the vendor
+replaces in place, `sha256` for one that never changes (see
+[Checksums](#checksums)). That gives you single-version mirroring through
 `StaticURLAdapter`. For multi-version, add a `discovery:` block.
 
 ```yaml
@@ -275,6 +363,7 @@ osImages:
     - osName: "Rocky Linux 9"
       cloudUser: rocky
       upstreamURL: "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud.latest.x86_64.qcow2"
+      checksumURL: "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud.latest.x86_64.qcow2.CHECKSUM"
       mirrorPath: "rocky/9/latest/Rocky-9-GenericCloud.latest.x86_64.qcow2"
       minMemory: "2G"
       minVCPU: "1"
@@ -314,8 +403,10 @@ the type string in `ADAPTERS = {...}`. Add an `entry.discovery.type`
 in the chart pointing at the new key.
 
 The `_ListingAdapter` base class is a one-line subclass for any
-HTML-autoindex upstream. Set `file_regex` and, optionally,
-`sha256_sidecar_suffix`.
+HTML-autoindex upstream. Set `file_regex` and the suffix of the vendor's
+checksum file, `sha256_sidecar_suffix` or `sha512_sidecar_suffix`. Every
+`Version` an adapter returns needs `expected_sha256` or `expected_sha512`;
+one without is refused (see [Checksums](#checksums)).
 
 ## Troubleshooting
 

@@ -129,7 +129,7 @@ following table maps the error to its cause:
 | CRDs, cluster RBAC, webhooks, StorageClasses | The software needs cluster scope. Use a [Managed Cluster](provisioning-cluster.md). |
 | NetworkPolicies | Not writable in Projects. Turn off the optional component, or use a Managed Cluster. |
 | Privileged or host-access settings | Reconfigure the workload as unprivileged, or use a Managed Cluster. |
-| A platform-managed CronJob | CronJobs the platform keeps in your Project, such as a Managed Cluster's etcd backup, cannot be changed or deleted. Create your own CronJob instead. |
+| A platform-managed CronJob | CronJobs the platform keeps in your Project, such as a Managed Cluster's etcd backup, cannot be changed or deleted. Create your own CronJob instead. `kubectl create job <job> --from=cronjob/<cronjob>` works for your own CronJobs, unless the CronJob name ends in `-etcd-backup` or `-postprocess`; the platform reserves those endings. |
 | A supported namespaced resource | Check your Project role and quota first. This is a permission or limit problem, not the tier boundary. |
 
 For the first three rows, retrying in another Project gives the same result,

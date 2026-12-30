@@ -85,8 +85,8 @@ typical card.
 | Local-path disks | `storage.block.local_path` | Minute collector | Provisioned capacity of local-path volumes. |
 | Ceph block storage | `storage.block.ceph_rbd` | RBD capture | Provisioned size of each RBD image, at five-minute boundaries. |
 | Ceph block snapshots | `storage.block.ceph_rbd_snapshot` | Snapshot sampler | Bytes each `VolumeSnapshot` alone holds in Ceph, sampled hourly. Only on installations with an enrolled snapshot source. |
-| Object storage | `storage.object.current` | RGW capture | All stored bytes of a bucket, at five-minute boundaries. |
-| Backups | `storage.backup.base`, `.incremental`, `.wal`, `.replica` | RGW capture and archive registrations | Bytes in registered backup archive roots, at five-minute boundaries. |
+| Object storage | `storage.object.current` | RGW capture; the simple meter from 2027-02-01 | All stored bytes of a bucket, at five-minute boundaries. |
+| Backups | `storage.backup.base`, `.incremental`, `.wal`, `.replica` | RGW capture and archive registrations | Bytes in registered backup archive roots, at five-minute boundaries. Part of object storage from 2027-02-01. |
 | Managed-service fees | `service.<family>.<tier>.management` | Fee census | Service-seconds of one logical managed service. |
 | Managed Kubernetes fees | `service.kubernetes.standard.management`, `service.kubernetes.ha.management` | Fee census | Service-seconds of one managed control plane. |
 | Metrics | `metrics.active_series` | Stock telemetry | Active series per tenant on a five-minute grid. |
@@ -220,8 +220,8 @@ for every tenant. A boundary sample is shared by two hours (it ends one and
 starts the next), so one long run can affect two hours. Gaps are expected to
 be rare: the census would have to fail for more than half an hour. The
 metering scheduler logs `payg task run beyond bridge` at the seventh missed
-slot in a row, which raises `PaygStorageCensusBeyondBridge`; read the RBD
-census task lines in the `kube-dc-metering` log.
+slot in a row. A census that finishes nothing for an hour raises
+`PaygMeterDown`; read the RBD census task lines in the `kube-dc-metering` log.
 
 Exclusive object storage (RGW) hours use the same rule for hours from
 2026-12-10 02:00 UTC (hour document `backup-exclusive-capacity-hour.v2`):
@@ -276,6 +276,15 @@ priced by the rate card.
 
 ### Object storage and backups
 
+From 2027-02-01 00:00 UTC the `simple-meter` task charges S3 for the bytes each
+bucket holds, and backups are part of the bucket they are in. The task reads
+the sizes from the S3 gateway. It needs the gateway's HTTPS address in
+`PAYG_SIMPLE_S3_ENDPOINT`, and a read-only key as the files `AccessKey` and
+`SecretKey` in `PAYG_SIMPLE_S3_CREDENTIAL_DIR`; a private CA goes in
+`PAYG_SIMPLE_S3_CA_FILE`. A bucket that cannot be read keeps its last known
+size, and the log line `simple meter sample` counts its users in `s3Unread`.
+The rest of this section applies to hours before that date.
+
 The RGW census task in `kube-dc-metering` reads the population of every RGW bucket at each
 boundary, using the same toolbox pattern. The S3 inventory producer,
 `kube-dc-s3-producer`, independently records which ObjectBucketClaim,
@@ -329,8 +338,8 @@ delete: each source's view of the bucket is one unbroken run inside the hour
 and the two differ at one boundary, or one source saw a short-lived bucket
 once and the other never did. A bucket that one source drops for a boundary in
 the middle of its life, or reports for several boundaries while the other never
-does, is a contradiction. That hour stays blocked until an operator decides
-it, and is never freed or charged by guesswork.
+does, is a contradiction. That hour is never charged by guesswork: if nothing
+resolves it within 24 hours, it is not billed.
 
 ### Managed-service and Kubernetes fees
 
@@ -650,7 +659,9 @@ Flux layer, and its source bundle supplies the account it reads as.
 Each task logs `payg task slot done task=<name>` for every completed slot, and
 `payg task attempt failed` when an attempt fails and is retried. The
 `kube-dc-kdc-fee-purchase-signer` CronJob of `platform/payg-kubernetes-fee`
-signs accepted Standard purchases; it is not a census.
+signs accepted Standard purchases; it is not a census. The Kubernetes
+management fee does not depend on it: every delivered managed cluster is
+charged at its Organization's list price, however it was created.
 
 ## Database and scale
 
@@ -667,35 +678,18 @@ signs accepted Standard purchases; it is not a census.
 
 ## Alerts
 
-The `payg-alerts` component installs Loki alert rules in the platform alert
-tenant (`PAYG_ALERT_LOKI_TENANT`). They read the summaries that the payable
-projector, the settlement worker and the metering receiver print, and send
-them through the installation's Alertmanager. None of them means a tenant
-workload is affected.
+The `payg-alerts` component installs three Loki alert rules in the platform
+alert tenant (`PAYG_ALERT_LOKI_TENANT`) and sends them through the
+installation's Alertmanager. None of them means a tenant workload is affected.
 
 | Alert | Severity | Meaning | What to do |
 | --- | --- | --- | --- |
-| `PaygStatementPreparationBehind` | warning | An open statement is 12 or more hours behind its latest eligible billing hour. One source hour is neither paid nor free. Usage is still recorded. | Find the hour and its reason in the settlement worker log (see [A statement is behind](#a-statement-is-behind)). Most holds clear by themselves after the cause is fixed. |
-| `PaygStatementRecoveryBehind` | warning | A statement's automatic recovery window ended without progress: its remaining source hours were not prepared in a full day after the cutoff. | Read the `refusal` of the period's recovery entries (see [A statement is behind](#a-statement-is-behind)). The billing owner decides hours that can never be prepared. |
-| `PaygRBDHoursBlocked` | critical | Closed Ceph hours in the last 24 hours have neither a projection nor a free-hour decision. | Inspect the settlement worker's `collect-live-native-hours` lines (`sourceRefusals`) for the affected hours. |
-| `PaygRBDDisputedCapacity` | warning | A v5 or later hour excluded an image because its claim changed (moved Namespace, replaced PersistentVolume, unproven claim). Only that image is free. | Query `billing.rbd_disputed_capacity` for the image and reason. The alert turns critical after 24 hours. |
-| `PaygRBDUnpaidClaimUnattributed` | critical | Claimed volumes have no payer and no catalog match. Other volumes are still billed. | Check the volume's Namespace, Project and Organization chain. |
-| `PaygRBDMeasurementGap` | warning | Some Ceph hours are free because five-minute captures were missed and could not be bridged (a run longer than six boundaries, or a run next to a late or conflicting capture). Hours still waiting for a neighbour capture are not counted. | Expected rarely. If it repeats, check the RBD census task lines in the `kube-dc-metering` log. |
-| `PaygS3MeasurementGap` | warning | Some exclusive object-storage hours of the last day have no projection: free (a run of missed boundaries too long to bridge, or a certified gap), excluded by an operator, or blocked. | Check the hour's outcome in the settlement worker's `collect-live-native-hours` lines (`s3Recent`) and the RGW census task lines in the `kube-dc-metering` log. |
-| `PaygNativeHoursUnprojected` | warning | Some managed-service fee, log or metric source-hours of the last day still have no projection six hours after they ended. Recovery retries them until the period cutoff; if it never projects them, they are not charged. Hours in manual periods, and log or metric hours with no evidence at all, are not counted (recovery does not handle them). | Read the `refusal` of the recovery entries and `nativeRecent` in the settlement worker's `collect-live-native-hours` lines. `nativeRecent` also counts RBD and RGW hours, which have their own alerts above. |
-| `PaygRBDCatalogClaimsUnattributed` | warning | Platform catalog images (golden images) hold capacity that no customer pays for. | This is platform cost. From v5, list the catalog namespace UIDs in the Fleet variable `PAYG_RBD_PLATFORM_NAMESPACE_UIDS`, which the `metering-task-rbd` component passes to the RBD task as `platformNamespaces` (lowercase, separated by spaces; a malformed list is ignored and logged, and captures continue); refusals appear as `payg rbd platform namespace images` lines in the `kube-dc-metering` log. |
-| `PaygRBDUnattributedCapacity` | warning | For 24 hours, the latest 24-hour report has counted image-hours with no volume claim that the snapshot sampler did not measure (real orphans, or snapshots without an enrolled snapshot source). An image seen in one hour only, with the next hour measured without it, is a short-lived volume that no capture saw with a current claim; it is reported as `transientOrphanImageHours` and does not count. They are charged to nobody. | Check for orphaned images and snapshots. Without a snapshot source, a steady value is expected while tenants keep snapshots. |
-| `PaygRBDLevelsMissing` | warning | The projector printed no readable RBD report for 30 minutes. | Inspect the settlement worker log for `collect-live-native-hours` lines. |
-| `PaygTaskSlotsMissed` | warning | A scheduled PAYG task other than the RBD and RGW censuses (a fee census, a fee writer renewal, or a settlement worker task) missed two or more slots in the last hour. A missed fee census slot can leave fee hours without evidence. The storage censuses are left out because their missed slots are bridged. | Read the task's `payg task attempt failed` lines in the metering or settlement worker log. |
-| `PaygStorageCensusBeyondBridge` | critical | The RBD or RGW census missed seven or more five-minute slots in a row. Up to six are bridged; beyond that, storage hours become measurement gaps and are not charged. The alert stays until a capture finishes. | Read the task's `payg task attempt failed` lines in the `kube-dc-metering` log and fix the cause (Ceph, the toolbox StatefulSet, or the metering Pod). `exit 134` on every attempt means the toolbox Pod has no free process slots; the Pod ends collected processes by itself within seconds, and deleting the Pod does the same. |
-| `PaygTaskSilent` | critical | A five-minute PAYG task logged slot results in the last two hours but none in the last 15 minutes. The task stopped, or its process is down. | Check that `kube-dc-metering` (or the settlement worker) is running, and look for `payg task configuration refused`. |
-| `PaygTaskConfigurationRefused` | critical | Metering or the settlement worker started without one of its PAYG tasks because the task's Fleet value was refused. The rest keeps running. | The log line names the task and its environment variable. Fix that Fleet value and let Flux restart the process. |
-| `PaygRBDSnapshotHoursBlocked` | critical | Closed snapshot hours that the source manifest declares have no projection; their statement periods cannot be prepared. | Read the `collect-live-native-hours` lines (`sourceRefusals` for the `block_snapshot` source). Check the snapshot producer is registered for the snapshot meter, the Ceph fsid and the cluster, with an open epoch. |
-| `PaygRBDSnapshotSamplerSilent` | warning | The hourly snapshot sampler (`metering-task-rbd-snapshots` component) finished no sample in three hours. Hours without samples charge no snapshot. | Check the `payg rbd snapshot` lines in the `kube-dc-metering` log and the `kube-dc-payg-snapshot-tools` Pod in `rook-ceph`. |
-| `PaygRBDSnapshotNotRecording` | warning | The snapshot sampler recorded samples earlier today but none in three hours. Those hours charge no snapshot. | Read `payg task attempt failed` (`snapshot record: <class>`) and `payg rbd snapshot slot not recorded` in the `kube-dc-metering` log. |
-| `PaygRBDSnapshotBudgetExceeded` | warning | Every sample in three hours skipped some snapshot parents, so some snapshots are sampled only in rotation. | Raise the sampler's `budgetSeconds` (at most 1200 while recording) or check slow parents (`parentScanSecondsMax`). |
-| `PaygRBDSnapshotImageStale` | warning | The latest snapshot samples contain images with no exact measurement for 24 hours. They are charged at an older exact value of the same image, parent and method (up to seven days old), or otherwise not at all. | Read `unmeasured` and `staleImages` in the `payg rbd snapshot slot recorded` lines of the `kube-dc-metering` log; check slow parents and the sampler budget. |
-| `PaygAutomaticInvoiceOverdue` | warning | An automatic invoice is still pending a day after its settlement cutoff. | Check the exporter logs in `kube-dc-metering` and the Stripe account. |
+| `PaygMeterDown` | critical | No reading of disks and managed clusters for 15 minutes, or another PAYG task finished nothing for an hour. The next reading of disks and clusters covers the missed time; other usage of that time may stay uncharged. | Check that `kube-dc-metering` and `kube-dc-settlement-worker` run. Read the `payg task attempt failed` and `payg task configuration refused` lines in their logs. |
+| `PaygUsageNotRecorded` | critical | A usage record of a disk or cluster was refused, or an hour that ended is still not written. Other customers are charged as usual. | Read the last `simple meter sample` line of `kube-dc-metering`: `refusedReason` names the record, `undecidedHours` counts the hours. |
+| `PaygInvoiceLate` | warning | An automatic invoice is still pending a day after its cutoff, also when its statement did not close. | See [A statement is behind](#a-statement-is-behind). For a closed statement, check the exporter logs in `kube-dc-metering` and the Stripe account. |
+
+Everything else the workers notice, such as platform images without a payer or
+a storage hour that is still being recovered, stays in their logs.
 
 ## Operate and troubleshoot
 
@@ -705,7 +699,7 @@ workload is affected.
 | Billing API is serving | The receiver logged `billing schema migrated` and `billing API serving`. `GET /api/system/features` reports `"payg": true`. |
 | Settlement is progressing | **Settlement periods** shows current periods as `open` and past periods moving to `finalized` after the cutoff. |
 | Source hours are proven | The settlement worker logs a summary for each hour proof and payable projector pass. A successful pass is not a complete statement; read its summary. |
-| No statement is held | `PaygStatementPreparationBehind` is not firing. The worker log line `settlement schedule ...` shows a small `batchPreparationLagHours`. |
+| No statement is held | The worker log line `settlement schedule ...` shows a small `batchPreparationLagHours`. |
 
 Common situations:
 
@@ -746,10 +740,12 @@ frontier. Its source and hour lead to the evidence:
 
 - **The hour's evidence arrives later or a fix ships.** Recovery revisits the
   hour on its own, and the frontier moves on the next retry.
-- **The evidence is contradictory and no rule applies,** for example both
-  storage collectors were down and disagree about the little they saw. The
-  hour needs an explicit, audited decision to exclude it, made by the
-  billing owner. Never delete or edit evidence to move a frontier.
+- **The evidence stays missing or contradictory.** An hour of a source that is
+  still refused 24 hours after it ended is not billed, and the frontier moves
+  on. The log line `source hour left unbilled` names the source, the hour and
+  the reason. All other hours and all other meters of the customer are billed
+  as usual. If the evidence arrives before the statement is calculated, the
+  hour is billed. Never delete or edit evidence to move a frontier.
 - **The cutoff has passed.** When a statement cannot close because some of
   its source hours were not prepared yet, the worker opens a
   24-hour recovery window instead of leaving the period for an operator. The
@@ -757,9 +753,10 @@ frontier. Its source and hour lead to the evidence:
   window, recovery and preparation continue, gaps follow the standing rules,
   and the close runs again when the window ends. A window is renewed only if
   preparation moved forward. A period whose window ends without renewal is
-  counted in `recoveryBehindPeriods` and raises
-  `PaygStatementRecoveryBehind`. Any other refusal at the cutoff (a conflict,
-  a collector qualification) gets no window. Recovery entries in the
+  counted in `recoveryBehindPeriods`, and its automatic invoice raises
+  `PaygInvoiceLate` a day after the cutoff. Any other refusal of a source hour
+  ends by itself 24 hours after that hour; a refused collector qualification
+  does not. Recovery entries in the
   `collect-live-native-hours` lines name each refused hour's reason in
   `refusal`.
 - **Billing must stop.** Remove the `metering-task-*` and
