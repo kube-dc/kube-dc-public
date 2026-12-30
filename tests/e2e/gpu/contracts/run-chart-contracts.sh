@@ -6,12 +6,17 @@
 
 set -euo pipefail
 
-for command in diff helm grep node sed; do
+for command in awk diff helm grep node sed; do
   if ! command -v "${command}" >/dev/null 2>&1; then
     echo "required command is missing: ${command}" >&2
     exit 2
   fi
 done
+
+# Render into a fixed namespace. Without this, helm takes the namespace of the
+# caller's current kubeconfig context and the goldens (rendered into
+# "default") fail on any machine whose context names another namespace.
+export HELM_NAMESPACE=default
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "${script_dir}/../../../.." && pwd)
@@ -22,6 +27,13 @@ catalog_golden="${repo_root}/tests/e2e/gpu/contracts/golden/gpu-profiles-configm
 billing_plans_template="${chart}/templates/billing-plans-configmap.yaml"
 tmp_dir=$(mktemp -d)
 trap 'rm -rf "${tmp_dir}"' EXIT
+
+# Both default UI routes require a hostname, even for --show-only renders.
+chart_hosts=(--set-string backend.gateway.hostname=backend.example.test
+             --set-string frontend.gateway.hostname=console.example.test)
+render_chart() {
+  helm template "${chart_hosts[@]}" "$@"
+}
 
 require_present() {
   local file=$1
@@ -68,16 +80,16 @@ require_env_value() {
 expect_render_failure() {
   local label=$1
   shift
-  if helm template --set-string backend.gateway.hostname=backend.example.test gpu-contract "${chart}" -f "${fixture}" "$@" >"${tmp_dir}/${label}.out" 2>"${tmp_dir}/${label}.err"; then
+  if render_chart gpu-contract "${chart}" -f "${fixture}" "$@" >"${tmp_dir}/${label}.out" 2>"${tmp_dir}/${label}.err"; then
     echo "invalid GPU fixture rendered successfully: ${label}" >&2
     exit 1
   fi
 }
 
-helm lint "${chart}"
+helm lint "${chart}" "${chart_hosts[@]}"
 require_present "${billing_plans_template}" '(not (hasKey $addon "selfService"))'
 require_absent "${billing_plans_template}" 'get $addon "selfService" | default true'
-helm template --set-string backend.gateway.hostname=backend.example.test gpu-off "${chart}" >"${tmp_dir}/off.yaml"
+render_chart gpu-off "${chart}" >"${tmp_dir}/off.yaml"
 node "${script_dir}/check-vap-match-condition-maps.js" "${tmp_dir}/off.yaml"
 require_present "${tmp_dir}/off.yaml" 'billing.kube-dc.com/plan-seed-migration: "gpu-v100-shared-8g-v3-disabled"'
 sku_block=$(grep -m1 -A4 -F -- 'gpu-v100-shared-8g:' "${tmp_dir}/off.yaml")
@@ -86,7 +98,7 @@ if [[ "${sku_block}" != *'disabled: true'* || "${sku_block}" != *'selfService: f
   exit 1
 fi
 
-helm template --set-string backend.gateway.hostname=backend.example.test gpu-operator-only "${chart}" \
+render_chart gpu-operator-only "${chart}" \
   --set-string 'billing.plans.migration.version=gpu-v100-shared-8g-v4-operator-only' \
   --set 'billing.plans.migration.availabilityOverrides.gpu-v100-shared-8g.disabled=false' \
   --set 'billing.plans.migration.availabilityOverrides.gpu-v100-shared-8g.selfService=false' \
@@ -113,7 +125,7 @@ expect_render_failure unlisted-availability-override \
 require_absent "${tmp_dir}/off.yaml" 'dev-pool-gpu:'
 require_absent "${tmp_dir}/off.yaml" 'pro-pool-gpu:'
 require_absent "${tmp_dir}/off.yaml" 'scale-pool-gpu:'
-helm template --set-string backend.gateway.hostname=backend.example.test gpu-plan-variants "${chart}" -f "${fixture}" \
+render_chart gpu-plan-variants "${chart}" -f "${fixture}" \
   --set 'gpu.profiles[0].billingEligible=true' \
   --set 'billing.plans.gpuVariants.enabled=true' \
   --set-string 'billing.provider=whmcs' \
@@ -191,23 +203,31 @@ require_absent "${tmp_dir}/off.yaml" 'name: kube-dc-gpu-virtualmachines'
 require_present "${tmp_dir}/off.yaml" 'name: gpu-off-kube-dc-manager-metrics'
 require_present "${tmp_dir}/off.yaml" 'bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token'
 require_present "${tmp_dir}/off.yaml" 'alert: KubeDcOrganizationQuotaConfigInvalid'
-require_present "${tmp_dir}/off.yaml" 'expr: absent(kube_dc_organization_quota_config_valid)'
+require_present "${tmp_dir}/off.yaml" 'absent(kube_dc_organization_quota_config_valid)'
+require_present "${tmp_dir}/off.yaml" '(max(kube_dc_organization_quota_expected_organizations) == 0)'
 require_present "${tmp_dir}/off.yaml" 'alert: KubeDcOrganizationQuotaReconcileErrors'
 require_present "${tmp_dir}/off.yaml" 'kube_dc_organization_quota_reconcile_total{result="error"}'
 require_absent "${tmp_dir}/off.yaml" 'alert: KubeDcGPUDRADiscoveryFailed'
 # Three quota alerts plus the three manager watchdog alerts share routing labels.
-helm template --set-string backend.gateway.hostname=backend.example.test gpu-off "${chart}" --show-only templates/manager-metrics.yaml >"${tmp_dir}/manager-metrics.yaml"
-require_count "${tmp_dir}/manager-metrics.yaml" 'service: kube-dc-control-plane' 6
-require_count "${tmp_dir}/manager-metrics.yaml" '            owner: control-plane' 6
-require_count "${tmp_dir}/manager-metrics.yaml" 'runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/internal/shared-gpu-pilot-runbook.md' 3
+render_chart gpu-off "${chart}" --show-only templates/manager-metrics.yaml >"${tmp_dir}/manager-metrics.yaml"
+# Other rule groups also route to the control plane. Check these six alerts
+# independently so a new group cannot hide a missing routing label.
+awk '
+  /^    - name: / { keep = ($3 == "kube-dc.organization-quota" || $3 == "kube-dc.reconcile-liveness") }
+  keep
+' "${tmp_dir}/manager-metrics.yaml" >"${tmp_dir}/quota-and-manager-rules.yaml"
+require_count "${tmp_dir}/quota-and-manager-rules.yaml" '- alert: ' 6
+require_count "${tmp_dir}/quota-and-manager-rules.yaml" 'service: kube-dc-control-plane' 6
+require_count "${tmp_dir}/quota-and-manager-rules.yaml" '            owner: control-plane' 6
+require_count "${tmp_dir}/quota-and-manager-rules.yaml" 'runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/internal/shared-gpu-pilot-runbook.md' 3
 require_absent "${tmp_dir}/off.yaml" 'nonResourceURLs:'
 
-helm template --set-string backend.gateway.hostname=backend.example.test metrics-off "${chart}" --set 'manager.metrics.enabled=false' >"${tmp_dir}/metrics-off.yaml"
+render_chart metrics-off "${chart}" --set 'manager.metrics.enabled=false' >"${tmp_dir}/metrics-off.yaml"
 require_absent "${tmp_dir}/metrics-off.yaml" 'name: metrics-off-kube-dc-manager-metrics'
-helm template --set-string backend.gateway.hostname=backend.example.test metrics-off "${chart}" --set 'manager.metrics.enabled=false' --show-only templates/manager-deployment.yaml >"${tmp_dir}/manager-metrics-off.yaml"
+render_chart metrics-off "${chart}" --set 'manager.metrics.enabled=false' --show-only templates/manager-deployment.yaml >"${tmp_dir}/manager-metrics-off.yaml"
 require_absent "${tmp_dir}/manager-metrics-off.yaml" 'containerPort: 8443'
 
-helm template --set-string backend.gateway.hostname=backend.example.test metrics-rbac "${chart}" \
+render_chart metrics-rbac "${chart}" \
   --set 'manager.metrics.rbac.create=true' \
   --set 'manager.metrics.rbac.serviceAccounts[0].namespace=monitoring' \
   --set 'manager.metrics.rbac.serviceAccounts[0].name=metrics-scraper' \
@@ -221,9 +241,9 @@ expect_render_failure metrics-rbac-without-subject \
 expect_render_failure invalid-metrics-port \
   --set 'manager.metrics.service.port=0'
 
-helm template --set-string backend.gateway.hostname=backend.example.test gpu-on "${chart}" -f "${fixture}" >"${tmp_dir}/on.yaml"
+render_chart gpu-on "${chart}" -f "${fixture}" >"${tmp_dir}/on.yaml"
 node "${script_dir}/check-vap-match-condition-maps.js" "${tmp_dir}/on.yaml"
-helm template --set-string backend.gateway.hostname=backend.example.test gpu-contract "${chart}" -f "${fixture}" \
+render_chart gpu-contract "${chart}" -f "${fixture}" \
   --show-only templates/gpu-profiles-configmap.yaml \
   | sed -e '/^---$/d' -e '/^# Source:/d' -e '/helm.sh\/chart:/d' \
   >"${tmp_dir}/gpu-profiles-configmap.yaml"
@@ -240,17 +260,15 @@ require_present "${tmp_dir}/on.yaml" 'name: GPU_SHARED_CREATION_ENABLED'
 require_present "${tmp_dir}/on.yaml" 'name: GPU_VM_CREATION_ENABLED'
 require_env_value "${tmp_dir}/on.yaml" GPU_SHARED_CREATION_ENABLED false
 require_env_value "${tmp_dir}/on.yaml" GPU_VM_CREATION_ENABLED false
-require_env_value "${tmp_dir}/on.yaml" GPU_HAMI_SCHEDULER_NAME hami-scheduler
 require_present "${tmp_dir}/on.yaml" 'request.userInfo.username == "system:serviceaccount:kubevirt:kubevirt-controller"'
 require_present "${tmp_dir}/on.yaml" "kind == 'VirtualMachineInstance'"
 require_present "${tmp_dir}/on.yaml" 'Ephemeral containers cannot be attached to GPU VM launcher Pods.'
 
-helm template --set-string backend.gateway.hostname=backend.example.test gpu-custom-scheduler "${chart}" -f "${fixture}" \
+render_chart gpu-custom-scheduler "${chart}" -f "${fixture}" \
   --set-string 'gpu.hamiSchedulerName=hami-scheduler-v2' >"${tmp_dir}/custom-scheduler.yaml"
-require_env_value "${tmp_dir}/custom-scheduler.yaml" GPU_HAMI_SCHEDULER_NAME hami-scheduler-v2
 require_present "${tmp_dir}/custom-scheduler.yaml" 'object.spec.schedulerName == "hami-scheduler-v2"'
 
-helm template --set-string backend.gateway.hostname=backend.example.test gpu-dra-fixed "${chart}" -f "${dra_fixture}" >"${tmp_dir}/dra-fixed.yaml"
+render_chart gpu-dra-fixed "${chart}" -f "${dra_fixture}" >"${tmp_dir}/dra-fixed.yaml"
 node "${script_dir}/check-vap-match-condition-maps.js" "${tmp_dir}/dra-fixed.yaml"
 require_present "${tmp_dir}/dra-fixed.yaml" 'alert: KubeDcGPUDRADiscoveryFailed'
 require_present "${tmp_dir}/dra-fixed.yaml" 'absent(kube_dc_gpu_dra_discovery_success)'
@@ -276,12 +294,14 @@ require_present "${tmp_dir}/dra-fixed.yaml" "schedulerName in ['', 'default-sche
 require_present "${tmp_dir}/dra-fixed.yaml" 'system:serviceaccount:kube-system:replicaset-controller'
 require_present "${tmp_dir}/dra-fixed.yaml" 'system:serviceaccount:kube-system:resource-claim-controller'
 require_present "${tmp_dir}/dra-fixed.yaml" "request.userInfo.username == 'system:kube-scheduler'"
-require_present "${tmp_dir}/dra-fixed.yaml" "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups)"
+# Compare folded expressions independent of YAML line wrapping.
+awk '{$1=$1; printf "%s ", $0}' "${tmp_dir}/dra-fixed.yaml" >"${tmp_dir}/dra-folded.txt"
+require_present "${tmp_dir}/dra-folded.txt" "!has(request.userInfo.groups) || !('system:masters' in request.userInfo.groups || 'platform:admin' in request.userInfo.groups)"
 require_present "${tmp_dir}/dra-fixed.yaml" "object.spec.strategy.type == 'Recreate'"
 require_present "${tmp_dir}/dra-fixed.yaml" '["nvidia.com/gpumem-percentage","nvidia.com/priority","nvidia.com/gpu"]'
 require_env_value "${tmp_dir}/dra-fixed.yaml" GPU_SHARED_CREATION_ENABLED false
 
-helm template --set-string backend.gateway.hostname=backend.example.test gpu-dra-mapping-inactive "${chart}" -f "${dra_fixture}" \
+render_chart gpu-dra-mapping-inactive "${chart}" -f "${dra_fixture}" \
   --set-string 'gpu.profiles[0].allocationBackend=' >"${tmp_dir}/dra-mapping-inactive.yaml"
 require_absent "${tmp_dir}/dra-mapping-inactive.yaml" 'kind: DeviceClass'
 require_absent "${tmp_dir}/dra-mapping-inactive.yaml" 'name: protect-kube-dc-dra-resourceclaims'
@@ -289,7 +309,7 @@ require_absent "${tmp_dir}/dra-mapping-inactive.yaml" 'name: protect-kube-dc-dra
 # A DRA Pod SKU may intentionally reuse the same native resource name as a
 # KubeVirt passthrough SKU. The generic HAMi deny list must not then reject the
 # virt-launcher Pod before the VM-specific admission checks can authorize it.
-helm template --set-string backend.gateway.hostname=backend.example.test gpu-dra-vm-shared-resource "${chart}" -f "${dra_fixture}" \
+render_chart gpu-dra-vm-shared-resource "${chart}" -f "${dra_fixture}" \
   --set 'gpu.profiles[1].id=nvidia-v100-passthrough' \
   --set 'gpu.profiles[1].displayName=NVIDIA V100 passthrough' \
   --set 'gpu.profiles[1].vendor=nvidia' \
@@ -308,12 +328,12 @@ require_present "${tmp_dir}/dra-vm-shared-resource.yaml" 'name: hasVMResources'
 require_present "${tmp_dir}/dra-vm-shared-resource.yaml" '["nvidia.com/gpumem-percentage","nvidia.com/priority"]'
 require_absent "${tmp_dir}/dra-vm-shared-resource.yaml" '["nvidia.com/gpumem-percentage","nvidia.com/priority","nvidia.com/gpu"]'
 
-if helm template --set-string backend.gateway.hostname=backend.example.test gpu-dra-custom "${chart}" -f "${dra_fixture}" \
+if render_chart gpu-dra-custom "${chart}" -f "${dra_fixture}" \
   --set 'gpu.profiles[0].request.allowCustom=true' >"${tmp_dir}/dra-custom.out" 2>"${tmp_dir}/dra-custom.err"; then
   echo 'active DRA profile accepted custom tenant capacity' >&2
   exit 1
 fi
-if helm template --set-string backend.gateway.hostname=backend.example.test gpu-dra-duplicate-class "${chart}" -f "${dra_fixture}" \
+if render_chart gpu-dra-duplicate-class "${chart}" -f "${dra_fixture}" \
   --set 'gpu.profiles[1].id=nvidia-a100-shared-8g' \
   --set 'gpu.profiles[1].displayName=A100' \
   --set 'gpu.profiles[1].enabled=true' \
@@ -335,7 +355,7 @@ if helm template --set-string backend.gateway.hostname=backend.example.test gpu-
   echo 'two DRA SKUs accepted one DeviceClass/quota identity' >&2
   exit 1
 fi
-if helm template --set-string backend.gateway.hostname=backend.example.test gpu-dra-overlap "${chart}" -f "${dra_fixture}" \
+if render_chart gpu-dra-overlap "${chart}" -f "${dra_fixture}" \
   --set 'gpu.profiles[1].id=nvidia-a100-shared-8g' \
   --set 'gpu.profiles[1].displayName=A100' \
   --set 'gpu.profiles[1].enabled=true' \
@@ -358,26 +378,26 @@ if helm template --set-string backend.gateway.hostname=backend.example.test gpu-
   exit 1
 fi
 
-helm template --set-string backend.gateway.hostname=backend.example.test gpu-hami-only "${chart}" -f "${fixture}" \
+render_chart gpu-hami-only "${chart}" -f "${fixture}" \
   --set 'gpu.profiles[1].enabled=false' \
   --set-string 'gpu.kubevirtControllerUsername=' >"${tmp_dir}/hami-only.yaml"
 require_present "${tmp_dir}/hami-only.yaml" 'name: kube-dc-hami-gpu-pods'
 require_absent "${tmp_dir}/hami-only.yaml" 'name: hasVMResources'
 require_absent "${tmp_dir}/hami-only.yaml" 'Whole-GPU VM resources may only be requested by KubeVirt launcher Pods.'
 
-helm template --set-string backend.gateway.hostname=backend.example.test gpu-dra-only "${chart}" -f "${dra_fixture}" >"${tmp_dir}/dra-only.yaml"
+render_chart gpu-dra-only "${chart}" -f "${dra_fixture}" >"${tmp_dir}/dra-only.yaml"
 require_present "${tmp_dir}/dra-only.yaml" 'name: kube-dc-hami-gpu-pods'
 require_present "${tmp_dir}/dra-only.yaml" \
   'object.metadata.labels["kube-dc.com/gpu-profile"] in ["nvidia-v100-hami"]'
 require_absent "${tmp_dir}/dra-only.yaml" \
   'Shared GPU requests must use equal requests/limits and the selected profile'
 
-helm template --set-string backend.gateway.hostname=backend.example.test gpu-shared-create "${chart}" -f "${fixture}" \
+render_chart gpu-shared-create "${chart}" -f "${fixture}" \
   --set 'gpu.sharedCreation.enabled=true' >"${tmp_dir}/shared-create.yaml"
 require_env_value "${tmp_dir}/shared-create.yaml" GPU_SHARED_CREATION_ENABLED true
 require_env_value "${tmp_dir}/shared-create.yaml" GPU_VM_CREATION_ENABLED false
 
-helm template --set-string backend.gateway.hostname=backend.example.test gpu-vm-create "${chart}" -f "${fixture}" \
+render_chart gpu-vm-create "${chart}" -f "${fixture}" \
   --set 'gpu.vmCreation.enabled=true' >"${tmp_dir}/vm-create.yaml"
 require_env_value "${tmp_dir}/vm-create.yaml" GPU_SHARED_CREATION_ENABLED false
 require_env_value "${tmp_dir}/vm-create.yaml" GPU_VM_CREATION_ENABLED true

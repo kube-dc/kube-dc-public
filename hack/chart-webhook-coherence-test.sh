@@ -32,7 +32,9 @@ MIN_MANAGER_WITH_SERVICE_WEBHOOK="v0.5.15"
 fail() { echo "FAIL: $*"; exit 1; }
 command -v helm >/dev/null || fail "helm not found"
 
-rendered="$(helm template "$CHART" --set manager.webhook.enabled=true)" \
+# The default backend and console routes both need a hostname.
+rendered="$(helm template "$CHART" --set manager.webhook.enabled=true \
+  --set-string backend.gateway.hostname=backend.example.test,frontend.gateway.hostname=console.example.test)" \
   || fail "chart does not render"
 
 # Does this chart ship the Service network-type webhook at all?
@@ -57,7 +59,8 @@ for d in yaml.safe_load_all(open(sys.argv[1])):
     if not d or d.get("kind") != "Deployment":
         continue
     for c in d["spec"]["template"]["spec"]["containers"]:
-        repo, _, t = c["image"].rpartition(":")
+        # A digest pin adds a second colon after the tag.
+        repo, _, t = c["image"].partition("@")[0].rpartition(":")
         if repo.rsplit("/", 1)[-1] == "kube-dc-manager":
             print(t)
             raise SystemExit

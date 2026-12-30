@@ -64,13 +64,23 @@ function unsafeLookups(rendered) {
     const lookups = [];
     const bracketLookup = /((?:object|oldObject|request)(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\[['"]([^'"]+)['"]\]/g;
     for (const match of expression.matchAll(bracketLookup)) {
-      lookups.push({ map: match[1], key: match[2] });
+      lookups.push({ map: match[1], key: match[2], offset: match.index });
     }
     const dotMapLookup = /((?:object|oldObject)(?:\.[A-Za-z_][A-Za-z0-9_]*)*\.(?:labels|annotations))\.([A-Za-z_][A-Za-z0-9_]*)/g;
     for (const match of expression.matchAll(dotMapLookup)) {
-      lookups.push({ map: match[1], key: match[2] });
+      lookups.push({ map: match[1], key: match[2], offset: match.index });
     }
-    for (const { map, key } of lookups) {
+    for (const { map, key, offset } of lookups) {
+      // Membership in an optional map with an empty default checks both
+      // presence and the key. Recognize the two short-circuit forms used
+      // by the chart before the lookup, including oldObject comparisons.
+      const before = expression.slice(0, offset);
+      const optionalMap = map.replace(/\.([^.]+)$/, '.?$1.orValue({})');
+      const guarded = ["'", '"'].some((quote) => {
+        const check = `${quote}${key}${quote} in ${optionalMap}`;
+        return before.includes(`${check} &&`) || before.includes(`!(${check}) ||`);
+      });
+      if (guarded) continue;
       const hasMap = expression.includes(`has(${map})`);
       const hasKey = expression.includes(`'${key}' in ${map}`)
         || expression.includes(`"${key}" in ${map}`);
@@ -104,8 +114,16 @@ spec:
     "object.metadata.labels['example.com/key']",
     'object.metadata.labels.example',
   );
+  const optional = unsafe.replace('has(object.metadata.labels) &&',
+    "'example.com/key' in object.metadata.?labels.orValue({}) &&");
+  const previous = optional.replaceAll('object.', 'oldObject.')
+    .replace("'example.com/key' in oldObject.metadata.?labels.orValue({}) &&",
+      "!('example.com/key' in oldObject.metadata.?labels.orValue({})) ||");
   if (unsafeLookups(unsafe).length !== 1
       || unsafeLookups(safe).length !== 0
+      || unsafeLookups(optional).length !== 0
+      || unsafeLookups(previous).length !== 0
+      || unsafeLookups(optional.replace('example.com/key', 'example.com/other')).length !== 1
       || unsafeLookups(unsafeDot).length !== 1) {
     throw new Error('VAP optional-map guard checker self-test failed');
   }
