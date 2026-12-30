@@ -13,7 +13,7 @@ Master catalog for AI agents. Read this first, then dive into specific files as 
 | `EIp` | `kube-dc.com` | `v1` | — | External IP allocation (cloud or public) |
 | `FIp` | `kube-dc.com` | `v1` | — | Floating IP — 1:1 NAT to VM/pod |
 | `KdcCluster` | `k8s.kube-dc.com` | `v1alpha1` | `kdc-cl` | Managed Kubernetes cluster (Kamaji + CAPI) |
-| `Application` | `apps.kube-dc.com` | `v1alpha1` | `app` | An app from an image or a GitHub repository; generates and owns its Deployment and Service |
+| `Application` | `apps.kube-dc.com` | `v1alpha1` | `app` | An app from an image, a GitHub repository or another Git server (where offered); generates and owns its Deployment and Service |
 | `ApplicationBuild` | `apps.kube-dc.com` | `v1alpha1` | `appbuild` | One build of an Application; create one to rebuild |
 | `ManagedService` | `services.kube-dc.com` | `v1alpha1` | `msvc` | Service from the provider's catalog, with a class and plan |
 | `ServiceBinding` | `services.kube-dc.com` | `v1alpha1` | | Credential role delivered as a Secret |
@@ -33,7 +33,7 @@ Master catalog for AI agents. Read this first, then dive into specific files as 
 |-------|-------------|-----------|
 | `check-quota` | Check org/project quota usage before deploying; troubleshoot exceeded-quota errors | SKILL.md |
 | `create-project` | Create project with VPC networking | SKILL.md, project-template.yaml, network-types.md |
-| `deploy-app` | Deploy an app as an Application (image or GitHub source) or a plain workload, with optional DB + HTTPS; keyless deploys, builds on push and PR previews from GitHub, with a managed container registry or the user's own; rollback, pause, builds | SKILL.md, references/shared-gpu.md |
+| `deploy-app` | Deploy an app as an Application (image or Git source) or a plain workload, with optional DB + HTTPS; keyless deploys, builds on push and PR previews from GitHub, builds on push from other Git servers and optional GitLab merge request previews, with a managed container registry or the user's own; rollback, pause, builds | SKILL.md, references/shared-gpu.md |
 | `deploy-web-stack` | Web app + managed database + volume + HTTPS hostname through the Gateway (no EIP), one procedure | SKILL.md, web-stack-template.yaml |
 | `create-vm` | Provision VM with SSH access and cloud-init | SKILL.md, vm-template.yaml |
 | `create-database` | Create a managed PostgreSQL, MySQL, MariaDB, ClickHouse or Valkey service, bind its credential to a workload, back up and restore | SKILL.md, postgresql-template.yaml, mysql-mariadb-template.yaml, clickhouse-template.yaml, valkey-template.yaml, binding-template.yaml, db-connection-patterns.md, backup-restore-patterns.md |

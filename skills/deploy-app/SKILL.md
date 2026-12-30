@@ -1,6 +1,6 @@
 ---
 name: deploy-app
-description: Deploy a containerized application to a Kube-DC Project as an Application (apps.kube-dc.com) or a plain workload, with optional persistent storage, a managed database, external exposure, or gated Shared GPU acceleration; set up keyless deploys, builds on push and pull request previews from a GitHub repository, with a managed container registry or the user's own; roll back, pause and inspect builds.
+description: Deploy a containerized application to a Kube-DC Project as an Application (apps.kube-dc.com) or a plain workload, with optional persistent storage, a managed database, external exposure, or gated Shared GPU acceleration; set up keyless deploys, builds on push and pull request previews from a GitHub repository, builds on push from GitLab, Gitea or any Git server where the installation offers Git sources, with a managed container registry or the user's own; roll back, pause and inspect builds.
 ---
 
 # Deploy an Application
@@ -396,6 +396,75 @@ To push to a managed registry by hand, `registry_login` (project, registry
 name) returns a `docker login` command valid for 15 minutes with the user's
 own rights: project admins and developers push to `<project>/`, members pull.
 
+## Deploy from another Git server (GitLab, Gitea, Forgejo, any Git remote)
+
+Only where the installation offers Git sources: `GET
+https://backend.<baseDomain>/api/platform/info` reports
+both `applications.gitSources: true` and `githubApp.builds: true`.
+The hosted tool also requires the console API to be enabled. Check
+`applications.gitWebhooks: true` for webhook support. Without Git support,
+`deploy_app` refuses a repository address that is not `owner/repo` on GitHub.
+Offer a CI workflow that pushes an image instead.
+
+The platform builds on push, no CI in the repository. Ask the same registry
+question as for GitHub (managed registry recommended). Then `deploy_app` with:
+
+- `buildFrom.repository`: the clone address without credentials,
+  `https://gitlab.example.com/group/project` or
+  `git@gitlab.example.com:group/project.git`.
+- `buildFrom.branch`: required, and fixed once the app exists.
+- `buildFrom.registry` (managed) or `image` + `pushSecret` (own registry),
+  `port`, and the build options above (`builder`, `buildArgs`,
+  `buildSecrets`, `dockerfile`).
+
+How the platform reads the repository (`buildFrom.connect`; the credential
+stays in the platform's secret store, never in the Application):
+
+- **Public https repository:** connected anonymously by default.
+- **SSH address:** the call returns `connection.publicKey`. The user adds it
+  on the Git server as a **read-only deploy key**; then call `deploy_app`
+  again with `connect: verify`. A server that asks for its host key: pass
+  `sshHostKey` as the host publishes it.
+- **Private https repository:** an access token with read access only (for
+  GitLab a project access token with `read_repository`). The user enters it
+  in the console, in the app's repository connection; never ask for it or
+  pass it to a tool.
+- `connect: disconnect` removes the connection; the app keeps running and
+  stops building.
+
+A manifest submitted with Git sources disabled reports `UnsupportedField`.
+For an existing Application created by manifest, set `buildFrom.connect`
+to `anonymous` for public HTTPS or `deploy-key` for SSH.
+
+Until it is connected the app reports `RepositoryNotConnected` and has no
+pods; that clears within a minute of connecting. New pushes to the branch
+are found about every ten minutes. Where supported the user can add a push
+webhook: the console's repository connection shows the URL
+(`https://backend.<baseDomain>/git/webhook/<namespace>/<app>`) and creates a
+secret shown once. On the Git server, add a webhook for push events with that
+URL and secret (GitLab: Secret token; Gitea, Forgejo: Secret, content type
+`application/json`). The webhook only asks for a check: the platform still
+reads the branch head itself, so a forged delivery cannot choose the commit.
+
+Where the provider offers **Sign in with GitLab**, a Maintainer can
+connect an HTTPS repository in the console. The platform sets up a
+read-only deploy token and, where offered, a webhook. Commit status
+reporting is optional and configured separately in the console. Never
+ask for a token in chat.
+
+For a GitLab sign-in connection with `applications.gitWebhooks: true`,
+set `buildFrom.previewProject` to the app's own project in `deploy_app`.
+In the Application manifest set `spec.previews.enabled: true` and leave
+`previews.project` unset. Previews require a branch in the same GitLab
+project and must target the app's branch. Other Git servers support
+branch builds.
+
+If the Previews condition reports `MergeRequestsUnsupported`, check the
+connection type, ref count and coordinator version. If Previews is true
+but lists zero previews, check the target branch and webhook delivery. For
+connections made before webhooks were enabled, use **Sign in again** to
+register the hook, then push to the merge request or open a new one.
+
 ## With a manifest: an Application
 
 Use an Application for a web app or a worker from one image or one
@@ -443,14 +512,33 @@ spec:
     enabled: true
 ```
 
+From another Git server (where the installation offers Git sources; connect
+the repository with `deploy_app` or the console afterwards, see above):
+
+```yaml
+spec:
+  source:
+    git:
+      method: https            # or ssh
+      server: gitlab.example.com
+      repository: group/project   # path on the server, without .git
+      branch: main
+  image:
+    registry:
+      managedService: { name: "{registry}" }
+  run:
+    port: 8080
+```
+
 Field rules the API enforces (`kubectl apply --dry-run=server` reports them
 before anything is stored):
 
-- `source` is exactly one of `image.reference` and `github`; the kind of
-  source and the repository cannot change later (create another
-  Application), while `image.reference`, `branch` and `contextDir` can. `image` and
-  `build` go with a `github` source only: `image.registry.managedService` or
-  `image.repository` with `image.pushSecretRef` for the user's own registry.
+- `source` is exactly one of `image.reference`, `github` and `git`; the kind
+  of source and the repository cannot change later (create another
+  Application), while `image.reference`, `branch` and `contextDir` can (a
+  `git` source's branch cannot). `image` and `build` go with a `github` or
+  `git` source only: `image.registry.managedService` or `image.repository`
+  with `image.pushSecretRef` for the user's own registry.
 - `build`: `strategy` `Auto` (default; Dockerfile, else Railpack, then the app
   listens on `$PORT`), `Dockerfile` or `Railpack`; `args` (never secrets),
   `secretRefs` (Dockerfile `RUN --mount=type=secret`), `automatic: false` to
