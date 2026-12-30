@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-- Sign Docker in with `kube-dc registry login <registry>` in a tenant Project.
-  The command sends the short-lived password to Docker over stdin. Use
-  `--namespace` and `--expect-host` to target the registry shown by the console.
-
 ## v0.9.41-rc1
 
 Use this CLI with the numbered `v0.9.41-rc1` Fleet starter.
@@ -29,6 +25,13 @@ administrators can open a local port to a Project Service or VM.
 `kube-dc tunnel stdio` also works as an SSH proxy command. The
 `v0.9.41-rc1` platform chart lets an Organization administrator
 turn tunnels off for a Project.
+
+### Registry sign-in
+
+Sign Docker in with `kube-dc registry login <registry>` in a tenant Project.
+The command sends the short-lived password to Docker over stdin. Use
+`--namespace` and `--expect-host` to check the selected Project and host.
+The local command works independently of the console's sign-in button.
 
 ### RKE2 is installed from pinned, verified files
 

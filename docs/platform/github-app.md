@@ -444,13 +444,19 @@ Organization controller as projects come and go, `push:<project>` for every
 project on the reserved `org-admin` group (the `user` group gets none).
 
 Release a stable CLI with `kube-dc registry login` before updating the
-console and hosted MCP. Their commands name the registry, namespace and
-expected host. The MCP tool `registry_login` checks readiness under the
-caller's RBAC and never issues a password. Its legacy `token` and `expiresAt`
-fields are empty strings.
+console and hosted MCP. The CLI candidate alone does not change either
+component. Backend `v0.9.41-rc3` still returns a temporary password to the
+AI app through `registry_login`. The console selected for the
+`v0.9.41-rc1` starter offers only the **docker login** button.
 
-The local CLI and the console's explicit manual fallback request a 15-minute
-registry token. The backend exchanges the person's sign-in through the
+On consoles and backends updated for local CLI sign-in, the displayed
+commands name the registry, namespace and expected host. The updated MCP
+tool checks readiness under the caller's RBAC and returns a CLI command
+without a password. Its legacy `token` and `expiresAt` fields are empty
+strings. The console keeps the manual sign-in option as a fallback.
+
+The local CLI and manual console sign-in request a 15-minute registry
+token. The backend exchanges the person's sign-in through the
 realm's confidential `kube-dc-mcp` client (`audience=kube-dc-registry`,
 `scope=kube-dc-registry`) and refuses any answer that Kubernetes would
 accept. This needs the hosted MCP endpoint (`backend.mcp.enabled`): the
