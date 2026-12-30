@@ -52,18 +52,19 @@ Leave `engineVersion` out to use the plan default. For [retention](#retention),
 choose a development plan that offers it. A registry pinned to Zot
 2.1.22 or 2.1.23 cannot use retention.
 
-When it is Ready, its address is `https://<name>-<project namespace>.<domain>`,
-for example `images-acme-dev.example.com`. The console shows it as the
-service's `https` endpoint.
+When the registry is Ready, copy the host from its `https` endpoint
+in the console. Use that host without `https://` as `KUBE_DC_REGISTRY`
+in the examples below. Older registries keep addresses such as
+`images-acme-dev.example.com`. New registries on class version 0.6.0
+get a unique address starting with `kdc-managed-reg-`. If you replace
+a registry, update the address in your workflows and image references.
 
 ### Projects and rights
 
-Each project gets the path `<project>/` in the registry, named by the project
-alone, without the organization: in the example above, images go under
-`images-acme-dev.example.com/dev/`, not `.../acme-dev/`. The registry's own
-project is always included; list more projects of the same organization in
-`parameters.projects` (for example the project that runs pull request
-previews).
+Each project gets the path `<project>/` in the registry. For the
+`acme-dev` namespace above, push images under `$KUBE_DC_REGISTRY/dev/`.
+The registry always includes its own project. To grant access to more
+projects in the same organization, list them in `parameters.projects`.
 
 | Who | Can |
 |---|---|
@@ -102,7 +103,7 @@ generate this for you (`deploy/registry-login.sh`):
 ```bash
 deploy/registry-login.sh          # needs KUBE_DC_REGISTRY, KUBE_DC_TOKEN_URL,
                                   # KUBE_DC_CLIENT_ID, KUBE_DC_AUDIENCE
-docker push images-acme-dev.<domain>/dev/app:$GITHUB_SHA
+docker push "$KUBE_DC_REGISTRY/dev/app:$GITHUB_SHA"
 ```
 
 Registry tokens live 15 minutes: sign in right before pushing. A token for
@@ -114,7 +115,7 @@ login** in its *Push and pull* card (or the AI tool `registry_login`). It
 shows a command valid for 15 minutes:
 
 ```bash
-echo '<token>' | docker login images-acme-dev.<domain> --username kube-dc --password-stdin
+echo '<token>' | docker login "$KUBE_DC_REGISTRY" --username kube-dc --password-stdin
 ```
 
 **Builds on push.** Name the registry in the app's
