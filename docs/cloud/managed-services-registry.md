@@ -144,8 +144,16 @@ push Secret is needed; see [Deploy from GitHub](deploy-from-github.md).
 
 Kube-DC refreshes a pull Secret every five minutes and adds it to the
 `default` ServiceAccount in each project. Pods using that account without
-their own `imagePullSecrets` need no changes. For an explicit list, use
-the name for the project where the Pod runs.
+their own `imagePullSecrets` need no changes. For an explicit list, check
+which name your manager creates in the project where the Pod runs.
+
+The `v0.9.41-rc1` manager uses `kdc-registry-<registry-name>` in every
+listed project. For example, a registry named `images` uses
+`kdc-registry-images`. Avoid sharing two registries of the same name
+with one project on this version.
+
+Managers updated to include the source namespace in shared registry
+names use the following convention.
 
 | Pod location | Pull Secret for registry `images` in namespace `acme-dev` |
 | --- | --- |
@@ -157,7 +165,7 @@ For shared registries the pattern is
 the Kubernetes namespace of the registry's project. Two projects can
 share registries of the same name with a third project.
 
-**Existing workloads.** Wait for the new Secret in each listed project
+**Upgrading to the new names.** Wait for the new Secret in each listed project
 before updating explicit references. The manager continues refreshing
 an existing short name for the same shared registry while the project
 remains listed. If a local registry needs that name, the manager reports
