@@ -9,7 +9,29 @@ A VM's VMI address is private to its Project network unless the environment
 provides a route to it. `kubectl proxy` does not make that address reachable,
 and standard Project roles cannot use VM/VMI port-forward.
 
-## Prerequisites
+## Managed SSH
+
+Check the VM's **Access** page first. If managed SSH is enabled, use your
+named browser session from **Connect** or an approved personal credential.
+You don't need the Project private key for named login. If the VM also
+accepts the shared key, revoking an individual grant leaves that login in
+place. Verify an independent recovery path before changing shared access.
+
+The QEMU guest agent's `AgentConnected` condition cannot confirm the
+managed SSH agent version. Inside the VM, use
+`/usr/lib/kube-dc/vm-ssh-guest version --json` if available. On installations
+with guest updates, platform admins can compare the installed package with
+the selected package under **OS images → Managed SSH → Agents on existing VMs**.
+A stale or missing report gives no evidence of an installed version.
+
+If the tenant asks to defer an update, check VM edit permission first.
+The `kube-dc.com/ssh-guest-updates` annotation on the VirtualMachine accepts
+`hold`. Check **Connect** and VM Events for the deadline. The limit is
+30 days from the first deferral, or earlier after 24 hours of security
+notice. Removing the annotation allows new offers. Never edit VMSSHAccess
+status or the platform's package selection to change a tenant hold.
+
+## Project key prerequisites
 
 - The VM is Running.
 - QEMU Guest Agent reports connected and the VM references the intended

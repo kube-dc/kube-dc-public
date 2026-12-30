@@ -149,8 +149,18 @@ for more, 1–8).
 ## Upgrade Kubernetes
 
 Use the dashboard's version selector as the source of truth. Upgrade one minor
-version at a time, never downgrade, and update every worker pool to the catalog
-image paired with the target control-plane version.
+version at a time, never downgrade, and update each unpinned KubeVirt pool to
+the catalog image paired with the target control-plane version. A pool with
+its own `workers[].version` keeps that version and its paired image until
+you explicitly upgrade it. A pool can trail the control plane by at most
+two minor versions and can never be ahead of it. If a pool is two minors
+behind, bring it closer to the current control plane before upgrading
+the control plane by another minor. Keep within these limits at each
+step. An existing unpinned pool keeps its node version if its image
+stays unchanged. Changing only its image moves it to the control-plane
+version, so use the paired image. For an intermediate minor, set
+`workers[].version` and its paired image together before the next
+upgrade. This example assumes a single unpinned KubeVirt pool.
 
 ```bash
 kubectl patch kdccluster {cluster} -n {backing-namespace} --type=json -p '[
@@ -159,10 +169,40 @@ kubectl patch kdccluster {cluster} -n {backing-namespace} --type=json -p '[
 ]'
 ```
 
-Include one image operation per worker pool. Do not derive an image tag from the
-Kubernetes version; use the exact live catalog value.
+Include one image operation per unpinned pool being upgraded. Use the
+exact live catalog value for each image. Recheck the pool order first.
 
 See [upgrade-version.md](upgrade-version.md).
+
+### Optional automatic patch updates
+
+On a provider that supports automatic updates, the KdcCluster annotation
+`k8s.kube-dc.com/auto-patch: "true"` opts into the newest catalog patch
+within the current minor. Confirm the owner wants automatic rollouts and
+check that GitOps will allow changes to `spec.version` and worker images.
+Reverting them can prevent that patch from being offered again. The
+controller waits for a Ready Cluster API cluster with settled workers. All
+pools must use KubeVirt. A pinned pool needs the catalog image paired
+with its pin. An unpinned pool needs the image paired with the current
+control plane. A mismatch in one pool blocks the whole automatic
+update. The controller updates the control plane and the images of pools
+without a version pin. Check `k8s.kube-dc.com/auto-patch-last` on the
+cluster for the recorded change. Verify actual node versions after the
+rollout. Ask the provider for controller logs to explain skipped updates.
+Removing the opt-in stops future automatic updates. It cannot undo a rollout.
+
+## Optional workload identity federation
+
+Where the provider supports a public issuer, confirm the owner wants to
+publish the discovery document and public keys and schedule an API server
+rollout. Enabling this changes the issuer of newly signed service account
+tokens. Plan for verifiers that pin the previous issuer, including those
+inside the cluster. The KdcCluster annotation
+`k8s.kube-dc.com/public-oidc-issuer: "true"` requests this feature.
+Read the controller's `k8s.kube-dc.com/public-oidc-issuer-url` annotation
+after the route is ready. Verify the hostname and the provider's TLS trust
+requirements before configuring an external relying party. Do not edit the
+reported URL. Plan for dependent workloads before disabling the issuer.
 
 ## Managed Cluster etcd Encryption
 
@@ -193,8 +233,9 @@ kubectl --kubeconfig=/tmp/{cluster}-kubeconfig get nodes
 ```
 
 After scaling, compare Ready nodes with the sum of desired replicas. After an
-upgrade, verify both `spec.version` and each node's
-`.status.nodeInfo.kubeletVersion`. Completion time depends on images,
+upgrade, check `spec.version` and `status.workerPools[].observedVersion`.
+Compare each node's `.status.nodeInfo.kubeletVersion` with its pool's
+expected image, including held pools. Completion time depends on images,
 placement, draining, and workload disruption budgets.
 
 ## Safety
