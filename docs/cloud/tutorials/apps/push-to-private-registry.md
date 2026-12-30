@@ -23,8 +23,8 @@ Project path. Your sign-in gives Docker your own rights for 15 minutes.
 An AI agent can also create the registry with the `create_managed_service`
 tool and the same plan.
 
-Wait for the registry to report Ready. Copy its HTTPS hostname from
-**Overview**. Addresses vary by registry version and Project.
+Wait for the registry to report Ready. The host on **Overview** can
+include a port. Addresses vary by registry version and Project.
 
 ## Sign in to the registry
 
@@ -45,8 +45,11 @@ Check `kube-dc registry login --help`. Choose the method your versions support.
 kube-dc registry login reels-registry
 ```
 
-Set `REG` to the registry host from **Overview** without `https://`.
-If you used the CLI, check that it reported the same host.
+Set `REG` to the hostname in the sign-in command or CLI confirmation.
+Use only the hostname, without `https://` or `:443`. For example, if
+**Overview** shows `images-acme-dev.example.com:443`, use
+`REG=images-acme-dev.example.com`. Check that the host matches the
+registry you selected.
 When you finish, run `docker logout "$REG"` to remove the stored login.
 
 ## Tag and push the image

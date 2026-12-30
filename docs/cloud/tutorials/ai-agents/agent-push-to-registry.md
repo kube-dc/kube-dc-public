@@ -1,6 +1,6 @@
 ---
 title: Push an image to your private registry with your agent
-description: Ask an AI agent connected to Kube-DC to push a local Docker image to your managed registry. The local CLI signs Docker in without sending a registry password to the agent.
+description: Check that the hosted tool supports local CLI sign-in before asking an AI agent to push a Docker image to a managed registry.
 sidebar_position: 100
 wrapperClassName: tutorial-page
 ---
@@ -28,8 +28,9 @@ Use registry_login to find the local kube-dc registry login command for reels-re
 ```
 
 The agent can run the command if it has access to your machine. Otherwise,
-run it in your terminal. The hosted tool checks the registry and returns
-the CLI command. The local CLI then sends the password directly to Docker.
+run it in your terminal. With a backend that supports local CLI sign-in,
+the hosted tool checks the registry and returns the CLI command. The
+local CLI then sends the password directly to Docker.
 
 The agent replies with the image address and its digest. In this example, the
 image is `<project>/shop:1.0` in the registry, where `<project>` is your

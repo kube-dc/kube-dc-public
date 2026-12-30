@@ -52,9 +52,10 @@ Leave `engineVersion` out to use the plan default. For [retention](#retention),
 choose a development plan that offers it. A registry pinned to Zot
 2.1.22 or 2.1.23 cannot use retention.
 
-When the registry is Ready, copy the host from its `https` endpoint
-in the console. Use that host without `https://` as `KUBE_DC_REGISTRY`
-in the examples below. Older registries keep addresses such as
+When the registry is Ready, use the hostname from its `https` endpoint
+as `KUBE_DC_REGISTRY` in the examples below. Omit the scheme and port,
+even if **Overview** shows `:443`. Check that the hostname matches the
+one used for Docker sign-in. Older registries keep addresses such as
 `images-acme-dev.example.com`. New registries on class version 0.6.0
 get a unique address starting with `kdc-managed-reg-`. If you replace
 a registry, update the address in your workflows and image references.
