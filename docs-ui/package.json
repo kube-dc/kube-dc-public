@@ -24,25 +24,26 @@
   "dependencies": {
     "@docusaurus/core": "3.10.2",
     "@docusaurus/preset-classic": "3.10.2",
-    "@easyops-cn/docusaurus-search-local": "^0.55.2",
-    "@fontsource/geist": "5.3.0",
-    "@fontsource/geist-mono": "5.3.0",
+    "@easyops-cn/docusaurus-search-local": "^0.55.3",
+    "@fontsource/geist": "5.3.1",
+    "@fontsource/geist-mono": "5.3.1",
     "@mdx-js/react": "^3.0.0",
     "clsx": "^2.0.0",
     "domhandler": "6.0.1",
     "domutils": "file:./compat/domutils",
     "domutils-v4": "npm:domutils@4.1.2",
-    "lucide-react": "1.45.0",
+    "html-minifier-terser": "file:./compat/html-minifier",
+    "lucide-react": "1.97.0",
     "prism-react-renderer": "^2.3.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@docusaurus/module-type-aliases": "3.10.2",
     "@docusaurus/tsconfig": "3.10.2",
     "@docusaurus/types": "3.10.2",
-    "playwright": "1.62.1",
-    "typescript": "~5.6.2"
+    "playwright": "1.66.1",
+    "typescript": "~5.9.3"
   },
   "browserslist": {
     "production": [
@@ -57,7 +58,7 @@
     ]
   },
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.13.0"
   },
   "overrides": {
     "brace-expansion": "1.1.21",
@@ -68,6 +69,7 @@
     "css-what": "8.1.0",
     "parse5": "8.1.1",
     "websocket-driver": "0.8.3",
+    "html-minifier-terser": "$html-minifier-terser",
     "domutils": "$domutils"
   }
 }

@@ -7,7 +7,7 @@ operator-facing Platform Docs, and the capability-focused Platform Datasheet.
 
 ## Prerequisites
 
-- Node.js version 20.19.0 or above
+- Node.js version 22.13.0 or above
 - npm (comes with Node.js)
 
 ## Installation
@@ -34,9 +34,13 @@ appear without restarting the server.
 Run the complete local validation before opening a pull request:
 
 ```bash
+node --test compat/html-minifier/index.test.cjs
 npm run typecheck
 npm run build
 ```
+
+The minifier test checks that Docusaurus and html-webpack-plugin use the
+same HTML Minifier adapter and preserve React's hydration markers.
 
 The production build validates internal links and writes static content to
 `build`. Broken internal links fail the build.
