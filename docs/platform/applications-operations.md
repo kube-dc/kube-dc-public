@@ -293,11 +293,35 @@ operation), or let the tenant set a retention rule
 (`spec.parameters.retention`, see the tenant guide), which removes old tags
 of images no Application holds.
 
-Retention is offered per cluster by the annotation
-`services.kube-dc.com/registry-retention: offered` on the registry plan
-(fleet). Add it only when every registry's hold census is complete, none has
-`missing` images, and the registries run the zot release the services
-tracker names (kube-dc-services #156).
+The platform operator enables retention in Fleet by setting
+`services.kube-dc.com/registry-retention: offered` on the
+`registry-development` plan. Until then the adapter rejects the
+retention parameter. Before setting the annotation, complete these checks.
+
+1. Inspect applied registry revisions before upgrading. Remove any
+   retention rule on Zot 2.1.23 first. Registry class 0.4.2 introduced the
+   image requirement. Use the class matched to your Services release
+   (0.5.1 for Services `v0.9.41-rc2`). Require Zot 2.1.24 at
+   `sha256:9988964dc3f76fed99ad9097d096724d2ebce996643de27fc3915c83491b5a91`
+   on the plan and each registry using retention. Changing the plan does
+   not upgrade existing registries.
+2. Deploy the manager with unique build tags and the registry hold
+   controller, both included in `v0.9.41-rc1`. Wait for all
+   `ApplicationBuild` jobs started before unique tags were enabled to
+   finish. Record when the last one finished.
+3. Check every registry by UID. Require
+   `kube_dc_registry_hold_census_complete` to equal 1 and
+   `kube_dc_registry_hold_last_complete_timestamp_seconds` to be later
+   than the last old build and less than six hours old. A missing series
+   means the check is incomplete. For missing images, follow
+   [KubeDcAppReleaseImageMissing](#kubedcappreleaseimagemissing) and
+   confirm `kube_dc_registry_holds{result="missing"}` is zero for every
+   registry UID in the next complete census.
+4. Review `kube_dc_registry_hold_unpinned_references` and
+   `kube_dc_registry_hold_foreign_references` for each registry. Tell owners
+   of tag-only references to use `keepTags` or switch to a digest. Tell
+   organizations that references to images in another organization's
+   registry do not create holds.
 
 After restoring a registry's volume from a snapshot, set the registry's
 `retention.mode` to `Preview` first: images on the restored volume may lack

@@ -42,12 +42,15 @@ spec:
   planRef: {name: registry-development}   # or registry-production
   placement: {mode: ProviderShared}
   connectivity: {classRef: {name: tenant-native}}
-  engineVersion: "2.1.22"
   topology: {instances: 1}                # 2 for registry-production
   deletionPolicy: Delete
   parameters:
     projects: [previews]                  # optional, project names; see below
 ```
+
+Leave `engineVersion` out to use the plan default. For [retention](#retention),
+choose a development plan that offers it. A registry pinned to Zot
+2.1.22 or 2.1.23 cannot use retention.
 
 When it is Ready, its address is `https://<name>-<project namespace>.<domain>`,
 for example `images-acme-dev.example.com`. The console shows it as the
@@ -142,8 +145,10 @@ platform operator adopts the current catalog for it.
 ## Retention
 
 Retention is optional on development plans that offer it. It requires a
-registry created on the qualified Zot 2.1.24 image. Older registries keep
-their existing engine. Without a retention rule, every tag is kept.
+registry created with the plan's supported Zot 2.1.24 image. Older registries
+keep their existing engine when the plan changes. For an older registry,
+ask your operator about moving to a new registry before enabling retention.
+Without a retention rule, every tag is kept.
 
 ```yaml
 spec:

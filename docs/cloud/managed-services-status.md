@@ -4,6 +4,29 @@ As a Project member, use this reference to check service readiness and diagnose 
 Phases and conditions use a shared contract. Engine details and supported operations depend on the service family.
 For operation progress, see [Request an operation](managed-services-operations.md#read-the-result).
 
+## Estimate startup time
+
+Startup estimates require support in the console or the MCP backend you
+use. The images selected for the `v0.9.41-rc1` starter predate this feature.
+On that version, follow the [service status](#read-the-status) instead.
+
+When the plan has a startup estimate, the creation summary and initial
+progress view show approximately how long a new service on shared provider
+capacity takes to reach Ready. A reference time comes from one installation.
+A site estimate comes from your operator's
+`services.kube-dc.com/expected-ready-seconds` annotation on the plan.
+The estimate covers the entire startup.
+It can vary with available capacity, image downloads, storage and sizing.
+If startup takes longer, check the conditions and events before retrying.
+Submitting the same order under a different name creates another service.
+
+In MCP, `create_managed_service` reports `expectedReadySeconds` on
+the price preview and the confirmed result when available. For example,
+`210` with `expectedReadySource` set to `reference` means about 3 to 4
+minutes from submission. Clients using
+tasks see the estimate in the initial task message. Continue to use
+`wait` or the service status to check readiness.
+
 ## Read the status
 
 Read the service phase and `Ready` condition:
