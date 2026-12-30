@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## v0.9.41-rc1
+
+Use this CLI with the numbered `v0.9.41-rc1` Fleet starter.
+
+### Installation
+
+- New installations configure the host firewall and OVN transport rules
+  automatically. Managed Cluster API Services start without a NodePort.
+- When you change the external network and gateway, the installer updates
+  the default gateway exclusion. It still checks explicit exclusions.
+- For a new single-address installation behind one-to-one NAT, the web
+  gateway also handles requests to its public address from inside the
+  cluster. This lets the certificate issuer check the HTTP challenge.
+  Existing Fleet repositories keep their settings.
+
+### Project access
+
+`kube-dc tunnel list` shows Projects. Add a Project name to see its
+targets. On installations with tunnel support, developers and
+administrators can open a local port to a Project Service or VM.
+`kube-dc tunnel stdio` also works as an SSH proxy command. The
+`v0.9.41-rc1` platform chart lets an Organization administrator
+turn tunnels off for a Project.
+
 ### RKE2 is installed from pinned, verified files
 
 - `bootstrap install` no longer runs the install script from `get.rke2.io`.

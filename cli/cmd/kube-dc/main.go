@@ -35,7 +35,7 @@ var version = "dev"
 
 // starterBundleVersion is the platform bundle qualified with this CLI release.
 // Installer and platform releases have independent immutable version histories.
-var starterBundleVersion = "v0.9.40-rc3"
+var starterBundleVersion = "v0.9.41-rc1"
 
 // Set by the paired candidate build after registry pull-back verification.
 var starterBundleDigest string
