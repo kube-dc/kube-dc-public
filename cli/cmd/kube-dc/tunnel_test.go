@@ -134,6 +134,8 @@ func TestTunnelList(t *testing.T) {
 		"/api/v1/namespaces/acme-web/services": `{"items":[
 			{"metadata":{"name":"pg-1"},"spec":{"ports":[{"port":5432,"name":"postgres"},{"port":53,"protocol":"UDP"}]}},
 			{"metadata":{"name":"dns"},"spec":{"ports":[{"port":53,"protocol":"UDP"}]}},
+			{"metadata":{"name":"slr-pg-1"},"spec":{"clusterIP":"None","ports":[{"port":5432}]}},
+			{"metadata":{"name":"slr-mine"},"spec":{"clusterIP":"10.96.0.9","ports":[{"port":443}]}},
 			{"metadata":{"name":"out"},"spec":{"type":"ExternalName","ports":[{"port":80}]}}]}`,
 		"/apis/kubevirt.io/v1/namespaces/acme-web/virtualmachines": `{"items":[{"metadata":{"name":"build"},"spec":{}}]}`,
 		"/api/v1/namespaces/acme-none/services":                    `{"items":[]}`,
@@ -174,10 +176,10 @@ func TestTunnelList(t *testing.T) {
 		t.Errorf("got %s %q", got, text)
 	}
 	got, text := list("web")
-	if !strings.Contains(got, `"project":"web","targets":[{"kind":"service","name":"pg-1","ports":[{"port":5432,"name":"postgres"}]},{"kind":"vm","name":"build"}]`) {
+	if !strings.Contains(got, `"project":"web","targets":[{"kind":"service","name":"pg-1","ports":[{"port":5432,"name":"postgres"}]},{"kind":"service","name":"slr-mine","ports":[{"port":443}]},{"kind":"vm","name":"build"}]`) {
 		t.Errorf("got %s", got)
 	}
-	if want := "TARGET         PORTS\nweb/svc/pg-1   5432\nweb/vm/build   any\n"; text != want {
+	if want := "TARGET             PORTS\nweb/svc/pg-1       5432\nweb/svc/slr-mine   443\nweb/vm/build       any\n"; text != want {
 		t.Errorf("got\n%s", text)
 	}
 	// Not allowed to read machines: the Services are still there.

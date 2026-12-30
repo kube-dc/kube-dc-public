@@ -233,6 +233,11 @@ func (l *tunnelTargets) read(ctx context.Context, account vpnAccount) error {
 	}
 	l.Targets = []tunnelTarget{}
 	for _, each := range services.Items {
+		// Kube-OVN makes a headless "slr-<rule>" Service for each load balancer rule,
+		// also for those of a person's own Services. Nobody means that one.
+		if strings.HasPrefix(each.Metadata.Name, "slr-") && each.Spec["clusterIP"] == "None" {
+			continue
+		}
 		if ports := tcpPorts(each.Spec); len(ports) > 0 && each.Spec["type"] != "ExternalName" {
 			l.Targets = append(l.Targets, tunnelTarget{Kind: "service", Name: each.Metadata.Name, Ports: ports})
 		}
