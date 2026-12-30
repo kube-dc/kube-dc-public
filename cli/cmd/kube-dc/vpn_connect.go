@@ -20,6 +20,7 @@ import (
 
 	"github.com/shalb/kube-dc/cli/internal/backend"
 	"github.com/shalb/kube-dc/cli/internal/config"
+	"github.com/shalb/kube-dc/cli/internal/k8sapi"
 	"github.com/shalb/kube-dc/cli/internal/vpn/connect"
 	"github.com/shalb/kube-dc/cli/internal/vpn/service"
 	"github.com/shalb/kube-dc/cli/internal/vpn/tunnel"
@@ -253,10 +254,11 @@ func vpnDeviceName(name string) string {
 
 // vpnAccount is one sign-in and Organization, settled when the connection
 // starts: switching the kubectl context later must not move it to another
-// cloud. client gives a client with a token that is valid now.
+// cloud. client and kube give a client with a token that is valid now.
 type vpnAccount struct {
 	server, organization string
 	client               func(ctx context.Context) (*backend.Client, error)
+	kube                 func(ctx context.Context) (*k8sapi.Client, error)
 }
 
 func (a vpnAccount) Gateways(ctx context.Context) ([]backend.VPNGateway, error) {
@@ -348,7 +350,7 @@ func vpnContextAccount(org string) (vpnAccount, error) {
 	// The login it starts with is the only one it uses: another may be
 	// another person's.
 	generation, begun := "", false
-	return vpnAccount{server: scope.APIServer, organization: o, client: func(ctx context.Context) (*backend.Client, error) {
+	current := func(ctx context.Context) (*secretsScope, error) {
 		p, err := credential.NewProvider()
 		if err != nil {
 			return nil, err
@@ -383,11 +385,24 @@ func vpnContextAccount(org string) (vpnAccount, error) {
 		generation, begun = creds.Generation, true
 		now := *scope
 		now.AccessToken = creds.AccessToken
-		c, err := newBackendClient(&now)
+		return &now, nil
+	}
+	return vpnAccount{server: scope.APIServer, organization: o, client: func(ctx context.Context) (*backend.Client, error) {
+		now, err := current(ctx)
+		if err != nil {
+			return nil, err
+		}
+		c, err := newBackendClient(now)
 		if err != nil {
 			return nil, err
 		}
 		return c.RefuseRedirects(), nil
+	}, kube: func(ctx context.Context) (*k8sapi.Client, error) {
+		now, err := current(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return now.k8s()
 	}}, nil
 }
 
@@ -402,31 +417,43 @@ func vpnSessionAccount(cmd *cobra.Command, f sessionFlags) (vpnAccount, error) {
 		return vpnAccount{}, err
 	}
 	opts.MinValid = time.Minute
-	return vpnAccount{server: f.server, organization: f.realm, client: func(ctx context.Context) (*backend.Client, error) {
+	current := func(ctx context.Context) (token, ca string, err error) {
 		p, err := credential.NewProvider()
 		if err != nil {
-			return nil, err
+			return "", "", err
 		}
 		s, err := p.SessionToken(ctx, opts)
 		if err != nil {
 			var se *credential.SessionError
 			if errors.As(err, &se) && se.Kind == credential.SessionRetryable {
-				return nil, err
+				return "", "", err
 			}
-			return nil, signInNeeded(err)
+			return "", "", signInNeeded(err)
 		}
 		opts.ExpectGeneration = s.Generation
-		ca := ""
 		if len(opts.ApprovedCA) > 0 {
 			if ca, err = sessionCA(f.server, f.realm, s.Generation); err != nil {
-				return nil, err
+				return "", "", err
 			}
 		}
-		c, err := backend.New(domainFromAPI(f.server), s.AccessToken, ca, false)
+		return s.AccessToken, ca, nil
+	}
+	return vpnAccount{server: f.server, organization: f.realm, client: func(ctx context.Context) (*backend.Client, error) {
+		token, ca, err := current(ctx)
+		if err != nil {
+			return nil, err
+		}
+		c, err := backend.New(domainFromAPI(f.server), token, ca, false)
 		if err != nil {
 			return nil, err
 		}
 		return c.RefuseRedirects(), nil
+	}, kube: func(ctx context.Context) (*k8sapi.Client, error) {
+		token, ca, err := current(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return k8sapi.New(f.server, token, ca, false)
 	}}, nil
 }
 

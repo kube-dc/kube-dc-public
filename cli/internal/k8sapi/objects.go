@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // SecurityGroupVersion serves KMSKey, ManagedCertificate,
@@ -31,13 +32,17 @@ type ObjectList struct {
 
 // Resource addresses one namespaced resource of a group version.
 type Resource struct {
-	GroupVersion string // e.g. security.kube-dc.com/v1alpha1
+	GroupVersion string // e.g. security.kube-dc.com/v1alpha1, or v1
 	Plural       string // e.g. kmskeys
 	Kind         string // e.g. KMSKey
 }
 
 func (r Resource) path(namespace string) string {
-	return "/apis/" + r.GroupVersion + "/namespaces/" + url.PathEscape(namespace) + "/" + r.Plural
+	apis := "/apis/"
+	if !strings.Contains(r.GroupVersion, "/") {
+		apis = "/api/" // the core group
+	}
+	return apis + r.GroupVersion + "/namespaces/" + url.PathEscape(namespace) + "/" + r.Plural
 }
 
 // List lists r in namespace with the caller's token.

@@ -22,6 +22,7 @@ import (
 	"github.com/shalb/kube-dc/cli/internal/bootstrap/tui/screens/installrun"
 	"github.com/shalb/kube-dc/cli/internal/bootstrap/tui/screens/setupcheck"
 	"github.com/shalb/kube-dc/cli/internal/config"
+	"github.com/shalb/kube-dc/cli/internal/forward"
 	"github.com/shalb/kube-dc/cli/internal/jwt"
 	"github.com/shalb/kube-dc/cli/internal/kubeconfig"
 	"github.com/shalb/kube-dc/cli/internal/vpn/connect"
@@ -101,6 +102,7 @@ It follows the same patterns as AWS CLI, GCloud, and other cloud provider CLIs:
 	rootCmd.AddCommand(sshCmd())
 	rootCmd.AddCommand(rdpCmd())
 	rootCmd.AddCommand(vpnCmd())
+	rootCmd.AddCommand(tunnelCmd())
 	rootCmd.AddCommand(certificatesCmd())
 	rootCmd.AddCommand(kmsCmd())
 	rootCmd.AddCommand(appCmd())
@@ -1108,6 +1110,7 @@ func versionCmd() *cobra.Command {
 					SessionLogin:       true,
 					VPNAPIVersions:     []string{connect.APIVersion},
 					VPNConnect:         service.Supported,
+					TunnelAPIVersions:  []string{forward.APIVersion},
 				})
 			}
 			return fmt.Errorf("unknown output format %q; only json", output)
@@ -1133,6 +1136,9 @@ type versionInfo struct {
 	VPNAPIVersions []string `json:"vpnApiVersions"`
 	// VPNConnect says that kube-dc vpn connect runs on this system.
 	VPNConnect bool `json:"vpnConnect"`
+	// TunnelAPIVersions lists the kube-dc tunnel contracts this kube-dc
+	// speaks.
+	TunnelAPIVersions []string `json:"tunnelApiVersions"`
 }
 
 func alertsCmd() *cobra.Command {

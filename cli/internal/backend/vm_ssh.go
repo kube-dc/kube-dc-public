@@ -96,9 +96,23 @@ func (c *Client) openRelayPath(ctx context.Context, path, ticket, label string) 
 	if !validVMSSHRelayBearer(ticket) {
 		return nil, fmt.Errorf("invalid %s ticket", label)
 	}
+	conn, response, err := c.dialVerified(ctx, url.URL{Path: path}, ticket)
+	if err != nil {
+		if response != nil {
+			response.Body.Close()
+			return nil, fmt.Errorf("the backend declined the %s (HTTP %d)", label, response.StatusCode)
+		}
+		return nil, fmt.Errorf("open the verified %s: %w", label, err)
+	}
+	return conn, nil
+}
+
+// dialVerified opens a WebSocket on the backend origin with a bearer. The
+// response is there when the backend answered something else.
+func (c *Client) dialVerified(ctx context.Context, at url.URL, bearer string) (*websocket.Conn, *http.Response, error) {
 	origin, tlsConfig, err := c.verifiedVMSSHOrigin()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	dialer := websocket.Dialer{TLSClientConfig: tlsConfig.Clone(), HandshakeTimeout: 15 * time.Second}
 	// A caller can cancel while the gateway is still upgrading the request.
@@ -111,20 +125,13 @@ func (c *Client) openRelayPath(ctx context.Context, path, ticket, label string) 
 		}
 		return socket, err
 	}
-	endpoint := url.URL{Scheme: "wss", Host: origin.Host, Path: path}
+	at.Scheme, at.Host = "wss", origin.Host
 	// gorilla's DialContext returns non-101 responses without following redirects.
-	conn, response, err := dialer.DialContext(ctx, endpoint.String(), http.Header{"Authorization": {"Bearer " + ticket}})
+	conn, response, err := dialer.DialContext(ctx, at.String(), http.Header{"Authorization": {"Bearer " + bearer}})
 	if stopDial != nil {
 		stopDial()
 	}
-	if err != nil {
-		if response != nil {
-			response.Body.Close()
-			return nil, fmt.Errorf("the backend declined the %s (HTTP %d)", label, response.StatusCode)
-		}
-		return nil, fmt.Errorf("open the verified %s: %w", label, err)
-	}
-	return conn, nil
+	return conn, response, err
 }
 
 func (c *Client) verifiedVMSSHOrigin() (*url.URL, *tls.Config, error) {

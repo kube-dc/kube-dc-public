@@ -163,6 +163,7 @@ const sidebars: SidebarsConfig = {
         'routed-networks',
         'datacenter-vlans',
         'service-exposure',
+        'cli-tunnel',
         'vpn',
         'vpn-connect-cli',
         'vpn-management',

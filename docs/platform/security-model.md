@@ -113,6 +113,10 @@ from changing annotations on `Organization`, `Project`, and
 `OrganizationGroup` resources during UPDATE. Users can still perform the
 specification changes allowed by their RBAC.
 
+One annotation on a `Project` belongs to the Organization administrator:
+`kube-dc.com/access-tunnel: "off"` switches the access tunnel off for that
+Project and ends its open connections. Remove the annotation to allow it again.
+
 Cluster administrators can set controller-consumed annotations. For example:
 
 ```bash
