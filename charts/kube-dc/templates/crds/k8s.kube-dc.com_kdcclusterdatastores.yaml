@@ -111,8 +111,8 @@ spec:
                         Behavior matrix (same as ControlPlane):
                           Resources unset, Autoscaling.Mode != Off:
                             baseline (the controller default 256Mi/512Mi) is applied ONCE on
-                            StatefulSet creation; VPA owns subsequent resize via in-place
-                            where possible (K8s 1.33+ GA).
+                            StatefulSet creation; later sizes follow the recommendation
+                            (see Mode).
                           Resources unset, Autoscaling.Mode == Off:
                             baseline reconciled to the StatefulSet every loop; VPA only
                             surfaces recommendations in status.etcd.recommendations.
@@ -153,18 +153,21 @@ spec:
                             at the original hardcoded 512Mi limit.
                           type: object
                         mode:
-                          default: InPlaceOrRecreate
+                          default: InPlace
                           description: |-
-                            Mode selects how VPA applies recommendations.
+                            Mode selects how recommendations are applied to the etcd members.
+                              InPlace           : size at pod creation, then resize running members
+                                                  in place. Never evicts: when the node has no
+                                                  room the resize waits (default)
                               Off               : recommendations only (no automatic adjustments)
-                              Initial           : inject at pod creation, never evict to resize
-                              Recreate          : evict pods to apply new sizes (disruptive — for
-                                                  multi-replica quorum etcd this rolls one at a
-                                                  time; for single-replica clusters this is a
-                                                  short downtime, so prefer InPlaceOrRecreate)
-                              InPlaceOrRecreate : K8s 1.33+ in-place resize, fallback to eviction
-                                                  (default; memory bumps without restart)
+                              Initial           : size at pod creation only
+                              Recreate          : evict pods to apply new sizes (disruptive)
+                              InPlaceOrRecreate : in-place resize, but EVICT the member when the
+                                                  node has no room for five minutes. With
+                                                  node-local storage the evicted member cannot
+                                                  start on that node again until room appears
                           enum:
+                            - InPlace
                             - "Off"
                             - Initial
                             - Recreate
@@ -182,10 +185,10 @@ spec:
                             - revision
                           type: string
                         retention:
-                          default: 1h
                           description: |-
-                            Retention period for periodic mode (e.g., "1h", "24h")
-                            or number of revisions for revision mode
+                            Retention period for periodic mode (e.g., "5m", "1h")
+                            or number of revisions for revision mode. The controller defaults
+                            new periodic stores to five minutes and preserves existing defaults.
                           type: string
                       type: object
                     image:
@@ -282,8 +285,13 @@ spec:
                           type: string
                       type: object
                     version:
-                      default: v3.5.11
-                      description: etcd version
+                      default: v3.5.37
+                      description: |-
+                        etcd version. Kubernetes needs etcd v3.5.13 or later for watch
+                        progress requests; older members leave the watch cache behind etcd.
+                        A higher patch release of the same minor is rolled onto existing
+                        members; other changes are refused. A roll that has not finished can
+                        be changed to another version, down to the one it started from.
                       type: string
                   required:
                     - replicas
@@ -435,7 +443,8 @@ spec:
                     autoscalingMode:
                       description: |-
                         AutoscalingMode mirrors the updateMode of the VPA targeting this
-                        datastore's etcd StatefulSet. Populated by the controller from the
+                        datastore's etcd members ("InPlace" when the controller resizes them
+                        itself). Populated by the controller from the
                         live VPA object so operators can confirm what's actually in effect
                         (vs. what the spec requests, which may differ if the operator
                         pinned static Resources — see DatastoreAutoscaling for the
@@ -447,9 +456,14 @@ spec:
                       type: array
                     lastRecommendationUpdate:
                       description: |-
-                        LastRecommendationUpdate is the time the controller last refreshed
-                        the Recommendations slice from the live VPA status. Useful for
-                        detecting stale VPA observation (e.g., recommender Pod down).
+                        LastRecommendationUpdate is when the NORMALISED recommendation last
+                        CHANGED (memory rounded to Mi, CPU to millicores) -- not the last time
+                        the VPA was read. The recommendation is observed every reconcile; a
+                        timestamp stamped on every read made every pass a status change and
+                        re-triggered the controller forever. A stable recommendation therefore
+                        keeps its timestamp for as long as it stays stable, and this field
+                        cannot be used to detect a dead recommender: use the VPA object's own
+                        status for that.
                       format: date-time
                       type: string
                     loadBalancerIP:
@@ -518,6 +532,12 @@ spec:
                     replicas:
                       format: int32
                       type: integer
+                    selector:
+                      description: |-
+                        Selector is the label selector of this datastore's etcd pods. The scale
+                        subresource serves it, so the VPA sizes these members from their own
+                        usage only and not from every etcd in the namespace.
+                      type: string
                   required:
                     - ready
                     - readyReplicas
@@ -588,4 +608,8 @@ spec:
       served: true
       storage: true
       subresources:
+        scale:
+          labelSelectorPath: .status.etcd.selector
+          specReplicasPath: .spec.etcd.replicas
+          statusReplicasPath: .status.etcd.replicas
         status: {}

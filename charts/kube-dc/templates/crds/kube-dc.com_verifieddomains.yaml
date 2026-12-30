@@ -1,0 +1,411 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: verifieddomains.kube-dc.com
+spec:
+  group: kube-dc.com
+  names:
+    kind: VerifiedDomain
+    listKind: VerifiedDomainList
+    plural: verifieddomains
+    shortNames:
+    - vdomain
+    singular: verifieddomain
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.domain
+      name: Domain
+      type: string
+    - jsonPath: .status.verified
+      name: Verified
+      type: boolean
+    - jsonPath: .status.recordName
+      name: Record
+      priority: 1
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          VerifiedDomain is a domain of an organization. It lives in the
+          organization namespace.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              VerifiedDomainSpec names a domain an organization proves it controls with a
+              DNS TXT record (docs/internal/custom-domains.md, option B). With
+              manager.verifiedDomains.enforce, a Service of the organization may claim a
+              custom route hostname only when it is the domain or a name under it (a
+              verified example.com covers shop.example.com).
+            properties:
+              domain:
+                description: |-
+                  Domain is a hostname of at least two labels, lowercase, no wildcard,
+                  not the platform domain or a name under it.
+                maxLength: 253
+                minLength: 3
+                pattern: ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$
+                type: string
+                x-kubernetes-validations:
+                - message: domain is immutable; create another VerifiedDomain
+                  rule: self == oldSelf
+              wholeDomain:
+                description: |-
+                  WholeDomain requests a wildcard listener for the verified domain and,
+                  optionally, a separate listener for its apex. Removing the request
+                  starts release of the listeners.
+                properties:
+                  certificate:
+                    description: Certificate selects how the installation obtains
+                      the certificate.
+                    properties:
+                      apexSecretRef:
+                        description: |-
+                          ApexSecretRef identifies a TLS Secret with a certificate for the domain itself.
+                          Uploaded mode requires this reference when includeApex is true. All other
+                          configurations forbid it.
+                        properties:
+                          name:
+                            description: Name is the TLS Secret name.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                            type: string
+                          namespace:
+                            description: Namespace is the Project namespace that holds
+                              the Secret.
+                            maxLength: 63
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                            type: string
+                        required:
+                        - name
+                        - namespace
+                        type: object
+                      mode:
+                        description: Mode selects Delegated or Uploaded certificates.
+                        enum:
+                        - Delegated
+                        - Uploaded
+                        type: string
+                      secretRef:
+                        description: |-
+                          SecretRef identifies a TLS Secret with the domain's wildcard certificate.
+                          Uploaded mode requires this reference. Delegated mode forbids it.
+                        properties:
+                          name:
+                            description: Name is the TLS Secret name.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                            type: string
+                          namespace:
+                            description: Namespace is the Project namespace that holds
+                              the Secret.
+                            maxLength: 63
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                            type: string
+                        required:
+                        - name
+                        - namespace
+                        type: object
+                    required:
+                    - mode
+                    type: object
+                    x-kubernetes-validations:
+                    - message: secretRef is required for Uploaded certificates and
+                        forbidden for Delegated certificates
+                      rule: 'self.mode == ''Uploaded'' ? has(self.secretRef) : !has(self.secretRef)'
+                  includeApex:
+                    default: false
+                    description: IncludeApex adds a separate listener for the domain
+                      itself.
+                    type: boolean
+                required:
+                - certificate
+                type: object
+                x-kubernetes-validations:
+                - message: apexSecretRef is required only for Uploaded certificates
+                    with includeApex enabled
+                  rule: 'self.certificate.mode == ''Uploaded'' && has(self.includeApex)
+                    && self.includeApex ? has(self.certificate.apexSecretRef) : !has(self.certificate.apexSecretRef)'
+            required:
+            - domain
+            type: object
+          status:
+            description: VerifiedDomainStatus is written by the manager only.
+            properties:
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              lastChecked:
+                description: LastChecked is when the record was last looked up.
+                format: date-time
+                type: string
+              message:
+                description: Message explains the state in words.
+                type: string
+              recordName:
+                description: 'RecordName is the TXT record to create: _kube-dc.<domain>.'
+                type: string
+              recordPresent:
+                description: RecordPresent is what the last check saw.
+                type: boolean
+              recordValue:
+                description: RecordValue is the TXT value to publish, bound to this
+                  organization.
+                type: string
+              verified:
+                description: |-
+                  Verified is true once the TXT record was found. It stays true when a
+                  later check misses the record (routes are not withdrawn); RecordPresent
+                  says what the last check saw.
+                type: boolean
+              verifiedAt:
+                description: VerifiedAt is when the record was first found.
+                format: date-time
+                type: string
+              wholeDomain:
+                description: WholeDomain reports the state of the option, including
+                  during release.
+                properties:
+                  apexCertificate:
+                    description: ApexCertificate reports the certificate for the domain
+                      itself.
+                    properties:
+                      message:
+                        description: Message explains the certificate's state.
+                        type: string
+                      notAfter:
+                        description: NotAfter is the expiry time of the selected certificate.
+                        format: date-time
+                        type: string
+                      ready:
+                        description: Ready reports whether the certificate is ready
+                          to serve.
+                        type: boolean
+                    required:
+                    - ready
+                    type: object
+                  certificate:
+                    description: Certificate reports the wildcard certificate's state.
+                    properties:
+                      message:
+                        description: Message explains the certificate's state.
+                        type: string
+                      notAfter:
+                        description: NotAfter is the expiry time of the selected certificate.
+                        format: date-time
+                        type: string
+                      ready:
+                        description: Ready reports whether the certificate is ready
+                          to serve.
+                        type: boolean
+                    required:
+                    - ready
+                    type: object
+                  challengeRecord:
+                    description: ChallengeRecord is the CNAME to publish for a Delegated
+                      certificate.
+                    properties:
+                      name:
+                        description: Name is the ACME challenge name under the verified
+                          domain.
+                        type: string
+                      type:
+                        description: Type is the type of DNS record.
+                        enum:
+                        - CNAME
+                        type: string
+                      value:
+                        description: Value is the DNS name in the installation's delegation
+                          zone.
+                        type: string
+                    required:
+                    - name
+                    - type
+                    - value
+                    type: object
+                  listeners:
+                    description: Listeners reports readiness for the wildcard and
+                      apex listeners.
+                    items:
+                      description: WholeDomainListenerStatus describes a listener
+                        selected by the option.
+                      properties:
+                        hostname:
+                          description: Hostname identifies the wildcard or apex listener.
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                        ready:
+                          description: Ready reports whether the listener is ready
+                            to serve.
+                          type: boolean
+                        reason:
+                          description: Reason explains why the listener is unready.
+                          type: string
+                      required:
+                      - hostname
+                      - ready
+                      type: object
+                    maxItems: 2
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - hostname
+                    x-kubernetes-list-type: map
+                  message:
+                    description: Message explains the state.
+                    type: string
+                  phase:
+                    description: Phase is the option's lifecycle state.
+                    enum:
+                    - Waiting
+                    - Refused
+                    - Serving
+                    - Releasing
+                    type: string
+                  reason:
+                    description: Reason is the condition behind the report. It is
+                      absent while Serving.
+                    enum:
+                    - NotEnabled
+                    - NotConfigured
+                    - DomainTaken
+                    - OptionInZone
+                    - PublicSuffix
+                    - PlatformDomain
+                    - WildcardInUse
+                    - NotVerified
+                    - ClaimsNotAuthoritative
+                    - OwnCertificateInUse
+                    - HostnameLimit
+                    - ChallengeRecord
+                    - Certificate
+                    - ListenerSlot
+                    - RoutesRemain
+                    type: string
+                  remaining:
+                    description: Remaining identifies Services and hostname quota
+                      that hold up a release.
+                    properties:
+                      additionalCount:
+                        description: AdditionalCount is the number of additional hostname
+                          quota entries required for release.
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      count:
+                        description: Count is the total number of blocking Services.
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      services:
+                        description: Services lists up to 16 blocking Services as
+                          namespace/name.
+                        items:
+                          type: string
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-type: set
+                    required:
+                    - additionalCount
+                    - count
+                    type: object
+                  servedNames:
+                    description: ServedNames is the number of Service hostnames served
+                      through the option.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                required:
+                - phase
+                - servedNames
+                type: object
+            required:
+            - verified
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

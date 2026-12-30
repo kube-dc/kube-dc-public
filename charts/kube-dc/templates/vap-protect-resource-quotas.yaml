@@ -24,7 +24,7 @@ spec:
     - name: reserved-quota-name
       expression: >-
         (request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name)
-        in ['hrq.hnc.x-k8s.io', 'project-quota']
+        in ['hrq.hnc.x-k8s.io', 'project-quota', 'kube-dc-app-objects']
     - name: exclude-quota-controllers
       expression: |-
         !(((request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name)
@@ -40,6 +40,9 @@ spec:
              == 'project-quota' && request.operation == 'DELETE' &&
            request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ include "kube-dc.manager.serviceAccountName" . }}') ||
           {{- end }}
+          ((request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name)
+             == 'kube-dc-app-objects' &&
+           request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ include "kube-dc.manager.serviceAccountName" . }}') ||
           ((request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name)
              == 'hrq.hnc.x-k8s.io' &&
            request.userInfo.username.startsWith('system:serviceaccount:hnc-system:')))

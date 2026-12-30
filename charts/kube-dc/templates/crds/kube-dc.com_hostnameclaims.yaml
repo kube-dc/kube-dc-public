@@ -1,0 +1,281 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: hostnameclaims.kube-dc.com
+spec:
+  group: kube-dc.com
+  names:
+    kind: HostnameClaim
+    listKind: HostnameClaimList
+    plural: hostnameclaims
+    singular: hostnameclaim
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.hostname
+      name: Hostname
+      type: string
+    - jsonPath: .spec.kind
+      name: Kind
+      type: string
+    - jsonPath: .spec.organization
+      name: Organization
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .spec.zone
+      name: Zone
+      priority: 1
+      type: string
+    - jsonPath: .status.placement.parentName
+      name: Parent
+      priority: 1
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          HostnameClaim records who owns one hostname or hostname pattern. It is
+          cluster-scoped and named hc- plus the first 40 hex characters of the
+          SHA-256 of the lower-case hostname, so two claims for the same name cannot
+          exist. Only the manager writes claims; tenants cannot read them.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: HostnameClaimSpec says which hostname is claimed and by whom.
+            properties:
+              hostname:
+                description: |-
+                  Hostname is the claimed name: an exact name or a wildcard "*.suffix",
+                  lower case. The object's name is derived from it, so it cannot change.
+                maxLength: 253
+                minLength: 1
+                pattern: ^(\*\.)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$
+                type: string
+                x-kubernetes-validations:
+                - message: hostname is immutable
+                  rule: self == oldSelf
+              kind:
+                description: Kind of name; it cannot change, like the owner it is
+                  paired with.
+                enum:
+                - Platform
+                - Technical
+                - Custom
+                - WholeDomain
+                type: string
+                x-kubernetes-validations:
+                - message: kind is immutable
+                  rule: self == oldSelf
+              organization:
+                description: |-
+                  Organization of the owner; absent for a Platform claim (an empty
+                  string is refused, so a client that omits empty fields cannot appear
+                  to remove it). It cannot change.
+                maxLength: 63
+                minLength: 1
+                type: string
+              owner:
+                description: Owner of the claim; it cannot change.
+                properties:
+                  platform:
+                    description: |-
+                      Platform owner (kind Platform): the platform Gateway for every claim
+                      the manager writes; the declaring objects are in the claim's
+                      kube-dc.com/platform-declarers annotation.
+                    properties:
+                      group:
+                        description: |-
+                          Group of the object; absent for the core group (an empty string is
+                          refused, as for every optional string of a claim).
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      kind:
+                        description: Kind of the object.
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      name:
+                        description: Name of the object.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      namespace:
+                        description: Namespace of the object; absent for a cluster-scoped
+                          object.
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                    required:
+                    - kind
+                    - name
+                    type: object
+                  service:
+                    description: Service that exposes the hostname (kinds Technical
+                      and Custom).
+                    properties:
+                      name:
+                        description: Name of the owning object.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      namespace:
+                        description: Namespace of the owning object.
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      uid:
+                        description: UID of the owning object.
+                        maxLength: 128
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    - namespace
+                    - uid
+                    type: object
+                  verifiedDomain:
+                    description: |-
+                      VerifiedDomain whose whole-domain option holds the hostname (kind
+                      WholeDomain).
+                    properties:
+                      name:
+                        description: Name of the owning object.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      namespace:
+                        description: Namespace of the owning object.
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      uid:
+                        description: UID of the owning object.
+                        maxLength: 128
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    - namespace
+                    - uid
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: owner is immutable
+                  rule: self == oldSelf
+                - message: owner has exactly one of service, verifiedDomain or platform
+                  rule: '[has(self.service), has(self.verifiedDomain), has(self.platform)].filter(x,
+                    x).size() == 1'
+              zone:
+                description: |-
+                  Zone is the registrable domain of the hostname by the public suffix
+                  list, for Custom and WholeDomain claims, and for a Platform claim of a
+                  name under neither the base domain nor an exposure domain (a native
+                  route on a customer domain); empty otherwise.
+                  It may change: an update of the public suffix list can move a name's
+                  zone, and such an update has its own procedure.
+                maxLength: 253
+                pattern: ^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$
+                type: string
+            required:
+            - hostname
+            - kind
+            - owner
+            type: object
+            x-kubernetes-validations:
+            - message: a WholeDomain claim is owned by a verifiedDomain, and only
+                a WholeDomain claim is
+              rule: 'self.kind == ''WholeDomain'' ? has(self.owner.verifiedDomain)
+                : !has(self.owner.verifiedDomain)'
+            - message: a Platform claim is owned by a platform object, and only a
+                Platform claim is
+              rule: 'self.kind == ''Platform'' ? has(self.owner.platform) : !has(self.owner.platform)'
+            - message: organization is empty for a Platform claim and set for every
+                other kind
+              rule: 'self.kind == ''Platform'' ? (!has(self.organization) || size(self.organization)
+                == 0) : (has(self.organization) && size(self.organization) > 0)'
+            - message: zone is set for Custom and WholeDomain claims and may be set
+                for a Platform claim, as the hostname or a domain the hostname ends
+                in, and is empty for Technical claims
+              rule: '(self.kind == ''Custom'' || self.kind == ''WholeDomain'') ? (has(self.zone)
+                && (self.hostname == self.zone || self.hostname.endsWith(''.'' + self.zone)))
+                : self.kind == ''Platform'' ? (!has(self.zone) || size(self.zone)
+                == 0 || self.hostname == self.zone || self.hostname.endsWith(''.''
+                + self.zone)) : (!has(self.zone) || size(self.zone) == 0)'
+            - message: organization is immutable
+              rule: has(self.organization) == has(oldSelf.organization) && (!has(self.organization)
+                || self.organization == oldSelf.organization)
+          status:
+            description: HostnameClaimStatus is written by the manager only.
+            properties:
+              phase:
+                description: |-
+                  Phase is Pending (reserved, not yet allowed to serve) or Bound (may be
+                  published).
+                enum:
+                - Pending
+                - Bound
+                type: string
+              placement:
+                description: |-
+                  Placement is where the hostname is served, written when it is
+                  published.
+                properties:
+                  parentKind:
+                    description: ParentKind is the kind of the object that has the
+                      listener.
+                    enum:
+                    - Gateway
+                    - ListenerSet
+                    type: string
+                  parentName:
+                    description: ParentName is the name of that object.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  sectionName:
+                    description: SectionName is the name of the listener.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - parentKind
+                - parentName
+                - sectionName
+                type: object
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: name is hc- and 40 lower-case hex characters
+          rule: self.metadata.name.matches('^hc-[0-9a-f]{40}$')
+    served: true
+    storage: true
+    subresources:
+      status: {}

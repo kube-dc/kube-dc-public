@@ -1,0 +1,192 @@
+{{- $ssh := .Values.backend.vmSSH | default dict }}
+{{- $delegations := $ssh.gitOpsDelegations | default (list) }}
+{{- if and $delegations (not (include "kube-dc.vmSSH.enabled" .)) }}
+{{- fail "backend.vmSSH.gitOpsDelegations requires backend.vmSSH.enabled" }}
+{{- end }}
+{{- if and $delegations (not $ssh.directorySecretName) }}
+{{- fail "backend.vmSSH.gitOpsDelegations requires backend.vmSSH.directorySecretName with the directory journal token" }}
+{{- end }}
+{{- $projects := dict }}
+{{- $writers := dict }}
+{{- $dns := "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" }}
+{{- $scope := include "kube-dc.vmSSH.organizationScope" . }}
+{{- $uid := "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }}
+{{- range $delegate := $delegations }}
+{{- $namespace := required "GitOps delegation requires namespace" $delegate.namespace }}
+{{- $projectUID := required "GitOps delegation requires projectUID" $delegate.projectUID }}
+{{- $admittedAfter := required "GitOps delegation requires admittedAfter, set after admission enforcement is verified" $delegate.admittedAfter }}
+{{- if not (regexMatch "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" $admittedAfter) }}
+{{- fail "GitOps admittedAfter must be a quoted UTC timestamp with second precision" }}
+{{- end }}
+{{- $_ := mustToDate "2006-01-02T15:04:05Z" $admittedAfter }}
+{{- if or (not (regexMatch $dns $namespace)) (not (regexMatch $dns ($delegate.project | default ""))) (not (regexMatch $dns ($delegate.organization | default ""))) (has $delegate.organization (list "master" "sso")) (not (or (eq $scope "all") (has $delegate.organization (fromJsonArray $scope)))) (not (regexMatch $uid $projectUID)) }}
+{{- fail "GitOps delegation requires an Organization in backend.vmSSH.organizations and exact DNS Project/namespace names and Project UID" }}
+{{- end }}
+{{- if or (hasKey $writers $namespace) (hasKey $projects $projectUID) }}
+{{- fail "GitOps delegation permits one enrollment per Project and namespace" }}
+{{- end }}
+{{- $_ := set $projects $projectUID true }}
+{{- $saNS := $delegate.serviceAccountNamespace | default "" }}
+{{- $saName := $delegate.serviceAccountName | default "" }}
+{{- $saUID := $delegate.serviceAccountUID | default "" }}
+{{- if or (eq $saNS $namespace) (eq $saName "default") (not (regexMatch $dns $saNS)) (not (regexMatch $dns $saName)) (not (regexMatch $uid $saUID)) }}
+{{- fail "GitOps delegation requires a dedicated external ServiceAccount namespace, name, and UID" }}
+{{- end }}
+{{- $_ := set $writers $namespace (dict "organization" $delegate.organization "project" $delegate.project "projectUID" $projectUID "username" (printf "system:serviceaccount:%s:%s" $saNS $saName) "uid" $saUID) }}
+{{- end }}
+# Enforce the writer's exact Project enrollment even when RBAC independently
+# grants broader permissions. Match the authenticated ServiceAccount UID.
+# A Project workload must be unable to assume the automation identity.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-declarative
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [security.kube-dc.com]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [vmsshaccessgrants, vmsshaccesskeyattachments, vmsshaccessgrants/status, vmsshaccesskeyattachments/status]
+        scope: Namespaced
+  variables:
+    - name: candidate
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: statusWrite
+      expression: "has(request.subResource) && request.subResource == 'status'"
+    - name: namespaceAnnotations
+      expression: "namespaceObject != null && has(namespaceObject.metadata.annotations) ? namespaceObject.metadata.annotations : {}"
+    - name: projectKey
+      expression: "'kube-dc.com/project'"
+    - name: projectUIDKey
+      expression: "'kube-dc.com/created-for-project-uid'"
+    - name: teardown
+      expression: |-
+        request.operation == 'DELETE' &&
+        request.userInfo.username in ['system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector', 'system:kube-controller-manager']
+    - name: backend
+      expression: |-
+        request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.backend.serviceAccountName" .) | quote }}
+    - name: delegates
+      expression: '{{ $writers | toJson }}'
+    - name: delegate
+      expression: "request.namespace in variables.delegates ? variables.delegates[request.namespace] : {}"
+    - name: rootNamespacePins
+      expression: '{{ include "kube-dc.vmSSHRootNamespacePins" . }}'
+    - name: rootNamespace
+      expression: "request.namespace in variables.rootNamespacePins ? variables.rootNamespacePins[request.namespace] : {}"
+    # The CEL namespace metadata type declares UID, but the JSON value uses uid.
+    - name: enrolledProject
+      expression: |-
+        namespaceObject != null &&
+        has(namespaceObject.metadata.labels) && variables.projectKey in namespaceObject.metadata.labels &&
+        !has(namespaceObject.metadata.deletionTimestamp) &&
+        variables.candidate != null &&
+        variables.projectKey in variables.namespaceAnnotations &&
+        'projectUID' in variables.delegate &&
+        variables.candidate.spec.projectUID == variables.delegate.projectUID &&
+        variables.candidate.spec.organization == variables.delegate.organization &&
+        variables.candidate.spec.project == variables.delegate.project &&
+        (variables.projectUIDKey in variables.namespaceAnnotations ?
+          variables.namespaceAnnotations[variables.projectUIDKey] == variables.delegate.projectUID :
+          ('namespaceUID' in variables.rootNamespace &&
+            dyn(namespaceObject.metadata).uid == variables.rootNamespace.namespaceUID &&
+            'security.kube-dc.com/vm-ssh-project-namespace' in variables.namespaceAnnotations &&
+            variables.namespaceAnnotations['security.kube-dc.com/vm-ssh-project-namespace'] ==
+              variables.delegate.projectUID + '/' + variables.rootNamespace.namespaceUID &&
+            variables.rootNamespace.projectUID == variables.delegate.projectUID &&
+            variables.rootNamespace.organization == variables.delegate.organization &&
+            variables.rootNamespace.project == variables.delegate.project)) &&
+        variables.namespaceAnnotations[variables.projectKey] == variables.delegate.organization + '/' + variables.delegate.project &&
+        (variables.statusWrite && variables.backend ||
+          !variables.statusWrite && request.userInfo.username == variables.delegate.username &&
+          has(request.userInfo.uid) && request.userInfo.uid == variables.delegate.uid)
+  validations:
+    - expression: "variables.teardown || variables.enrolledProject"
+      reason: Forbidden
+      message: A VM SSH manifest requires the authenticated ServiceAccount configured for the live Project. The backend owns status updates.
+    - expression: |-
+        request.operation == 'DELETE' || variables.statusWrite ||
+        ((!has(object.metadata.finalizers) || size(object.metadata.finalizers) == 0) &&
+         (!has(object.metadata.ownerReferences) || size(object.metadata.ownerReferences) == 0))
+      reason: Forbidden
+      message: VM SSH manifests support direct deletion through their owning GitOps source.
+  auditAnnotations:
+    - key: manifest-authority
+      valueExpression: |-
+        variables.teardown || !variables.enrolledProject ? '' :
+        request.userInfo.username + ' ' + variables.candidate.spec.projectUID + '/' + variables.candidate.spec.vmRef.uid
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-declarative
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-declarative
+  validationActions: [Deny, Audit]
+{{- with $delegations }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kube-dc.backend.fullname" $ }}-vm-ssh-gitops
+rules:
+  - apiGroups: [security.kube-dc.com]
+    resources: [vmsshaccessgrants, vmsshaccesskeyattachments]
+    verbs: [get, list, watch, create, update, patch, delete]
+{{- range . }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kube-dc.backend.fullname" $ }}-vm-ssh-gitops
+  namespace: {{ .namespace }}
+  annotations:
+    propagate.hnc.x-k8s.io/none: "true"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "kube-dc.backend.fullname" $ }}-vm-ssh-gitops
+subjects:
+  - kind: ServiceAccount
+    name: {{ .serviceAccountName }}
+    namespace: {{ .serviceAccountNamespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kube-dc.backend.fullname" $ }}-vm-ssh-gitops-backend
+  namespace: {{ .namespace }}
+  annotations:
+    propagate.hnc.x-k8s.io/none: "true"
+rules:
+  - apiGroups: [security.kube-dc.com]
+    resources: [vmsshaccessgrants, vmsshaccesskeyattachments]
+    verbs: [get, list]
+  - apiGroups: [security.kube-dc.com]
+    resources: [vmsshaccessgrants/status, vmsshaccesskeyattachments/status]
+    verbs: [update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kube-dc.backend.fullname" $ }}-vm-ssh-gitops-backend
+  namespace: {{ .namespace }}
+  annotations:
+    propagate.hnc.x-k8s.io/none: "true"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kube-dc.backend.fullname" $ }}-vm-ssh-gitops-backend
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kube-dc.backend.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,12 @@
+{{- if .Values.k8Manager.enabled }}
+# Copy ui/backend/controllers/k8s-version-catalog.json into files/ when
+# changing the supported versions. The chart contract checks both copies.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kdc-k8s-version-catalog-default
+  namespace: {{ .Release.Namespace }}
+data:
+  catalog.json: |-
+{{ .Files.Get "files/k8s-version-catalog.json" | indent 4 }}
+{{- end }}

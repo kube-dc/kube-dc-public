@@ -1,0 +1,415 @@
+{{- if and (include "kube-dc.vmSSH.enabled" .) .Values.backend.vmSSH.launcherAudience }}
+{{- $manager := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.manager.serviceAccountName" .) -}}
+{{- $kubevirtController := .Values.gpu.kubevirtControllerUsername -}}
+{{- $kubevirtHandler := .Values.backend.vmSSH.kubevirtHandlerUsername -}}
+{{- $kubevirtAPI := regexReplaceAll "^system:serviceaccount:([^:]+):[^:]+$" $kubevirtController "system:serviceaccount:${1}:kubevirt-apiserver" -}}
+{{- if not (regexMatch "^system:serviceaccount:[a-z0-9]([-a-z0-9]*[a-z0-9])?:[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" $kubevirtHandler) }}
+{{- fail "backend.vmSSH.kubevirtHandlerUsername requires an exact ServiceAccount identity" }}
+{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-reserved-resources
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [serviceaccounts, configmaps]
+  variables:
+    - name: resourceName
+      expression: "request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name"
+    # A foreground delete of the VM marks the bootstrap ServiceAccount with
+    # foregroundDeletion; the garbage collector then removes only that
+    # finalizer. Without this the account, and the VM, never go.
+    - name: gcForegroundFinalization
+      expression: |-
+        request.operation == 'UPDATE' &&
+        request.userInfo.username == 'system:serviceaccount:kube-system:generic-garbage-collector' &&
+        has(oldObject.metadata.deletionTimestamp) && has(object.metadata.deletionTimestamp) &&
+        object.metadata.deletionTimestamp == oldObject.metadata.deletionTimestamp &&
+        object.metadata.uid == oldObject.metadata.uid &&
+        (has(object.metadata.generateName) ? object.metadata.generateName : '') ==
+          (has(oldObject.metadata.generateName) ? oldObject.metadata.generateName : '') &&
+        (has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) ==
+          (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : []) &&
+        (has(object.metadata.labels) ? object.metadata.labels : {}) ==
+          (has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}) &&
+        (has(object.metadata.annotations) ? object.metadata.annotations : {}) ==
+          (has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}) &&
+        has(object.secrets) == has(oldObject.secrets) && (!has(object.secrets) || object.secrets == oldObject.secrets) &&
+        has(object.imagePullSecrets) == has(oldObject.imagePullSecrets) &&
+          (!has(object.imagePullSecrets) || object.imagePullSecrets == oldObject.imagePullSecrets) &&
+        has(object.automountServiceAccountToken) == has(oldObject.automountServiceAccountToken) &&
+          (!has(object.automountServiceAccountToken) || object.automountServiceAccountToken == oldObject.automountServiceAccountToken) &&
+        has(object.data) == has(oldObject.data) && (!has(object.data) || object.data == oldObject.data) &&
+        has(object.binaryData) == has(oldObject.binaryData) && (!has(object.binaryData) || object.binaryData == oldObject.binaryData) &&
+        has(object.immutable) == has(oldObject.immutable) && (!has(object.immutable) || object.immutable == oldObject.immutable) &&
+        has(oldObject.metadata.finalizers) && 'foregroundDeletion' in oldObject.metadata.finalizers &&
+        (has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==
+          oldObject.metadata.finalizers.filter(finalizer, finalizer != 'foregroundDeletion')
+  validations:
+    - expression: |-
+        !variables.resourceName.startsWith('kdc-vm-ssh-') ||
+        request.userInfo.username == {{ $manager | quote }} ||
+        variables.gcForegroundFinalization ||
+        (request.operation == 'DELETE' && request.userInfo.username in [
+          'system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector',
+          'system:kube-controller-manager'
+        ])
+      reason: Forbidden
+      message: Managed VM SSH bootstrap resources are owned by the platform controller.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-reserved-resources
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-reserved-resources
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-token-requests
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CREATE]
+        resources: [serviceaccounts/token]
+  matchConditions:
+    - name: managed-vm-ssh-account
+      expression: "request.name.startsWith('kdc-vm-ssh-')"
+  validations:
+    - expression: |-
+        request.userInfo.username.startsWith('system:node:') &&
+        has(request.userInfo.groups) && 'system:nodes' in request.userInfo.groups &&
+        has(object.spec.boundObjectRef) && object.spec.boundObjectRef.kind == 'Pod' &&
+        has(object.spec.boundObjectRef.uid) && object.spec.boundObjectRef.uid != '' &&
+        object.spec.audiences == [{{ .Values.backend.vmSSH.launcherAudience | quote }}]
+      reason: Forbidden
+      message: A managed VM SSH bootstrap token requires the dedicated audience and a bound launcher Pod.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-token-requests
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-token-requests
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-launcher-pods
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  variables:
+    - name: reservedAccount
+      expression: "has(object.spec.serviceAccountName) && object.spec.serviceAccountName.startsWith('kdc-vm-ssh-')"
+    - name: tokenVolumes
+      expression: |-
+        has(object.spec.volumes) ? object.spec.volumes.filter(vol, has(vol.projected) &&
+          vol.projected.sources.exists(src, has(src.serviceAccountToken))) : []
+    - name: projectReadPath
+      expression: "'/var/run/secrets/kubernetes.io/serviceaccount'"
+    - name: tokenVolumeName
+      expression: "'kdc-ssh-enrollment'"
+  validations:
+    - expression: |-
+        !variables.reservedAccount ||
+        ((!has(request.subResource) || request.subResource == '') &&
+          has(object.metadata.labels) && 'kubevirt.io' in object.metadata.labels &&
+          object.metadata.labels['kubevirt.io'] == 'virt-launcher' &&
+          has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(ref,
+            has(ref.controller) && ref.controller && ref.kind == 'VirtualMachineInstance' &&
+            ref.apiVersion == 'kubevirt.io/v1' && ref.uid != '') &&
+          (request.userInfo.username == {{ $kubevirtController | quote }} ||
+            (request.operation == 'UPDATE' && object.spec == oldObject.spec &&
+              has(oldObject.metadata.ownerReferences) &&
+              object.metadata.ownerReferences == oldObject.metadata.ownerReferences)))
+      reason: Forbidden
+      message: A managed VM SSH bootstrap account belongs to its KubeVirt launcher Pod.
+    - expression: |-
+        !variables.reservedAccount ||
+        (has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
+          (!has(object.spec.hostPID) || !object.spec.hostPID) &&
+          (!has(object.spec.shareProcessNamespace) || !object.spec.shareProcessNamespace) &&
+          size(variables.tokenVolumes) == 1 &&
+          variables.tokenVolumes.all(vol, vol.name == variables.tokenVolumeName &&
+            has(vol.projected.defaultMode) && vol.projected.defaultMode == 292 &&
+            size(vol.projected.sources) == 1 &&
+            vol.projected.sources.all(src, has(src.serviceAccountToken) &&
+              src.serviceAccountToken.path == 'token' &&
+              has(src.serviceAccountToken.audience) && src.serviceAccountToken.audience == {{ .Values.backend.vmSSH.launcherAudience | quote }} &&
+              has(src.serviceAccountToken.expirationSeconds) && src.serviceAccountToken.expirationSeconds == 600)))
+      reason: Forbidden
+      message: The launcher Pod requires a single SSH-only projected token.
+    - expression: |-
+        !variables.reservedAccount ||
+        (object.spec.containers.filter(c, c.name == 'virtiofs-kdc-ssh-bootstrap').size() == 1 &&
+          object.spec.containers.all(c,
+            (!has(c.volumeDevices) || c.volumeDevices.all(dev, dev.name != variables.tokenVolumeName)) &&
+            (c.name == 'virtiofs-kdc-ssh-bootstrap' ?
+              (has(c.volumeMounts) && c.volumeMounts.filter(m,
+                m.name == variables.tokenVolumeName || m.mountPath == variables.projectReadPath).size() == 1 &&
+                c.volumeMounts.exists(m, m.name == variables.tokenVolumeName &&
+                  m.mountPath == variables.projectReadPath && has(m.readOnly) && m.readOnly &&
+                  !has(m.subPath) && !has(m.subPathExpr) &&
+                  (!has(m.mountPropagation) || m.mountPropagation == 'None'))) :
+              (!has(c.volumeMounts) || c.volumeMounts.all(m,
+                m.name != variables.tokenVolumeName && m.mountPath != variables.projectReadPath)))) &&
+          (!has(object.spec.initContainers) || object.spec.initContainers.all(c,
+            (!has(c.volumeDevices) || c.volumeDevices.all(dev, dev.name != variables.tokenVolumeName)) &&
+            (!has(c.volumeMounts) || c.volumeMounts.all(m,
+              m.name != variables.tokenVolumeName && m.mountPath != variables.projectReadPath)))) &&
+          (!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0))
+      reason: Forbidden
+      message: Only the managed VM bootstrap filesystem can read the projected token.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-launcher-pods
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-launcher-pods
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: prohibit-vm-ssh-static-tokens
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: [CREATE, UPDATE]
+        resources: [secrets]
+  validations:
+    - expression: |-
+        !has(object.type) || object.type != 'kubernetes.io/service-account-token' ||
+        !has(object.metadata.annotations) ||
+        !('kubernetes.io/service-account.name' in object.metadata.annotations) ||
+        !object.metadata.annotations['kubernetes.io/service-account.name'].startsWith('kdc-vm-ssh-')
+      reason: Forbidden
+      message: Managed VM SSH bootstrap accounts cannot have static tokens.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: prohibit-vm-ssh-static-tokens
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: prohibit-vm-ssh-static-tokens
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: prohibit-vm-ssh-role-bindings
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: ["v1"]
+        operations: [CREATE, UPDATE]
+        resources: [rolebindings, clusterrolebindings]
+  validations:
+    - expression: |-
+        !has(object.subjects) || !object.subjects.exists(subject,
+          (subject.kind == 'ServiceAccount' && subject.name.startsWith('kdc-vm-ssh-')) ||
+          (subject.kind == 'User' && subject.name.matches('^system:serviceaccount:[^:]+:kdc-vm-ssh-')))
+      reason: Forbidden
+      message: A managed VM SSH bootstrap account cannot receive Kubernetes roles.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: prohibit-vm-ssh-role-bindings
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: prohibit-vm-ssh-role-bindings
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-launcher-vmis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [kubevirt.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [virtualmachineinstances]
+  variables:
+    - name: spec
+      expression: "dyn(object.spec)"
+    - name: accounts
+      expression: |-
+        (has(variables.spec.volumes) ?
+          variables.spec.volumes.filter(v, has(v.serviceAccount) && has(v.serviceAccount.serviceAccountName))
+            .map(v, v.serviceAccount.serviceAccountName) : []) +
+        (has(variables.spec.serviceAccountName) ? [variables.spec.serviceAccountName] : [])
+    - name: reservedAccounts
+      expression: "variables.accounts.filter(name, name.startsWith('kdc-vm-ssh-'))"
+    - name: previousSpec
+      expression: "oldObject != null ? dyn(oldObject.spec) : dyn({})"
+    - name: beforeGuest
+      expression: "variables.previousSpec"
+    - name: afterGuest
+      expression: "variables.spec"
+    {{- range $side := list "before" "after" }}
+    - name: {{ $side }}Domain
+      expression: "'domain' in variables.{{ $side }}Guest ? variables.{{ $side }}Guest.domain : dyn({})"
+    - name: {{ $side }}Devices
+      expression: "'devices' in variables.{{ $side }}Domain ? variables.{{ $side }}Domain.devices : dyn({})"
+    {{- end }}
+    {{- include "kube-dc.vmSSHDisks" (list (list "before" "after") true) | nindent 4 }}
+    - name: apiHotplug
+      # KubeVirt's VM controller calls the virt-api VMI volume subresource.
+      expression: |-
+        request.userInfo.username == {{ $kubevirtAPI | quote }} &&
+        request.userInfo.username != {{ $kubevirtController | quote }} &&
+        {{- include "kube-dc.vmSSHUnchangedExcept" (list "variables.beforeGuest" "variables.afterGuest" (list "domain" "volumes")) | nindent 8 }} &&
+        {{- include "kube-dc.vmSSHUnchangedExcept" (list "variables.beforeDomain" "variables.afterDomain" (list "devices")) | nindent 8 }} &&
+        {{- include "kube-dc.vmSSHDataDisksOnly" . | nindent 8 }}
+    - name: hadReservedAccount
+      expression: |-
+        (has(variables.previousSpec.serviceAccountName) &&
+          variables.previousSpec.serviceAccountName.startsWith('kdc-vm-ssh-')) ||
+        (has(variables.previousSpec.volumes) && variables.previousSpec.volumes.exists(vol,
+          has(vol.serviceAccount) && has(vol.serviceAccount.serviceAccountName) &&
+          vol.serviceAccount.serviceAccountName.startsWith('kdc-vm-ssh-')))
+    - name: protectedAnnotations
+      expression: |-
+        ['kube-dc.com/ssh-access-mode', 'kube-dc.com/ssh-enrollment-hold',
+         'kube-dc.com/ssh-enrollment-creator', 'kube-dc.com/ssh-enrollment-operation',
+         'hooks.kubevirt.io/hookSidecars', 'v1.multus-cni.io/default-network', 'k8s.v1.cni.cncf.io/networks']
+    - name: gcForegroundFinalization
+      # Kubernetes removes its finalizer after it has deleted the dependents.
+      expression: |-
+        request.operation == 'UPDATE' &&
+        request.userInfo.username == 'system:serviceaccount:kube-system:generic-garbage-collector' &&
+        has(oldObject.metadata.deletionTimestamp) && has(object.metadata.deletionTimestamp) &&
+        object.metadata.deletionTimestamp == oldObject.metadata.deletionTimestamp &&
+        has(object.metadata.deletionGracePeriodSeconds) == has(oldObject.metadata.deletionGracePeriodSeconds) &&
+        (!has(object.metadata.deletionGracePeriodSeconds) ||
+          object.metadata.deletionGracePeriodSeconds == oldObject.metadata.deletionGracePeriodSeconds) &&
+        object.metadata.uid == oldObject.metadata.uid && object.metadata.name == oldObject.metadata.name &&
+        object.metadata.namespace == oldObject.metadata.namespace && object.spec == oldObject.spec &&
+        (has(object.metadata.generateName) ? object.metadata.generateName : '') ==
+          (has(oldObject.metadata.generateName) ? oldObject.metadata.generateName : '') &&
+        has(object.status) == has(oldObject.status) && (!has(object.status) || object.status == oldObject.status) &&
+        (has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) ==
+          (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : []) &&
+        (has(object.metadata.labels) ? object.metadata.labels : {}) ==
+          (has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}) &&
+        (has(object.metadata.annotations) ? object.metadata.annotations : {}) ==
+          (has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}) &&
+        has(oldObject.metadata.finalizers) && 'foregroundDeletion' in oldObject.metadata.finalizers &&
+        (has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==
+          oldObject.metadata.finalizers.filter(finalizer, finalizer != 'foregroundDeletion')
+  validations:
+    - expression: |-
+        (size(variables.reservedAccounts) == 0 && !variables.hadReservedAccount) ||
+        variables.gcForegroundFinalization ||
+        (size(variables.reservedAccounts) > 0 &&
+          (request.userInfo.username == {{ $kubevirtController | quote }} ||
+          (request.operation == 'UPDATE' && has(oldObject.metadata.ownerReferences) &&
+            object.metadata.ownerReferences == oldObject.metadata.ownerReferences &&
+            ((request.userInfo.username == {{ $kubevirtHandler | quote }} && object.spec == oldObject.spec) ||
+              variables.apiHotplug) &&
+            variables.protectedAnnotations.all(key,
+              (has(object.metadata.annotations) && key in object.metadata.annotations
+                ? object.metadata.annotations[key] : '') ==
+              (has(oldObject.metadata.annotations) && key in oldObject.metadata.annotations
+                ? oldObject.metadata.annotations[key] : '')))) &&
+          has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(ref,
+            has(ref.controller) && ref.controller && ref.kind == 'VirtualMachine' && ref.apiVersion == 'kubevirt.io/v1' &&
+            ref.name == object.metadata.name &&
+            variables.reservedAccounts.all(name, name == 'kdc-vm-ssh-' + ref.uid)))
+      reason: Forbidden
+      message: A VM SSH launcher may use only the bootstrap account reserved for the owning VM UID.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-launcher-vmis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-launcher-vmis
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-held-start
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [kubevirt.io]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [virtualmachines/status]
+  matchConditions:
+    - name: held-vm
+      expression: |-
+        has(oldObject.metadata.annotations) && 'kube-dc.com/ssh-enrollment-hold' in oldObject.metadata.annotations
+  validations:
+    - expression: |-
+        !has(object.status) || !has(object.status.stateChangeRequests) ||
+        !object.status.stateChangeRequests.exists(change, change.action == 'Start')
+      reason: Forbidden
+      message: The platform must release the SSH enrollment hold before the VM can start.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-held-start
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-held-start
+  validationActions: [Deny]
+{{- end }}

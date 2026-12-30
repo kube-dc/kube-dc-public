@@ -49,6 +49,10 @@ spec:
       protocol: TCP
       targetPort: metrics
 ---
+{{- if .Values.controllerMetricsTLS.enabled }}
+{{ include "kube-dc.controllerMetrics.certificate" (dict "root" . "service" $metricsName "namespace" .Release.Namespace) }}
+---
+{{- end }}
 {{- if .Values.k8Manager.metrics.serviceMonitor.enabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
@@ -75,6 +79,9 @@ spec:
       scheme: https
       interval: {{ .Values.k8Manager.metrics.serviceMonitor.interval }}
       scrapeTimeout: {{ .Values.k8Manager.metrics.serviceMonitor.scrapeTimeout }}
+{{- if .Values.controllerMetricsTLS.enabled }}
+{{- include "kube-dc.controllerMetrics.auth" (dict "root" . "service" $metricsName "namespace" .Release.Namespace) | nindent 6 }}
+{{- else }}
       # Each scraper authenticates with its own projected ServiceAccount token;
       # controller-runtime performs a SubjectAccessReview for GET /metrics.
       bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
@@ -82,6 +89,7 @@ spec:
         # controller-runtime generates an ephemeral self-signed serving cert
         # when no cert directory is configured. Authn/authz still gate the read.
         insecureSkipVerify: true
+{{- end }}
 ---
 {{- end }}
 {{- if .Values.k8Manager.metrics.prometheusRule.enabled }}
@@ -161,6 +169,22 @@ spec:
               the tenant cluster or has been NotReady past the threshold — this includes the
               re-imported-rootdisk / expired-bootstrap-token zombie. Phase-0 observe-only.
               Inspect the WorkerNodeMissing / WorkerNodeNotReady Events on the KdcCluster.
+            runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/prd/managed-k8s-node-health-and-cleanup.md
+        - alert: KubeDcManagedK8sWorkerCiliumIPMismatch
+          expr: max by (project, cluster) (kdc_worker_cilium_ip_mismatch) > 0
+          for: 15m
+          labels:
+            severity: warning
+            service: kube-dc-managed-k8s
+            owner: control-plane
+          annotations:
+            dashboard_uid: kube-dc-managed-kubernetes
+            summary: Managed-K8s worker Cilium address mismatch ({{ "{{ $labels.cluster }}" }})
+            description: >-
+              A KubeVirt worker in {{ "{{ $labels.project }}" }}/{{ "{{ $labels.cluster }}" }} has
+              different Node and CiliumNode InternalIPs. Cross-node traffic and DNS
+              can fail even on a Ready worker. Check WorkerCiliumIPMismatch events
+              on the KdcCluster and compare both addresses before restarting Cilium.
             runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/prd/managed-k8s-node-health-and-cleanup.md
         - alert: KubeDcManagedK8sWorkerRootDiskReplaced
           expr: max by (project, cluster) (kdc_worker_root_disk_replaced) > 0

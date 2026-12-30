@@ -1,0 +1,27 @@
+[
+  {
+    "version": "v1.37.2",
+    "image": "docker.io/shalb/ubuntu-2604-container-disk:v1.37.2",
+    "imageLabel": "Ubuntu 26.04 + K8s v1.37.2"
+  },
+  {
+    "version": "v1.36.6",
+    "image": "docker.io/shalb/ubuntu-2604-container-disk:v1.36.6",
+    "imageLabel": "Ubuntu 26.04 + K8s v1.36.6"
+  },
+  {
+    "version": "v1.36.1",
+    "image": "docker.io/shalb/ubuntu-2404-container-disk:v1.36.1",
+    "imageLabel": "Ubuntu 24.04 + K8s v1.36.1"
+  },
+  {
+    "version": "v1.35.0",
+    "image": "docker.io/shalb/ubuntu-2404-container-disk:v1.35.2",
+    "imageLabel": "Ubuntu 24.04 + K8s v1.35.2"
+  },
+  {
+    "version": "v1.34.0",
+    "image": "quay.io/capk/ubuntu-2404-container-disk:v1.34.1",
+    "imageLabel": "Ubuntu 24.04 + K8s v1.34.1"
+  }
+]

@@ -1,0 +1,97 @@
+{{- $all := .Values.tenantPortSecurity.allProjects -}}
+{{- if not (kindIs "bool" $all) }}{{ fail "tenantPortSecurity.allProjects requires a boolean" }}{{ end -}}
+{{- $projects := .Values.tenantPortSecurity.projects -}}
+{{- if not (kindIs "slice" $projects) }}{{ fail "tenantPortSecurity.projects must be a list of project namespaces" }}{{ end -}}
+{{- if and $all $projects }}{{ fail "allProjects and named projects are mutually exclusive" }}{{ end }}
+{{- if or $projects $all }}
+{{- include "kube-dc.requireKyvernoMutation" . }}
+{{- range $project := $projects }}
+{{- if or (gt (len $project) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $project)) }}{{ fail "tenantPortSecurity.projects requires exact namespace names" }}{{ end }}
+{{- end }}
+# Apply after enabling the infra-attachment webhook. Limit the pilot to named
+# projects. KubeVirt launchers also pass through this CREATE boundary.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: kube-dc-project-port-security
+spec:
+  failurePolicy: Fail
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kube-dc.com/project: ""
+        network.kube-dc.com/infra-attachment: enabled
+{{- if not $all }}
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: {{ toJson $projects }}
+{{- end }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: pod-network
+      expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{metadata: Object.metadata{annotations: {
+            "ovn.kubernetes.io/port_security": "true",
+            "default." + request.namespace + ".ovn.kubernetes.io/port_security": "true"
+          }}}
+---
+# Fail closed on missing mutation. Keep existing unprotected pods updatable
+# while preventing a downgrade of either protected port during migration.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: kube-dc-project-port-security
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: pod-network
+      expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
+  variables:
+    - name: keys
+      expression: >-
+        ['ovn.kubernetes.io/port_security', 'default.' + request.namespace + '.ovn.kubernetes.io/port_security']
+  validations:
+    - expression: >-
+        variables.keys.all(k,
+          (has(object.metadata.annotations) && k in object.metadata.annotations && object.metadata.annotations[k] == 'true') ||
+          (oldObject != null && (!has(oldObject.metadata.annotations) || !(k in oldObject.metadata.annotations) ||
+            oldObject.metadata.annotations[k] != 'true')))
+      message: "Kube-OVN port security must remain enabled for project pods."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: kube-dc-project-port-security
+spec:
+  policyName: kube-dc-project-port-security
+  validationActions: [Deny, Audit]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kube-dc.com/project: ""
+        network.kube-dc.com/infra-attachment: enabled
+{{- if not $all }}
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: {{ toJson $projects }}
+{{- end }}
+{{- end }}

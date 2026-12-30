@@ -1,0 +1,382 @@
+{{- $backend := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.backend.serviceAccountName" .) -}}
+{{- $manager := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.manager.serviceAccountName" .) -}}
+{{- define "kube-dc.vmSSHUnchangedExcept" -}}
+{{- $before := index . 0 -}}
+{{- $after := index . 1 -}}
+{{- $allowed := index . 2 | toJson -}}
+{{ $before }}.all(key, key in {{ $allowed }} || (key in {{ $after }} && {{ $before }}[key] == {{ $after }}[key])) &&
+{{ $after }}.all(key, key in {{ $allowed }} || key in {{ $before }})
+{{- end -}}
+{{- define "kube-dc.vmSSHDataDisk" -}}
+{{- $disk := . -}}
+has({{ $disk }}.name) && !{{ $disk }}.name.startsWith('kdc-ssh-') &&
+!({{ $disk }}.name in ['root', 'root-volume', 'rootdisk', 'disk0']) &&
+has({{ $disk }}.disk) && !has({{ $disk }}.lun) && !has({{ $disk }}.cdrom) &&
+!has({{ $disk }}.bootOrder)
+{{- end -}}
+{{- define "kube-dc.vmSSHDataSource" -}}
+{{- $source := index . 0 -}}
+{{- $keys := index . 1 | toJson -}}
+((has({{ $source }}.persistentVolumeClaim) && !has({{ $source }}.dataVolume) &&
+  {{ $source }}.all(key, key == 'persistentVolumeClaim' || key in {{ $keys }}) &&
+  has({{ $source }}.persistentVolumeClaim.claimName) &&
+  !{{ $source }}.persistentVolumeClaim.claimName.startsWith('kdc-vm-ssh-')) ||
+ (has({{ $source }}.dataVolume) && !has({{ $source }}.persistentVolumeClaim) &&
+  {{ $source }}.all(key, key == 'dataVolume' || key in {{ $keys }}) &&
+  has({{ $source }}.dataVolume.name) &&
+  !{{ $source }}.dataVolume.name.startsWith('kdc-vm-ssh-')))
+{{- end -}}
+{{- define "kube-dc.vmSSHDisks" -}}
+{{- $hotplugOnly := index . 1 -}}
+{{- range $side := index . 0 }}
+- name: {{ $side }}Volumes
+  expression: "'volumes' in variables.{{ $side }}Guest ? variables.{{ $side }}Guest.volumes : []"
+- name: {{ $side }}Disks
+  expression: "'disks' in variables.{{ $side }}Devices ? variables.{{ $side }}Devices.disks : []"
+- name: {{ $side }}DataNames
+  expression: |-
+    variables.{{ $side }}Disks.exists(disk, has(disk.bootOrder) && disk.bootOrder == 1)
+    ? variables.{{ $side }}Disks.filter(disk,
+        {{- include "kube-dc.vmSSHDataDisk" "disk" | nindent 8 }} &&
+        variables.{{ $side }}Volumes.exists(vol, vol.name == disk.name &&
+          {{- include "kube-dc.vmSSHDataSource" (list "vol" (list "name")) | nindent 10 }}
+          {{- if $hotplugOnly }}
+          && ((has(vol.persistentVolumeClaim) && has(vol.persistentVolumeClaim.hotpluggable) &&
+            vol.persistentVolumeClaim.hotpluggable) ||
+            (has(vol.dataVolume) && has(vol.dataVolume.hotpluggable) && vol.dataVolume.hotpluggable))
+          {{- end }}))
+        .map(disk, disk.name)
+    : []
+{{- end -}}
+{{- end -}}
+{{- define "kube-dc.vmSSHDataDisksOnly" -}}
+{{- include "kube-dc.vmSSHUnchangedExcept" (list "variables.beforeDevices" "variables.afterDevices" (list "disks")) }} &&
+variables.beforeDisks.filter(disk, !(disk.name in variables.beforeDataNames)) ==
+  variables.afterDisks.filter(disk, !(disk.name in variables.afterDataNames)) &&
+variables.beforeVolumes.filter(vol, !(vol.name in variables.beforeDataNames)) ==
+  variables.afterVolumes.filter(vol, !(vol.name in variables.afterDataNames)) &&
+variables.afterDataNames.all(name,
+  size(variables.afterDisks.filter(disk, disk.name == name)) == 1 &&
+  size(variables.afterVolumes.filter(vol, vol.name == name)) == 1)
+{{- end -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-access
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [security.kube-dc.com]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [vmsshaccesses, vmsshaccesses/status]
+  variables:
+    - name: previousMode
+      expression: "oldObject != null && has(oldObject.status) && has(oldObject.status.mode) ? oldObject.status.mode : ''"
+    - name: requestedMode
+      expression: "object != null && has(object.status) && has(object.status.mode) ? object.status.mode : ''"
+    - name: previousBootstrap
+      expression: |-
+        oldObject != null && has(oldObject.status) && has(oldObject.status.bootstrapServiceAccount) &&
+        has(oldObject.status.bootstrapServiceAccountUID)
+        ? [oldObject.status.bootstrapServiceAccount, oldObject.status.bootstrapServiceAccountUID] : []
+    - name: requestedBootstrap
+      expression: |-
+        object != null && has(object.status) && has(object.status.bootstrapServiceAccount) &&
+        has(object.status.bootstrapServiceAccountUID)
+        ? [object.status.bootstrapServiceAccount, object.status.bootstrapServiceAccountUID] : []
+    - name: sameAdditiveEnrollment
+      expression: |-
+        (oldObject != null && has(oldObject.status) && has(oldObject.status.additiveEnrollment)) ==
+        (object != null && has(object.status) && has(object.status.additiveEnrollment)) &&
+        (!(oldObject != null && has(oldObject.status) && has(oldObject.status.additiveEnrollment)) ||
+          oldObject.status.additiveEnrollment == object.status.additiveEnrollment)
+    - name: previousAdoption
+      expression: "oldObject != null && has(oldObject.status) && has(oldObject.status.adoption)"
+    - name: requestedAdoption
+      expression: "object != null && has(object.status) && has(object.status.adoption)"
+    - name: sameGuestAgentHop
+      expression: |-
+        (oldObject != null && has(oldObject.status) && has(oldObject.status.guestAgentHop)) ==
+        (object != null && has(object.status) && has(object.status.guestAgentHop)) &&
+        (!(oldObject != null && has(oldObject.status) && has(oldObject.status.guestAgentHop)) ||
+          oldObject.status.guestAgentHop == object.status.guestAgentHop)
+    - name: previousInspection
+      expression: >-
+        oldObject != null && has(oldObject.status) && has(oldObject.status.adoptionInspection)
+        ? dyn(oldObject.status.adoptionInspection) : dyn({})
+    - name: requestedInspection
+      expression: >-
+        object != null && has(object.status) && has(object.status.adoptionInspection)
+        ? dyn(object.status.adoptionInspection) : dyn({})
+  validations:
+    - expression: |-
+        request.userInfo.username == {{ $manager | quote }} ||
+        (request.userInfo.username == {{ $backend | quote }} &&
+          (!has(request.subResource) ||
+            (request.subResource == 'status' && variables.previousMode != '' &&
+              variables.requestedMode == variables.previousMode && variables.requestedBootstrap == variables.previousBootstrap &&
+              variables.sameAdditiveEnrollment && variables.sameGuestAgentHop &&
+              variables.previousAdoption == variables.requestedAdoption &&
+              (!variables.previousAdoption || oldObject.status.adoption == object.status.adoption) &&
+              (variables.previousInspection == variables.requestedInspection ||
+                (variables.previousMode == 'migration-pending' && variables.previousAdoption &&
+                  oldObject.status.adoption.phase == 'injectionRemoved' &&
+                  'challenge' in variables.previousInspection && 'challenge' in variables.requestedInspection &&
+                  variables.previousInspection.challenge == variables.requestedInspection.challenge &&
+                  !('receipt' in variables.previousInspection) && 'receipt' in variables.requestedInspection &&
+                  variables.requestedInspection.receipt.accessRevision == oldObject.metadata.resourceVersion &&
+                  {{- include "kube-dc.vmSSHUnchangedExcept" (list "dyn(oldObject.status)" "dyn(object.status)" (list "adoptionInspection")) | nindent 18 }}))))) ||
+        (request.operation == 'DELETE' && request.userInfo.username in [
+          'system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector',
+          'system:kube-controller-manager'
+        ])
+      reason: Forbidden
+      message: VM SSH access records are writable only by their platform owners.
+    - expression: |-
+        request.operation == 'DELETE' ||
+        (namespaceObject != null &&
+          (!has(namespaceObject.metadata.annotations) ||
+            !('kube-dc.com/created-for-project-uid' in namespaceObject.metadata.annotations) ||
+            namespaceObject.metadata.annotations['kube-dc.com/created-for-project-uid'] == object.spec.target.projectUID))
+      reason: Forbidden
+      message: The SSH access record conflicts with the namespace's Project UID.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-access
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-access
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-membership
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [security.kube-dc.com]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [vmsshmemberships]
+  validations:
+    - expression: |-
+        request.namespace == {{ .Release.Namespace | quote }} &&
+        (request.userInfo.username == {{ $manager | quote }}
+          {{- if and (include "kube-dc.vmSSH.enabled" .) .Values.backend.vmSSH.directorySecretName }}
+          || request.userInfo.username == {{ $backend | quote }}
+          {{- end }}) &&
+        request.operation != 'DELETE'
+      reason: Forbidden
+      message: Only the membership authority can write durable SSH membership records.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-membership
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-membership
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-mode
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kubevirt.io"]
+        apiVersions: ["v1"]
+        operations: [CREATE, UPDATE]
+        resources: ["virtualmachines"]
+  variables:
+    - name: previous
+      expression: |-
+        oldObject != null && has(oldObject.metadata.annotations) &&
+        'kube-dc.com/ssh-access-mode' in oldObject.metadata.annotations ?
+        oldObject.metadata.annotations['kube-dc.com/ssh-access-mode'] : ''
+    - name: requested
+      expression: |-
+        has(object.metadata.annotations) && 'kube-dc.com/ssh-access-mode' in object.metadata.annotations ?
+        object.metadata.annotations['kube-dc.com/ssh-access-mode'] : ''
+    - name: previousHold
+      expression: |-
+        oldObject != null && has(oldObject.metadata.annotations) &&
+        'kube-dc.com/ssh-enrollment-hold' in oldObject.metadata.annotations
+    - name: requestedHold
+      expression: |-
+        has(object.metadata.annotations) &&
+        'kube-dc.com/ssh-enrollment-hold' in object.metadata.annotations
+    - name: previousAdditiveOperation
+      expression: "oldObject != null && has(oldObject.metadata.annotations) && 'kube-dc.com/ssh-additive-operation-uid' in oldObject.metadata.annotations ? oldObject.metadata.annotations['kube-dc.com/ssh-additive-operation-uid'] : ''"
+    - name: requestedAdditiveOperation
+      expression: "has(object.metadata.annotations) && 'kube-dc.com/ssh-additive-operation-uid' in object.metadata.annotations ? object.metadata.annotations['kube-dc.com/ssh-additive-operation-uid'] : ''"
+    - name: manager
+      expression: request.userInfo.username == {{ $manager | quote }}
+    - name: intentKeys
+      expression: "['kube-dc.com/ssh-enrollment-creator', 'kube-dc.com/ssh-enrollment-operation']"
+    - name: previousIntent
+      expression: |-
+        variables.intentKeys.map(key, oldObject != null && has(oldObject.metadata.annotations) &&
+          key in oldObject.metadata.annotations ? oldObject.metadata.annotations[key] : '')
+    - name: requestedIntent
+      expression: |-
+        variables.intentKeys.map(key, has(object.metadata.annotations) && key in object.metadata.annotations ?
+          object.metadata.annotations[key] : '')
+    - name: beforeVM
+      expression: "oldObject != null ? dyn(oldObject.spec) : dyn({})"
+    - name: afterVM
+      expression: "dyn(object.spec)"
+    {{- range $path := list
+          (list "Template" "VM" "template")
+          (list "Guest" "Template" "spec")
+          (list "Domain" "Guest" "domain")
+          (list "Devices" "Domain" "devices")
+          (list "Cpu" "Domain" "cpu")
+          (list "Memory" "Domain" "memory")
+          (list "Resources" "Domain" "resources")
+          (list "Requests" "Resources" "requests")
+          (list "Limits" "Resources" "limits")
+          (list "Probe" "Guest" "readinessProbe") }}
+    {{- range $side := list "before" "after" }}
+    {{- $parent := printf "variables.%s%s" $side (index $path 1) }}
+    {{- $key := index $path 2 | quote }}
+    - name: {{ $side }}{{ index $path 0 }}
+      expression: |-
+        {{ $key }} in {{ $parent }} ? {{ $parent }}[{{ $key }}] : dyn({})
+    {{- end }}
+    {{- end }}
+    {{- include "kube-dc.vmSSHDisks" (list (list "before" "after") false) | nindent 4 }}
+  validations:
+    - expression: |-
+        variables.previousAdditiveOperation == variables.requestedAdditiveOperation ||
+        (variables.manager && request.operation == 'UPDATE' && variables.previousAdditiveOperation == '' &&
+          variables.previous != 'managed' && variables.requested == variables.previous && variables.requestedAdditiveOperation != '')
+      reason: Forbidden
+      message: Only the manager can associate an existing VM with an immutable adoption operation.
+    - expression: |-
+        variables.requested == variables.previous ||
+        variables.manager
+      reason: Forbidden
+      message: A VM SSH access mode transition requires the platform controller.
+    - expression: |-
+        (!variables.requestedHold || (variables.requested == 'managed' &&
+          object.metadata.annotations['kube-dc.com/ssh-enrollment-hold'] == 'true' &&
+          has(object.spec.runStrategy) && object.spec.runStrategy == 'Halted' &&
+          !has(object.spec.running))) &&
+        (variables.manager ||
+          (variables.requestedHold == variables.previousHold &&
+            (!variables.previousHold || object.spec == oldObject.spec)))
+      reason: Forbidden
+      message: Only the platform controller can modify or release a held managed VM.
+    - expression: |-
+        variables.manager || (variables.previous != 'managed' && variables.previousAdditiveOperation == '') ||
+        (
+          {{- include "kube-dc.vmSSHUnchangedExcept" (list "variables.beforeVM" "variables.afterVM" (list "running" "runStrategy" "template")) | nindent 10 }} &&
+          (variables.beforeTemplate == variables.afterTemplate || (
+            {{- include "kube-dc.vmSSHUnchangedExcept" (list "variables.beforeTemplate" "variables.afterTemplate" (list "spec")) | nindent 12 }} &&
+            {{- include "kube-dc.vmSSHUnchangedExcept" (list "variables.beforeGuest" "variables.afterGuest" (list "domain" "terminationGracePeriodSeconds" "readinessProbe" "volumes")) | nindent 12 }} &&
+            {{- include "kube-dc.vmSSHUnchangedExcept" (list "variables.beforeDomain" "variables.afterDomain" (list "cpu" "memory" "resources" "devices")) | nindent 12 }} &&
+            {{- include "kube-dc.vmSSHDataDisksOnly" . | nindent 12 }} &&
+            {{- include "kube-dc.vmSSHUnchangedExcept" (list "variables.beforeCpu" "variables.afterCpu" (list "cores")) | nindent 12 }} &&
+            {{- include "kube-dc.vmSSHUnchangedExcept" (list "variables.beforeMemory" "variables.afterMemory" (list "guest")) | nindent 12 }} &&
+            {{- include "kube-dc.vmSSHUnchangedExcept" (list "variables.beforeResources" "variables.afterResources" (list "requests" "limits")) | nindent 12 }} &&
+            {{- include "kube-dc.vmSSHUnchangedExcept" (list "variables.beforeRequests" "variables.afterRequests" (list "cpu" "memory")) | nindent 12 }} &&
+            {{- include "kube-dc.vmSSHUnchangedExcept" (list "variables.beforeLimits" "variables.afterLimits" (list "cpu" "memory")) | nindent 12 }} &&
+            ('readinessProbe' in variables.beforeGuest) == ('readinessProbe' in variables.afterGuest) &&
+            {{- include "kube-dc.vmSSHUnchangedExcept" (list "variables.beforeProbe" "variables.afterProbe" (list "initialDelaySeconds" "periodSeconds" "timeoutSeconds" "failureThreshold")) | nindent 12 }}
+          ))
+        )
+      reason: Forbidden
+      message: A managed VM update may change power settings, compute, data disks, shutdown grace or readiness timing while preserving its launcher configuration.
+    - expression: |-
+        (!variables.requestedHold ||
+          variables.requestedIntent.all(value, value.matches('^[a-zA-Z0-9_-]{1,128}$'))) &&
+        (variables.requestedIntent == variables.previousIntent ||
+          (variables.manager && variables.previousIntent == ['', ''] && variables.requestedHold))
+      reason: Forbidden
+      message: A managed VM enrollment requires an immutable creator and operation identity.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-mode
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-mode
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-data-disk-requests
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [kubevirt.io]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [virtualmachines/status]
+  matchConditions:
+    - name: managed-vm
+      expression: |-
+        has(oldObject.metadata.annotations) && (('kube-dc.com/ssh-access-mode' in oldObject.metadata.annotations &&
+        oldObject.metadata.annotations['kube-dc.com/ssh-access-mode'] == 'managed') || 'kube-dc.com/ssh-additive-operation-uid' in oldObject.metadata.annotations)
+  variables:
+    - name: beforeGuest
+      expression: "has(oldObject.spec.template) && has(oldObject.spec.template.spec) ? dyn(oldObject.spec.template.spec) : dyn({})"
+    - name: beforeDevices
+      expression: "has(variables.beforeGuest.domain) && has(variables.beforeGuest.domain.devices) ? variables.beforeGuest.domain.devices : dyn({})"
+    {{- include "kube-dc.vmSSHDisks" (list (list "before") false) | nindent 4 }}
+    - name: beforeRequests
+      expression: "has(oldObject.status) && has(oldObject.status.volumeRequests) ? dyn(oldObject.status.volumeRequests) : []"
+    - name: newRequests
+      expression: |-
+        has(object.status) && has(object.status.volumeRequests)
+        ? dyn(object.status.volumeRequests).filter(req, !(req in variables.beforeRequests)) : []
+  validations:
+    - expression: |-
+        size(variables.newRequests) == 0 ||
+        (!('kube-dc.com/ssh-enrollment-hold' in oldObject.metadata.annotations) &&
+          variables.beforeDisks.exists(disk, has(disk.bootOrder) && disk.bootOrder == 1) &&
+          variables.newRequests.all(req,
+            (has(req.addVolumeOptions) && !has(req.removeVolumeOptions) &&
+              req.addVolumeOptions.name == req.addVolumeOptions.disk.name &&
+              {{- include "kube-dc.vmSSHDataDisk" "req.addVolumeOptions.disk" | nindent 14 }} &&
+              {{- include "kube-dc.vmSSHDataSource" (list "req.addVolumeOptions.volumeSource" (list)) | nindent 14 }} &&
+              !variables.beforeDisks.exists(disk, disk.name == req.addVolumeOptions.name) &&
+              !variables.beforeVolumes.exists(vol, vol.name == req.addVolumeOptions.name)) ||
+            (has(req.removeVolumeOptions) && !has(req.addVolumeOptions) &&
+              req.removeVolumeOptions.name in variables.beforeDataNames)))
+      reason: Forbidden
+      message: Managed VM hot-plug requests may change only Project data disks.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-data-disk-requests
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-data-disk-requests
+  validationActions: [Deny]

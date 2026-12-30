@@ -1,0 +1,262 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: vmsshmemberships.security.kube-dc.com
+spec:
+  group: security.kube-dc.com
+  names:
+    kind: VMSSHMembership
+    listKind: VMSSHMembershipList
+    plural: vmsshmemberships
+    singular: vmsshmembership
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          VMSSHMembership is a platform-owned continuity and offboarding fence. It
+          lives in a protected platform namespace, outside tenant Project RBAC.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              VMSSHMembershipSpec is written exclusively by the membership authority.
+              Observation deadlines never extend past a known directory checkpoint.
+            properties:
+              active:
+                type: boolean
+              checkpoint:
+                maxLength: 255
+                minLength: 1
+                type: string
+              directProjectRoleID:
+                description: |-
+                  DirectProjectRoleID is the stamped Project role observed directly on
+                  this user. Empty means the verified user had no direct mapping. An
+                  absent field denotes a row without this observation.
+                maxLength: 128
+                type: string
+              generation:
+                pattern: ^[0-9a-f]{32}$
+                type: string
+              groupWitnesses:
+                description: |-
+                  GroupWitnesses records which explicitly joined groups supply each
+                  effective group. Older observations may have no qualified witnesses.
+                items:
+                  description: VMSSHGroupWitness binds an effective group to its continuous
+                    membership.
+                  properties:
+                    generation:
+                      pattern: ^[0-9a-f]{64}$
+                      type: string
+                    groupID:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    membershipIDs:
+                      items:
+                        type: string
+                      maxItems: 1024
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: set
+                  required:
+                  - generation
+                  - groupID
+                  - membershipIDs
+                  type: object
+                maxItems: 1024
+                type: array
+                x-kubernetes-list-map-keys:
+                - groupID
+                x-kubernetes-list-type: map
+              groups:
+                items:
+                  type: string
+                maxItems: 1024
+                type: array
+                x-kubernetes-list-type: set
+              identity:
+                description: |-
+                  VMSSHMembershipIdentity binds a directory subject to an Organization and,
+                  for a Project membership fence, one particular Project incarnation.
+                properties:
+                  issuer:
+                    maxLength: 1024
+                    minLength: 1
+                    type: string
+                  organizationUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  projectUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  subject:
+                    maxLength: 255
+                    minLength: 1
+                    type: string
+                required:
+                - issuer
+                - organizationUID
+                - subject
+                type: object
+                x-kubernetes-validations:
+                - message: SSH membership identity is immutable
+                  rule: self == oldSelf
+              observedActive:
+                description: |-
+                  ObservedActive is the directory's result at Checkpoint. Brokered
+                  mutations fence admission without advancing that history cursor.
+                type: boolean
+              observedAt:
+                format: date-time
+                type: string
+              registrationEpoch:
+                description: |-
+                  RegistrationEpoch survives a temporary suspension. A confirmed removal
+                  or a continuity gap retires the epoch for the Organization's keys.
+                pattern: ^[0-9a-f]{32}$
+                type: string
+              registrationEpochRevision:
+                format: int64
+                minimum: 1
+                type: integer
+              retiredRegistrationEpoch:
+                pattern: ^[0-9a-f]{32}$
+                type: string
+              retiredRegistrationThroughRevision:
+                description: |-
+                  RetiredRegistrationThroughRevision is the inclusive watermark for
+                  old registrations. A worker may use it after a restart or rejoin.
+                format: int64
+                minimum: 1
+                type: integer
+              revision:
+                format: int64
+                minimum: 1
+                type: integer
+              revocation:
+                description: |-
+                  VMSSHRevocation identifies the latest event that invalidated access. A
+                  newer fence supersedes all older authorization generations in this scope.
+                properties:
+                  acknowledged:
+                    items:
+                      description: VMSSHRevocationConsumer names the work performed
+                        after denial is durable.
+                      enum:
+                      - browserSessions
+                      - directSessions
+                      - keyRegistrations
+                      type: string
+                    maxItems: 3
+                    type: array
+                    x-kubernetes-list-type: set
+                  actor:
+                    maxLength: 255
+                    minLength: 1
+                    type: string
+                  id:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  phase:
+                    enum:
+                    - Pending
+                    - Committed
+                    - Aborted
+                    type: string
+                  reason:
+                    description: VMSSHRevocationReason identifies the authorization
+                      event behind a fence.
+                    enum:
+                    - organizationRemoved
+                    - organizationDisabled
+                    - projectRemoved
+                    - directoryGap
+                    - eligibilityChanged
+                    type: string
+                  startedAt:
+                    format: date-time
+                    type: string
+                required:
+                - actor
+                - id
+                - phase
+                - reason
+                - startedAt
+                type: object
+              sourceEpoch:
+                maxLength: 255
+                minLength: 1
+                type: string
+              verifiedUntil:
+                format: date-time
+                type: string
+            required:
+            - active
+            - generation
+            - identity
+            - revision
+            type: object
+            x-kubernetes-validations:
+            - message: membership revision cannot decrease
+              rule: self.revision >= oldSelf.revision
+            - message: a new generation requires an increased revision
+              rule: self.generation == oldSelf.generation || self.revision > oldSelf.revision
+            - message: a new revision requires a new generation
+              rule: self.revision == oldSelf.revision || self.generation != oldSelf.generation
+            - message: only Organization membership has a key registration epoch
+              rule: has(self.identity.projectUID) != has(self.registrationEpoch)
+            - message: the registration epoch and its revision are paired
+              rule: has(self.registrationEpoch) == has(self.registrationEpochRevision)
+            - message: the retired registration epoch and its threshold are paired
+              rule: has(self.retiredRegistrationEpoch) == has(self.retiredRegistrationThroughRevision)
+            - message: the registration revision belongs to a known membership revision
+              rule: '!has(self.registrationEpochRevision) || self.registrationEpochRevision
+                <= self.revision'
+            - message: retirement must precede the current registration epoch
+              rule: '!has(self.retiredRegistrationThroughRevision) || (has(self.registrationEpochRevision)
+                && self.retiredRegistrationThroughRevision < self.registrationEpochRevision)'
+            - message: the retired registration threshold cannot regress
+              rule: '!has(oldSelf.retiredRegistrationThroughRevision) || (has(self.retiredRegistrationThroughRevision)
+                && self.retiredRegistrationThroughRevision >= oldSelf.retiredRegistrationThroughRevision)'
+            - message: the registration epoch revision cannot regress
+              rule: '!has(oldSelf.registrationEpochRevision) || (has(self.registrationEpochRevision)
+                && self.registrationEpochRevision >= oldSelf.registrationEpochRevision)'
+            - message: active membership requires a verified observation
+              rule: '!self.active || (has(self.observedActive) && self.observedActive
+                && has(self.sourceEpoch) && has(self.checkpoint) && has(self.observedAt)
+                && has(self.verifiedUntil))'
+            - message: a pending revoke must deny membership
+              rule: '!has(self.revocation) || self.revocation.phase != ''Pending''
+                || !self.active'
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

@@ -1,0 +1,331 @@
+{{- $vmSSH := .Values.backend.vmSSH | default dict -}}
+{{- if and (hasKey $vmSSH "ephemeralCreatePullSecrets") (not (kindIs "map" $vmSSH.ephemeralCreatePullSecrets)) -}}
+{{- fail "backend.vmSSH.ephemeralCreatePullSecrets must map image aliases to Project Secret names" -}}
+{{- end -}}
+{{- if and $vmSSH.persistentCreateRoots (not (kindIs "slice" $vmSSH.persistentCreateRoots)) -}}
+{{- fail "backend.vmSSH.persistentCreateRoots requires a list of approved roots" -}}
+{{- end -}}
+{{- if or $vmSSH.ephemeralCreateImages (include "kube-dc.vmSSH.enrollmentOrigin" $) $vmSSH.ephemeralCreatePullSecrets $vmSSH.persistentCreateRoots -}}
+{{- if or (not (include "kube-dc.vmSSH.enabled" .)) (not $vmSSH.launcherAudience) (not $vmSSH.directorySecretName) (not .Values.manager.webhook.enabled) -}}
+{{- fail "VM SSH ephemeral creation requires the VM SSH backend, the verified directory, and launcher admission" -}}
+{{- end -}}
+{{- if not (regexMatch "^https://[^/?#@[:space:]]+/?$" ((include "kube-dc.vmSSH.enrollmentOrigin" $) | default "")) -}}
+{{- fail "backend.vmSSH.ephemeralCreateOrigin must be a fixed HTTPS origin" -}}
+{{- end -}}
+{{- if and $vmSSH.ephemeralCreateImages (not (kindIs "map" $vmSSH.ephemeralCreateImages)) -}}
+{{- fail "backend.vmSSH.ephemeralCreateImages must map aliases to OCI image digests" -}}
+{{- end -}}
+{{- range $name, $digest := $vmSSH.ephemeralCreateImages -}}
+{{- if or (gt (len $name) 80) (not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" $name)) -}}
+{{- fail "backend.vmSSH.ephemeralCreateImages has an invalid image alias" -}}
+{{- end -}}
+{{- if or (not (kindIs "string" $digest)) (gt (len (toString $digest)) 512) (not (regexMatch "^[a-zA-Z0-9][a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}$" (toString $digest))) -}}
+{{- fail "backend.vmSSH.ephemeralCreateImages requires digest-pinned OCI image references" -}}
+{{- end -}}
+{{- end -}}
+{{- range $alias, $name := $vmSSH.ephemeralCreatePullSecrets -}}
+{{- if not (hasKey ($vmSSH.ephemeralCreateImages | default dict) $alias) -}}
+{{- fail "backend.vmSSH.ephemeralCreatePullSecrets requires a corresponding ephemeralCreateImages alias" -}}
+{{- end -}}
+{{- if or (not (kindIs "string" $name)) (gt (len (toString $name)) 253) (not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" (toString $name))) -}}
+{{- fail "backend.vmSSH.ephemeralCreatePullSecrets requires an unqualified Project Secret name" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $activeRootAliases := dict -}}
+{{- range $root := $vmSSH.persistentCreateRoots -}}
+  {{- if and (hasKey $root "retained") (not (kindIs "bool" $root.retained)) -}}
+    {{- fail "backend.vmSSH.persistentCreateRoots retained must be a boolean" -}}
+  {{- end -}}
+  {{- $namespace := dig "qualification" "project" "snapshot" "namespace" "" $root -}}
+  {{- if and $namespace $root.image (not $root.retained) -}}
+    {{- $_ := set $activeRootAliases (printf "%s/%s" $namespace $root.image) true -}}
+  {{- end -}}
+{{- end -}}
+{{- $catalogMode := include "kube-dc.vmSSH.catalogMode" . -}}
+{{- $backend := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.backend.serviceAccountName" .) -}}
+{{- $manager := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.manager.serviceAccountName" .) -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-provision
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [security.kube-dc.com]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [vmsshprovisions, vmsshprovisions/status]
+  variables:
+    {{- with $vmSSH.qualificationCleanup }}
+    - name: receipts
+      expression: {{ .receipts | mustToJson | quote }}
+    - name: listedReceipt
+      expression: |-
+        oldObject != null && !has(request.subResource) &&
+        request.namespace == {{ .namespace | quote }} && namespaceObject != null &&
+        dyn(namespaceObject.metadata).uid == {{ .namespaceUID | quote }} &&
+        oldObject.metadata.name in variables.receipts &&
+        oldObject.metadata.uid == variables.receipts[oldObject.metadata.name].uid
+    - name: testReceipt
+      expression: |-
+        variables.listedReceipt &&
+        oldObject.spec.operationId == oldObject.metadata.name &&
+        oldObject.spec.namespaceUID == {{ .namespaceUID | quote }} &&
+        oldObject.spec.organizationUID == {{ .organizationUID | quote }} &&
+        oldObject.spec.projectUID == {{ .projectUID | quote }} &&
+        oldObject.spec.creator == {{ .creator | quote }} &&
+        oldObject.spec.vmName.matches('^vmssh-ui-[a-f0-9]{12}$') &&
+        has(oldObject.spec.rootAcceptance) && oldObject.spec.?rootDiskGiB.orValue(0) > 0 &&
+        has(oldObject.status) && oldObject.status.?phase.orValue('') == 'managed' &&
+        oldObject.status.?createAttempted.orValue(false) &&
+        oldObject.status.?rootAcceptanceBound.orValue(false) &&
+        !oldObject.status.?rootApprovalBlocked.orValue(false) &&
+        oldObject.status.?vmUID.orValue('') == variables.receipts[oldObject.metadata.name].vmUID
+    {{- end }}
+    - name: activeRootAliases
+      expression: {{ mustToJson $activeRootAliases | quote }}
+    - name: rootNamespacePins
+      expression: '{{ include "kube-dc.vmSSHRootNamespacePins" . }}'
+    - name: rootNamespace
+      expression: "request.namespace in variables.rootNamespacePins ? variables.rootNamespacePins[request.namespace] : {}"
+    - name: namespaceAnnotations
+      expression: "namespaceObject != null && has(namespaceObject.metadata.annotations) ? namespaceObject.metadata.annotations : {}"
+    # The Project image catalog marker (contract §7.1). It renders in every
+    # catalog mode; a namespace without it evaluates exactly as before.
+    - name: dynamic
+      expression: |-
+        namespaceObject != null && has(namespaceObject.metadata.labels) &&
+        'security.kube-dc.com/vm-ssh-root-catalog' in namespaceObject.metadata.labels &&
+        namespaceObject.metadata.labels['security.kube-dc.com/vm-ssh-root-catalog'] == 'dynamic'
+  validations:
+    - expression: |-
+        {{ if or $vmSSH.ephemeralCreateImages $vmSSH.persistentCreateRoots (ne $catalogMode "off") -}}
+        (request.operation == 'CREATE' && !has(request.subResource) &&
+          request.userInfo.username == {{ $backend | quote }}) ||
+        {{ end -}}
+        (request.operation == 'UPDATE' && has(request.subResource) &&
+          request.subResource == 'status' && request.userInfo.username == {{ $manager | quote }}) ||
+        {{ if $vmSSH.qualificationCleanup -}}
+        (request.operation == 'DELETE' && request.userInfo.username == {{ $manager | quote }} &&
+          variables.testReceipt && !has(oldObject.metadata.deletionTimestamp) &&
+          oldObject.metadata.?ownerReferences.orValue([]).size() == 0 &&
+          oldObject.metadata.?finalizers.orValue([]).size() == 0 &&
+          has(request.options) && request.options != null &&
+          request.options.?propagationPolicy.orValue('') == 'Orphan' &&
+          request.options.?preconditions.?uid.orValue('') == oldObject.metadata.uid &&
+          request.options.?preconditions.?resourceVersion.orValue('') == oldObject.metadata.resourceVersion) ||
+        (request.operation == 'UPDATE' && request.userInfo.username in [{{ include "kube-dc.vmSSH.gcIdentities" . }}] &&
+          variables.listedReceipt && has(oldObject.metadata.deletionTimestamp) &&
+          oldObject.metadata.finalizers == ['orphan'] && object.metadata.?finalizers.orValue([]).size() == 0 &&
+          object.spec == oldObject.spec &&
+          object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
+          object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+          object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([])) ||
+        {{ end -}}
+        (request.operation == 'DELETE' && request.userInfo.username in {{ include "kube-dc.vmSSH.teardownIdentities" . }})
+      reason: Forbidden
+      message: VM SSH creation requests are writable only by their platform owners.
+    - expression: |-
+        request.operation != 'CREATE' || !has(object.spec.rootDiskGiB) ||
+        (variables.dynamic ? has(object.spec.rootAcceptance) :
+          (!has(object.spec.rootAcceptance) && (request.namespace + '/' + object.spec.image) in variables.activeRootAliases))
+      reason: Forbidden
+      message: A new persistent VM SSH request requires an active image in its Project.
+    # The CEL namespace metadata type declares UID, but the JSON value uses uid.
+    - expression: |-
+        request.operation == 'DELETE' ||
+        (object.metadata.name == object.spec.operationId &&
+          request.namespace == object.spec.organization + '-' + object.spec.project &&
+          namespaceObject != null && !has(namespaceObject.metadata.deletionTimestamp) &&
+          ('kube-dc.com/created-for-project-uid' in variables.namespaceAnnotations ?
+            variables.namespaceAnnotations['kube-dc.com/created-for-project-uid'] == object.spec.projectUID :
+            (has(namespaceObject.metadata.labels) && 'kube-dc.com/project' in namespaceObject.metadata.labels &&
+              'kube-dc.com/project' in variables.namespaceAnnotations &&
+              variables.namespaceAnnotations['kube-dc.com/project'] == object.spec.organization + '/' + object.spec.project &&
+              'security.kube-dc.com/vm-ssh-project-namespace' in variables.namespaceAnnotations &&
+              variables.namespaceAnnotations['security.kube-dc.com/vm-ssh-project-namespace'] ==
+                object.spec.projectUID + '/' + object.spec.namespaceUID &&
+              dyn(namespaceObject.metadata).uid == object.spec.namespaceUID &&
+              (('namespaceUID' in variables.rootNamespace &&
+                variables.rootNamespace.namespaceUID == object.spec.namespaceUID &&
+                variables.rootNamespace.projectUID == object.spec.projectUID &&
+                variables.rootNamespace.organization == object.spec.organization &&
+                variables.rootNamespace.project == object.spec.project) ||
+               (has(object.spec.rootDiskGiB) && has(object.spec.rootAcceptance) &&
+                (variables.dynamic || request.operation == 'UPDATE'))))))
+      reason: Forbidden
+      message: VM SSH creation requests must match the namespace's Project UID.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-provision
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-provision
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-legacy-namespace-attestation
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  # Namespace updates on status and finalize can also carry annotations.
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces, namespaces/status, namespaces/finalize]
+  variables:
+    - name: manager
+      expression: |-
+        request.userInfo.username == {{ $manager | quote }} &&
+        has(request.userInfo.uid) && request.userInfo.uid != '' &&
+        has(request.userInfo.groups) && 'system:serviceaccounts' in request.userInfo.groups &&
+        {{ printf "system:serviceaccounts:%s" .Release.Namespace | quote }} in request.userInfo.groups
+    - name: key
+      expression: "'security.kube-dc.com/vm-ssh-project-namespace'"
+    - name: previous
+      expression: "oldObject != null && has(oldObject.metadata.annotations) && variables.key in oldObject.metadata.annotations ? oldObject.metadata.annotations[variables.key] : null"
+    - name: requested
+      expression: "has(object.metadata.annotations) && variables.key in object.metadata.annotations ? object.metadata.annotations[variables.key] : null"
+    - name: stamp
+      expression: "'kube-dc.com/created-for-project-uid'"
+    - name: oldStamp
+      expression: "oldObject != null && has(oldObject.metadata.annotations) && variables.stamp in oldObject.metadata.annotations ? oldObject.metadata.annotations[variables.stamp] : null"
+    - name: newStamp
+      expression: "has(object.metadata.annotations) && variables.stamp in object.metadata.annotations ? object.metadata.annotations[variables.stamp] : null"
+    - name: rootNamespacePins
+      expression: '{{ include "kube-dc.vmSSHRootNamespacePins" . }}'
+    - name: rootNamespace
+      expression: "object.metadata.name in variables.rootNamespacePins ? variables.rootNamespacePins[object.metadata.name] : {}"
+{{- $organizationScope := include "kube-dc.vmSSH.organizationScope" . }}
+{{- if ne (include "kube-dc.vmSSH.catalogMode" .) "off" }}
+    # With the Project image catalog on, the manager attests the legacy Project
+    # namespace of an Organization in scope without a static pin (kube-dc
+    # #654): first time only, an unstamped Active namespace whose Project
+    # annotation names it and no static pin names, and a value that ends in
+    # this namespace's own UID. The manager checks the Project UID against the
+    # Project's own namespace records before it writes (projectNamespaceMatches)
+    # and skips opted-out Organizations. In all mode any Organization's
+    # namespace qualifies. Mode off renders this policy exactly as before.
+{{- if ne $organizationScope "all" }}
+    - name: catalogPilots
+      expression: '{{ $organizationScope }}'
+{{- end }}
+    - name: projectRef
+      expression: "has(object.metadata.annotations) && 'kube-dc.com/project' in object.metadata.annotations ? object.metadata.annotations['kube-dc.com/project'] : ''"
+{{- end }}
+{{- if and (include "kube-dc.vmSSH.enabled" .) $vmSSH.adoptionProjects }}
+    - name: adoptionProjectRealms
+      expression: '{{ $realms := dict }}{{ range $project := $vmSSH.adoptionProjects }}{{ $_ := set $realms $project.projectUID $project.organization }}{{ end }}{{ $realms | toJson }}'
+    - name: adoptionRef
+      expression: "has(object.metadata.annotations) && 'kube-dc.com/project' in object.metadata.annotations ? object.metadata.annotations['kube-dc.com/project'].split('/') : []"
+{{- end }}
+  validations:
+    - expression: |-
+        variables.requested == variables.previous ||
+{{- if and (include "kube-dc.vmSSH.enabled" .) $vmSSH.adoptionProjects }}
+        (request.operation == 'UPDATE' && !has(request.subResource) && variables.manager &&
+          variables.previous == null && variables.requested != null && variables.oldStamp == null && variables.newStamp == null &&
+          !(object.metadata.name in variables.rootNamespacePins) && !has(object.metadata.deletionTimestamp) && object.status.phase == 'Active' &&
+          has(object.metadata.labels) && 'kube-dc.com/project' in object.metadata.labels &&
+          size(variables.adoptionRef) == 2 && object.metadata.name == variables.adoptionRef[0] + '-' + variables.adoptionRef[1] &&
+          size(variables.requested.split('/')) == 2 && variables.requested.split('/')[1] == object.metadata.uid &&
+          variables.requested.split('/')[0] in variables.adoptionProjectRealms &&
+          variables.adoptionProjectRealms[variables.requested.split('/')[0]] == variables.adoptionRef[0]) ||
+{{- end }}
+{{- if ne (include "kube-dc.vmSSH.catalogMode" .) "off" }}
+        (request.operation == 'UPDATE' && !has(request.subResource) && variables.manager &&
+          variables.previous == null && variables.requested != null &&
+          !(object.metadata.name in variables.rootNamespacePins) &&
+          !has(object.metadata.deletionTimestamp) && object.status.phase == 'Active' &&
+          !('kube-dc.com/created-for-project-uid' in object.metadata.annotations) &&
+          has(object.metadata.labels) && 'kube-dc.com/project' in object.metadata.labels &&
+          size(variables.projectRef.split('/')) == 2 &&{{ if ne $organizationScope "all" }} variables.projectRef.split('/')[0] in variables.catalogPilots &&{{ end }}
+          object.metadata.name == variables.projectRef.split('/')[0] + '-' + variables.projectRef.split('/')[1] &&
+          variables.requested.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[^/]+$') &&
+          variables.requested.endsWith('/' + object.metadata.uid)) ||
+{{- end }}
+        (request.operation == 'UPDATE' && !has(request.subResource) && variables.manager &&
+          (variables.requested == null ||
+            ('namespaceUID' in variables.rootNamespace &&
+              object.metadata.uid == variables.rootNamespace.namespaceUID &&
+              !has(object.metadata.deletionTimestamp) &&
+              object.status.phase == 'Active' &&
+              !('kube-dc.com/created-for-project-uid' in object.metadata.annotations) &&
+              has(object.metadata.labels) && 'kube-dc.com/project' in object.metadata.labels &&
+              'kube-dc.com/project' in object.metadata.annotations &&
+              object.metadata.annotations['kube-dc.com/project'] == variables.rootNamespace.organization + '/' + variables.rootNamespace.project &&
+              variables.requested == variables.rootNamespace.projectUID + '/' + variables.rootNamespace.namespaceUID)))
+      reason: Forbidden
+      message: Only the VM SSH manager can attest an existing catalog-pinned legacy Project namespace.
+    - expression: |-
+        variables.newStamp == variables.oldStamp ||
+        (request.operation == 'CREATE' && variables.manager && variables.newStamp != '')
+      reason: Forbidden
+      message: Only the platform manager can set the Project namespace creation stamp when it creates a namespace.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-legacy-namespace-attestation
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-legacy-namespace-attestation
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-provision-identity
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [kubevirt.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [virtualmachines]
+  variables:
+    - name: key
+      expression: "'kube-dc.com/ssh-enrollment-request-uid'"
+    - name: previous
+      expression: |-
+        oldObject != null && has(oldObject.metadata.annotations) && variables.key in oldObject.metadata.annotations ?
+        oldObject.metadata.annotations[variables.key] : ''
+    - name: requested
+      expression: |-
+        has(object.metadata.annotations) && variables.key in object.metadata.annotations ?
+        object.metadata.annotations[variables.key] : ''
+  validations:
+    - expression: |-
+        variables.previous == variables.requested ||
+        (request.operation == 'CREATE' && request.userInfo.username == {{ $manager | quote }} &&
+          variables.requested.matches('^[a-zA-Z0-9_-]{1,128}$') &&
+          'kube-dc.com/ssh-enrollment-hold' in object.metadata.annotations &&
+          object.metadata.annotations['kube-dc.com/ssh-enrollment-hold'] == 'true')
+      reason: Forbidden
+      message: A managed VM SSH creation request identity is immutable.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-provision-identity
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-provision-identity
+  validationActions: [Deny]

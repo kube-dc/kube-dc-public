@@ -1,0 +1,32 @@
+{{- if include "kube-dc.vpn.enabled" . }}
+{{- include "kube-dc.vpn.validate" . }}
+# Gateway pods and peer sets of VPN access (docs/prd/vpn-access-implementation.md
+# section 5). Tenants hold no rights here.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.vpn.namespace | quote }}
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    network.kube-dc.com/vpn-platform: "true"
+    # The gateway adds NET_ADMIN (WireGuard, routes, nftables) and, with the
+    # OpenVPN engine, MKNOD for its tunnel device. Neither is allowed by the
+    # baseline profile. The pod is not privileged and is confined to this
+    # namespace.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
+---
+# A gateway reads the Services of each attached Project: the manager binds
+# this role to the gateway's ServiceAccount in the Project namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kube-dc:vpn-gateway-services
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch"]
+{{- end }}

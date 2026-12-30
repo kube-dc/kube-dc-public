@@ -41,15 +41,31 @@ spec:
             description: OrganizationSpec defines the desired state of Organization.
             properties:
               description:
-                description: Description is a brief description of the organization
+                description: |-
+                  Description is a brief description of the organization, in any script.
+                  Tabs and line breaks are allowed; control characters are not.
                 maxLength: 128
-                pattern: ^[a-zA-Z0-9\s.,\-']+$
+                pattern: ^[\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}\t\n\r]+$
                 type: string
               email:
                 description: Email is a organization contact email address
                 maxLength: 256
                 minLength: 5
                 type: string
+              exposure:
+                description: |-
+                  Exposure holds limits on published hostnames. Setting, changing or
+                  clearing it requires the custom "allocate" verb.
+                properties:
+                  customHostnameLimit:
+                    description: |-
+                      CustomHostnameLimit caps the organization's custom hostnames (technical
+                      names do not count). Unset means the installation default.
+                    format: int32
+                    maximum: 10000
+                    minimum: 0
+                    type: integer
+                type: object
               externalCommerce:
                 description: |-
                   ExternalCommerce, when present, means the organization buys its capacity
@@ -442,6 +458,23 @@ spec:
                   cpu:
                     description: CPU usage across all project namespaces (requests.cpu
                       from HRQ)
+                    properties:
+                      hard:
+                        description: Hard is the maximum allowed amount from the active
+                          quota
+                        type: string
+                      used:
+                        description: Used is the currently consumed amount (e.g. "2500m",
+                          "7Gi", "3")
+                        type: string
+                    required:
+                    - hard
+                    - used
+                    type: object
+                  customHostnames:
+                    description: |-
+                      CustomHostnames is the custom hostname count and limit; used is empty
+                      until hostname claims are authoritative.
                     properties:
                       hard:
                         description: Hard is the maximum allowed amount from the active

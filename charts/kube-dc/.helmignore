@@ -28,3 +28,10 @@
 # managed), which breaks fresh installs. Leading slash anchors to the chart root so
 # this does NOT also exclude templates/crds/.
 /crds/
+# The CRDs are delivered outside the Helm release (docs/prd/crd-delivery.md):
+# the release publishes templates/crds/ as the kube-dc-crds OCI artifact and the
+# fleet's kube-dc-crds Kustomization applies it, so the release record (capped
+# at 1 MiB) no longer carries them. The files stay here, as the artifact's
+# source; every CRD keeps helm.sh/resource-policy: keep, so Helm leaves them in
+# place when it stops shipping them.
+templates/crds/

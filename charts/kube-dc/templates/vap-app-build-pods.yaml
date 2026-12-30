@@ -1,0 +1,75 @@
+# The Application API controller's build pods (docs/prd/application-crd.md,
+# section 5.11): label apps.kube-dc.com/build, controller-owned by an
+# ApplicationBuild. The controller trusts those pods' record (its labels and
+# annotations under apps.kube-dc.com/, its owner references), so only its own
+# account may create such a pod, change that record, add ephemeral containers
+# or resize one; without apps.enabled nobody may. Every other writer may update
+# the pod while the record stays exactly as it was; the garbage collector may
+# also remove an owner reference, never add one. A pod referring to an
+# ApplicationBuild at all is matched, labelled or not.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: kube-dc-app-controller-build-pods
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/status", "pods/ephemeralcontainers", "pods/resize"]
+  matchConditions:
+    - name: app-controller-build-pod
+      expression: |-
+        [object, oldObject].exists(o, o != null && (
+          'apps.kube-dc.com/build' in o.metadata.?labels.orValue({}) ||
+          o.metadata.?ownerReferences.orValue([]).exists(r, r.kind == 'ApplicationBuild' && r.apiVersion.startsWith('apps.kube-dc.com/'))))
+  variables:
+    - name: controller
+      expression: |-
+{{- if .Values.apps.enabled }}
+        request.userInfo.username == '{{ include "kube-dc.apps.username" . }}'
+{{- else }}
+        false
+{{- end }}
+    - name: labels
+      expression: object.metadata.?labels.orValue({})
+    - name: oldLabels
+      expression: 'oldObject != null ? oldObject.metadata.?labels.orValue({}) : {}'
+    - name: annotations
+      expression: object.metadata.?annotations.orValue({})
+    - name: oldAnnotations
+      expression: 'oldObject != null ? oldObject.metadata.?annotations.orValue({}) : {}'
+    - name: owners
+      expression: object.metadata.?ownerReferences.orValue([])
+    - name: oldOwners
+      expression: 'oldObject != null ? oldObject.metadata.?ownerReferences.orValue([]) : []'
+    - name: garbageCollector
+      expression: |-
+        request.userInfo.username in ['system:serviceaccount:kube-system:generic-garbage-collector', 'system:kube-controller-manager']
+    - name: ownersKept
+      expression: |-
+        variables.owners == variables.oldOwners ||
+        (variables.garbageCollector && variables.owners.all(o, o in variables.oldOwners))
+    - name: recordUnchanged
+      expression: |-
+        oldObject != null &&
+        variables.labels.filter(k, k.startsWith('apps.kube-dc.com/')).all(k, k in variables.oldLabels && variables.oldLabels[k] == variables.labels[k]) &&
+        variables.oldLabels.filter(k, k.startsWith('apps.kube-dc.com/')).all(k, k in variables.labels) &&
+        variables.annotations.filter(k, k.startsWith('apps.kube-dc.com/')).all(k, k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.annotations[k]) &&
+        variables.oldAnnotations.filter(k, k.startsWith('apps.kube-dc.com/')).all(k, k in variables.annotations) &&
+        variables.ownersKept
+  validations:
+    - expression: |-
+        variables.controller ||
+        (request.operation == 'UPDATE' && request.?subResource.orValue('') in ['', 'status'] && variables.recordUnchanged)
+      message: Application build pods (apps.kube-dc.com/build, owned by an ApplicationBuild) are created by the Kube-DC app controller, and only it may change their apps.kube-dc.com/ labels and annotations or owner.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: kube-dc-app-controller-build-pods
+spec:
+  policyName: kube-dc-app-controller-build-pods
+  validationActions: [Deny]

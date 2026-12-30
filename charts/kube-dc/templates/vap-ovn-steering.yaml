@@ -197,6 +197,9 @@ spec:
         variables.annotations.filter(k,
           (variables.steering.exists(f, k == 'ovn.kubernetes.io/' + f || k == 'default.' + request.namespace + '.ovn.kubernetes.io/' + f) ||
            k == 'hooks.kubevirt.io/hookSidecars') &&
+{{- if and .Values.ovnSteeringGuard.projectVMStaticIPv4 .Values.manager.webhook.enabled }}
+          !(request.kind.kind == 'VirtualMachine' && k == 'default.' + request.namespace + '.ovn.kubernetes.io/ip_address') &&
+{{- end }}
           !(k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.annotations[k]))
   validations:
     - expression: |-

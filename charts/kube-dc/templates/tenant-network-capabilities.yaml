@@ -1,0 +1,91 @@
+{{- $all := .Values.tenantWorkloadSecurity.allProjects -}}
+{{- if not (kindIs "bool" $all) }}{{ fail "tenantWorkloadSecurity.allProjects requires a boolean" }}{{ end -}}
+{{- /* Apply to the admitted pod even for controllers that have their own
+template schemas. Do not exempt a user-selected image, label or account. */ -}}
+{{- $projects := .Values.tenantWorkloadSecurity.networkProjects -}}
+{{- if not (kindIs "slice" $projects) }}{{ fail "networkProjects must be an array" }}{{ end -}}
+{{- $seen := dict -}}
+{{- range $n := $projects -}}
+{{- if or (not (kindIs "string" $n)) (gt (len $n) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $n)) (hasKey $seen $n) }}{{ fail "networkProjects needs distinct exact project namespaces" }}{{ end -}}
+{{- $_ := set $seen $n true -}}
+{{- end -}}
+{{- if and $all $projects }}{{ fail "allProjects and named projects are mutually exclusive" }}{{ end }}
+{{- if or $projects $all }}
+{{- range $kind := list "pod" "workload" "cronjob" }}
+{{- $name := printf "kube-dc-tenant-%s-network-caps" $kind }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+{{- if eq $kind "pod" }}
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods/ephemeralcontainers"]
+{{- else if eq $kind "workload" }}
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["replicationcontrollers"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs"]
+{{- else }}
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["cronjobs"]
+{{- end }}
+{{- if ne $kind "pod" }}
+{{ include "kube-dc.legacyWorkloadMaintenance" $ | indent 2 }}
+{{- end }}
+  variables:
+    - name: podSpec
+      expression: {{ if eq $kind "pod" }}object.spec{{ else if eq $kind "cronjob" }}object.spec.jobTemplate.spec.template.spec{{ else }}object.spec.template.spec{{ end }}
+{{- if eq $kind "pod" }}
+{{- include "kube-dc.tenantContainers" . }}
+{{- else }}
+{{- include "kube-dc.podBaseline.containers" . }}
+{{- end }}
+  validations:
+    - expression: |-
+        variables.containers.all(c,
+          c.?securityContext.capabilities.add.orValue([]).all(cap,
+            !(cap in ['NET_ADMIN','NET_RAW','ALL'])) &&
+          c.?securityContext.capabilities.drop.orValue([]).exists(cap,
+            cap in ['ALL','NET_RAW']))
+      message: "Drop ALL or NET_RAW. Project containers may not add NET_RAW or NET_ADMIN."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny, Audit]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kube-dc.com/project: ""
+{{- if not $all }}
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: {{ toJson $projects }}
+{{- end }}
+{{- end }}
+{{- end }}

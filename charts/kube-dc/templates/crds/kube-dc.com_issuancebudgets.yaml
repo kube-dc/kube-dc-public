@@ -1,0 +1,136 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: issuancebudgets.kube-dc.com
+spec:
+  group: kube-dc.com
+  names:
+    kind: IssuanceBudget
+    listKind: IssuanceBudgetList
+    plural: issuancebudgets
+    singular: issuancebudget
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.issuerRef.name
+      name: Issuer
+      type: string
+    - jsonPath: .spec.orders
+      name: Orders
+      type: integer
+    - jsonPath: .spec.window
+      name: Window
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          IssuanceBudget is a cert-manager signer (issuerRef group kube-dc.com,
+          kind IssuanceBudget) that the manager runs in front of one ACME
+          ClusterIssuer: every CertificateRequest of a tenant exposure Certificate
+          becomes an order on the ACME account only when the budget has room. Its
+          accounting is a ConfigMap per ClusterIssuer in the manager's namespace.
+          Cluster-scoped; tenants cannot read or write it.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: IssuanceBudgetSpec are the limits of one installation ACME
+              account.
+            properties:
+              failedOrdersPerHostname:
+                default: 3
+                description: |-
+                  FailedOrdersPerHostname is the number of orders in 24 hours for one
+                  name set without a success since.
+                format: int32
+                maximum: 1000
+                minimum: 1
+                type: integer
+              issuerRef:
+                description: IssuerRef is the ACME issuer whose orders this budget
+                  counts.
+                properties:
+                  kind:
+                    default: ClusterIssuer
+                    description: |-
+                      Kind of the issuer. Only ClusterIssuer: a budget counts one
+                      installation ACME account, which namespaced Issuers do not share.
+                    enum:
+                    - ClusterIssuer
+                    type: string
+                  name:
+                    description: Name of the ClusterIssuer.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: issuerRef is immutable
+                  rule: self == oldSelf
+              orders:
+                description: |-
+                  Orders is the number of new orders allowed in any Window, at most 1000
+                  (Let's Encrypt allows 300 per account in 3 hours).
+                format: int32
+                maximum: 1000
+                minimum: 1
+                type: integer
+              ordersPerOrganization:
+                description: |-
+                  OrdersPerOrganization is the share of Orders one organization may
+                  take in a Window. Default: half of Orders, at least 1.
+                format: int32
+                minimum: 1
+                type: integer
+              renewalMargin:
+                default: 240h
+                description: |-
+                  RenewalMargin: a renewal whose served certificate expires within it
+                  is granted at once, outside every limit. From 24h to 2160h.
+                type: string
+                x-kubernetes-validations:
+                - message: renewalMargin is from 24h to 2160h
+                  rule: duration(self) >= duration('24h') && duration(self) <= duration('2160h')
+              window:
+                default: 3h
+                description: Window is the sliding window Orders applies to, from
+                  1m to 24h.
+                type: string
+                x-kubernetes-validations:
+                - message: window is from 1m to 24h
+                  rule: duration(self) >= duration('1m') && duration(self) <= duration('24h')
+            required:
+            - issuerRef
+            - orders
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}

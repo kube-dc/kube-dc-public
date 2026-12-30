@@ -43,9 +43,10 @@ still holds `*` on `*` over the platform's engine.
 # ServiceAccount named after its Cluster, in the project namespace, and the
 # instance manager writes the Cluster's and its Backups' status with it. That
 # last exemption is keyed on the object's `cnpg.io/cluster` label matching the
-# requester's ServiceAccount name and is limited to CNPG's own API group,
-# which is all its Role grants; a project identity may not impersonate it
-# (the project roles carry no impersonate verb).
+# requester's ServiceAccount name and is limited to CNPG's own API group and,
+# from CNPG 1.30, the spec of the Cluster's own primary Lease; a project
+# identity may not impersonate it (the project roles carry no impersonate
+# verb).
 #
 # Closed residuals (each has its own gate):
 #   - a token for the per-instance ServiceAccount: the manager's
@@ -212,6 +213,13 @@ spec:
         object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
         object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]) &&
         object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([])
+    # CloudNativePG 1.30: each instance manager holds the Lease named after
+    # its Cluster before PostgreSQL starts, and renews it every few seconds.
+    # The Lease carries the Cluster's marker; its account may change only the
+    # spec of that one Lease and, from 1.31, its cnpg.io/position annotation.
+    - name: cnpgPrimaryLease
+      expression: |-
+        {{- include "kube-dc.cnpgPrimaryLease.instanceUpdateCEL" $ | nindent 8 }}
   validations:
     - expression: "!request.userInfo.username.startsWith('system:serviceaccount:cert-manager:') || variables.certManagerOwn"
       message: "cert-manager may write only the Secrets it issued (carrying its provenance), without touching the platform's labels; this platform-managed object is not one"
@@ -244,7 +252,7 @@ spec:
     # clusters/status from this policy (matchConstraints.excludeResourceRules)
     # and the webhook became the sole judge.
     - expression: |-
-        variables.mysqlRouterTLSRefresh || variables.gatewayRouteStatus || (request.userInfo.username.startsWith('system:serviceaccount:cert-manager:') && variables.certManagerOwn) || (request.userInfo.username.startsWith('system:serviceaccount:rook-ceph:') && variables.rookOwn) || (request.operation != 'CREATE' && 'cnpg.io/cluster' in variables.oldLabels && request.userInfo.username ==
+        variables.mysqlRouterTLSRefresh || variables.gatewayRouteStatus || variables.cnpgPrimaryLease || (request.userInfo.username.startsWith('system:serviceaccount:cert-manager:') && variables.certManagerOwn) || (request.userInfo.username.startsWith('system:serviceaccount:rook-ceph:') && variables.rookOwn) || (request.operation != 'CREATE' && 'cnpg.io/cluster' in variables.oldLabels && request.userInfo.username ==
           'system:serviceaccount:' + request.namespace + ':' + variables.oldLabels['cnpg.io/cluster'] &&
         request.resource.group == 'postgresql.cnpg.io' && (request.operation == 'DELETE' ||
           ('cnpg.io/cluster' in variables.newLabels &&

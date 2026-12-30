@@ -41,6 +41,45 @@ spec:
   variables:
     - name: annotations
       expression: "object.metadata.?annotations.orValue({})"
+    - name: oldServiceAnnotations
+      expression: "request.operation == 'UPDATE' && request.resource.group == '' ? oldObject.metadata.?annotations.orValue({}) : {}"
+    - name: activeService
+      expression: "request.resource.group == '' && !has(object.metadata.deletionTimestamp)"
+    - name: routeHostname
+      expression: "variables.annotations[?'service.nlb.kube-dc.com/route-hostname'].orValue('').lowerAscii()"
+    - name: oldRouteHostname
+      expression: "variables.oldServiceAnnotations[?'service.nlb.kube-dc.com/route-hostname'].orValue('').lowerAscii()"
+    - name: exposed
+      expression: "variables.annotations[?'service.nlb.kube-dc.com/expose-route'].orValue('') != ''"
+    # A dormant exposure must pass validation when the Service becomes routable.
+    - name: routableTypes
+      expression: "['ClusterIP', 'LoadBalancer']"
+    - name: exposedBefore
+      expression: |-
+        variables.oldServiceAnnotations[?'service.nlb.kube-dc.com/expose-route'].orValue('') != '' &&
+        (dyn(oldObject.spec).?type.orValue('') in variables.routableTypes ||
+         !(dyn(object.spec).?type.orValue('') in variables.routableTypes))
+    {{- /*
+    A Service without route-hostname is published (and claimed) under its
+    generated name <service>-<namespace>.<base domain>, so the reserved
+    prefix is judged on that name, not on the Service name alone: Service
+    "kdc" in namespace "managed-x" would otherwise generate
+    kdc-managed-x.<base domain>. It is judged only when a Service starts to
+    use its generated name (for instance, a Service with expose-route becomes
+    routable or drops route-hostname), so a Service that already used it can
+    still be updated or removed.
+    */}}
+    - name: generatesName
+      expression: |-
+        variables.activeService &&
+        variables.exposed && variables.routeHostname == ''
+    - name: generatedName
+      expression: "request.resource.group == '' ? object.metadata.name + '-' + request.namespace : ''"
+    - name: generatedBefore
+      expression: |-
+        variables.exposedBefore && variables.oldRouteHostname == '' &&
+        variables.annotations[?'service.nlb.kube-dc.com/route-domain'] ==
+          variables.oldServiceAnnotations[?'service.nlb.kube-dc.com/route-domain']
   validations:
     - expression: >-
         request.resource.group != 'gateway.networking.k8s.io' ||
@@ -48,12 +87,15 @@ spec:
       message: "kdc-managed- hostnames are reserved for UID-bound managed-service routes"
       reason: Forbidden
     - expression: |-
-        request.resource.group != '' || ((!('service.nlb.kube-dc.com/route-hostname' in variables.annotations) ||
-          !variables.annotations['service.nlb.kube-dc.com/route-hostname'].matches('(?i)^kdc-managed-')) &&
-         (!('service.nlb.kube-dc.com/expose-route' in variables.annotations) ||
-          variables.annotations['service.nlb.kube-dc.com/expose-route'] == '' ||
-          !object.metadata.name.startsWith('kdc-managed-')))
+        !variables.activeService ||
+        ((!variables.routeHostname.matches('(?i)^kdc-managed-') ||
+          (variables.routeHostname == variables.oldRouteHostname && (!variables.exposed || variables.exposedBefore))) &&
+         (!object.metadata.name.startsWith('kdc-managed-') || !variables.exposed || variables.exposedBefore))
       message: "Service-generated routes cannot claim the reserved managed-service hostname prefix"
+      reason: Forbidden
+    - expression: |-
+        !variables.generatesName || variables.generatedBefore || !variables.generatedName.startsWith('kdc-managed-')
+      message: "The generated hostname <service>-<namespace> of this Service starts with the reserved managed-service prefix kdc-managed-: set route-hostname or rename the Service"
       reason: Forbidden
     - expression: |-
         request.resource.group != 'networking.k8s.io' || (dyn(object.spec).?rules.orValue([]).all(r, !r.?host.orValue('').matches('(?i)^kdc-managed-')) &&

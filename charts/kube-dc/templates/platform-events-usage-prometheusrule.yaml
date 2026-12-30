@@ -1,0 +1,77 @@
+{{- if and .Values.platformEvents.enabled .Values.platformEvents.usageAlerts.enabled }}
+# Actual-usage signals for the platform event feed (docs/prd/platform-events.md):
+# a container that is CPU-throttled, or near its memory limit, for a sustained
+# period. The backend's event recorder maps the firing alerts in project
+# namespaces to WorkloadCpuThrottled / WorkloadMemoryNearLimit events
+# (ui/backend/services/platformEvents/conditions.js), so a provider can
+# recommend a better size. Reserved-capacity quota events stay separate.
+#
+# severity "info": these are tenant sizing hints, not platform incidents, so
+# no Alertmanager route that pages on warning/critical picks them up. The
+# event itself is reported as a warning.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kube-dc-platform-events-usage
+  namespace: {{ .Release.Namespace }}
+  labels:
+    release: {{ .Values.platformComponentAlerts.prometheusReleaseLabel | default "monitoring" }}
+spec:
+  groups:
+    - name: kube-dc.platform-events-usage
+      rules:
+        - alert: KubeDCContainerCPUThrottled
+          # Throttled in more than cpuThrottledRatio of its CFS periods AND using
+          # more than cpuUsageRatio of its CPU limit. Throttling alone is not a
+          # sizing signal: bursty sidecars are throttled at 40-50% while using a
+          # few percent of their limit, which is why the fleet disabled upstream
+          # CPUThrottlingHigh (prom-operator values, 2026-06-23).
+          expr: |
+            (
+              sum by (namespace, pod, container) (
+                increase(container_cpu_cfs_throttled_periods_total{container!="", container!="POD"}[5m])
+              )
+              /
+              sum by (namespace, pod, container) (
+                increase(container_cpu_cfs_periods_total{container!="", container!="POD"}[5m])
+              )
+              > {{ .Values.platformEvents.usageAlerts.cpuThrottledRatio }}
+            )
+            and on (namespace, pod, container)
+            (
+              sum by (namespace, pod, container) (
+                rate(container_cpu_usage_seconds_total{container!="", container!="POD"}[5m])
+              )
+              /
+              max by (namespace, pod, container) (
+                kube_pod_container_resource_limits{resource="cpu", job="kube-state-metrics"} > 0
+              )
+              > {{ .Values.platformEvents.usageAlerts.cpuUsageRatio }}
+            )
+          for: {{ .Values.platformEvents.usageAlerts.for }}
+          # A scrape gap or a value hovering at the threshold must not turn into
+          # a "back to normal" event and a new one 15 minutes later.
+          keep_firing_for: {{ .Values.platformEvents.usageAlerts.keepFiringFor }}
+          labels:
+            severity: info
+            kube_dc_event: "true"
+          annotations:
+            summary: 'Container {{`{{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }}`}} is CPU-throttled while using most of its CPU limit'
+        - alert: KubeDCContainerMemoryNearLimit
+          expr: |
+            max by (namespace, pod, container) (
+              container_memory_working_set_bytes{container!="", container!="POD"}
+            )
+            /
+            max by (namespace, pod, container) (
+              kube_pod_container_resource_limits{resource="memory", job="kube-state-metrics"} > 0
+            )
+            > {{ .Values.platformEvents.usageAlerts.memoryLimitRatio }}
+          for: {{ .Values.platformEvents.usageAlerts.for }}
+          keep_firing_for: {{ .Values.platformEvents.usageAlerts.keepFiringFor }}
+          labels:
+            severity: info
+            kube_dc_event: "true"
+          annotations:
+            summary: 'Container {{`{{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }}`}} uses {{`{{ $value | humanizePercentage }}`}} of its memory limit'
+{{- end }}

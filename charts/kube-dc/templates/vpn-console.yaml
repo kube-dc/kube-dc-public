@@ -1,0 +1,127 @@
+{{- $mode := include "kube-dc.vpn.privateConsole" . -}}
+{{- if ne $mode "disabled" -}}
+{{- if not (include "kube-dc.vpn.enabled" .) }}{{ fail "vpn.privateConsole requires VPN" }}{{ end -}}
+{{- $hosts := splitList "," (include "kube-dc.vpn.consoleHosts" .) -}}
+{{- $console := dict "name" "console" "host" (index $hosts 0)
+    "namespace" .Release.Namespace "secret" "kube-dc-frontend-tls"
+    "service" (include "kube-dc.frontend.fullname" .) "port" .Values.frontend.service.port
+    "paths" (list "/") -}}
+{{- $login := dict "name" "login" "host" (index $hosts 1)
+    "namespace" "keycloak" "secret" (printf "%s-tls" (index $hosts 1))
+    "service" "keycloak" "port" 80
+    "paths" (list "/realms" "/resources" "/.well-known") -}}
+{{- $backend := dict "name" "backend" "host" (index $hosts 2)
+    "namespace" .Release.Namespace "secret" "kube-dc-backend-tls"
+    "service" (include "kube-dc.backend.fullname" .) "port" .Values.backend.service.port
+    "paths" (list "/api/ui/v1" "/api/project-console" "/api/vpn") -}}
+{{- $routes := list $console $login $backend -}}
+# A private TLS endpoint dedicated to the VPN. The ordinary edge, its
+# listeners and its external addresses do not participate in this path.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: vpn-console
+  namespace: envoy-gateway-system
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        name: vpn-console
+        type: ClusterIP
+      envoyDeployment:
+        replicas: 2
+  telemetry:
+    accessLog:
+      settings:
+        - sinks:
+            - type: File
+              file: {path: /dev/stdout}
+          format:
+            type: JSON
+            json:
+              time: "%START_TIME%"
+              route: "%ROUTE_NAME%"
+              status: "%RESPONSE_CODE%"
+              duration: "%DURATION%"
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: kube-dc-vpn-console
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: vpn-console
+    namespace: envoy-gateway-system
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vpn-console
+  namespace: envoy-gateway-system
+spec:
+  podSelector:
+    matchLabels:
+      gateway.envoyproxy.io/owning-gateway-name: vpn-console
+      gateway.envoyproxy.io/owning-gateway-namespace: envoy-gateway-system
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .Values.vpn.namespace | quote }}}
+          podSelector:
+            matchLabels: {kube-dc.com/vpn-generated: "true"}
+      ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 10443}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: vpn-console
+  namespace: envoy-gateway-system
+spec:
+  gatewayClassName: kube-dc-vpn-console
+  listeners:
+    {{- range $routes }}
+    - name: {{ .name }}
+      port: 443
+      protocol: HTTPS
+      hostname: {{ .host | quote }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - {kind: Secret, group: "", name: {{ .secret | quote }}, namespace: {{ .namespace | quote }}}
+      allowedRoutes:
+        kinds: [{kind: HTTPRoute}]
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .namespace | quote }}}
+    {{- end }}
+{{- range $routes }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: vpn-console-{{ .name }}
+  namespace: {{ .namespace | quote }}
+spec:
+  parentRefs:
+    - name: vpn-console
+      namespace: envoy-gateway-system
+      sectionName: {{ .name }}
+  hostnames: [{{ .host | quote }}]
+  rules:
+    - matches:
+        {{- range .paths }}
+        - path: {type: PathPrefix, value: {{ . | quote }}}
+        {{- end }}
+      timeouts: {request: 1h, backendRequest: 1h}
+      backendRefs:
+        - {name: {{ .service | quote }}, port: {{ .port }}}
+{{- end }}
+{{- end }}

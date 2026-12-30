@@ -1,0 +1,50 @@
+{{- if and .Values.projectGitOps.enabled .Values.projectGitOps.selfService }}
+{{- $control := .Values.projectGitOps.controlNamespace }}
+{{- $manager := include "kube-dc.manager.serviceAccountName" . }}
+# The manager supplies only the data. A fresh installation starts closed.
+apiVersion: v1
+kind: ConfigMap
+metadata: {namespace: {{ $control }}, name: project-gitops-directory}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {namespace: {{ $control }}, name: project-gitops-directory}
+rules:
+  - {apiGroups: [gitops.kube-dc.com], resources: [gitgrants, syncexecutions], verbs: [list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {namespace: {{ $control }}, name: project-gitops-directory}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: project-gitops-directory}
+subjects: [{kind: ServiceAccount, namespace: {{ .Release.Namespace }}, name: {{ $manager }}}]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: project-gitops-directory}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [configmaps]
+  matchConditions:
+    - name: private-directory
+      expression: "request.namespace == '{{ $control }}' && request.name == 'project-gitops-directory'"
+  validations:
+    - expression: >-
+        request.operation == 'DELETE' ?
+        (size(oldObject.?data.orValue({})) == 0 || oldObject.data[?'drained'].orValue('') == 'true') :
+        (oldObject == null && size(object.?data.orValue({})) == 0) ||
+        (oldObject != null && oldObject.?data == object.?data) ||
+        request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ $manager }}'
+      message: Only the Kube-DC manager can change Project membership.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: project-gitops-directory}
+spec:
+  policyName: project-gitops-directory
+  validationActions: [Deny]
+{{- end }}

@@ -37,7 +37,8 @@ spec:
   {{- $mcpURL := urlParse (include "kube-dc.mcp.publicURL" .) }}
   {{- if and $mcp.enabled (eq $mcpURL.host .Values.backend.gateway.hostname) $mcpURL.path }}
   # The hosted MCP endpoint and its Protected Resource Metadata (RFC 9728:
-  # the well-known segment sits between the host and the path).
+  # the well-known segment sits between the host and the path), and the
+  # public docs endpoint's well-known Server Card.
   - matches:
     - path:
         type: PathPrefix
@@ -45,9 +46,14 @@ spec:
     - path:
         type: PathPrefix
         value: {{ printf "/.well-known/oauth-protected-resource%s" $mcpURL.path | quote }}
+    # The public docs endpoint's Server Card (mcp/server.js WELL_KNOWN_CARD).
+    - path:
+        type: Exact
+        value: /.well-known/mcp/server-card.json
+    # wait can block for 600s, plus authentication and response delivery.
     timeouts:
-      request: {{ .Values.backend.gateway.requestTimeout | default "120s" | quote }}
-      backendRequest: {{ .Values.backend.gateway.requestTimeout | default "120s" | quote }}
+      request: {{ $mcp.requestTimeout | default "660s" | quote }}
+      backendRequest: {{ $mcp.requestTimeout | default "660s" | quote }}
     backendRefs:
     - name: {{ $fullName }}-mcp
       port: {{ $mcp.port | default 8090 }}
@@ -70,6 +76,30 @@ spec:
     backendRefs:
     - name: {{ $fullName }}-grafana
       port: {{ $svcPort }}
+  {{- end }}
+  {{- $ghw := (.Values.githubApp | default dict).webhook | default dict }}
+  {{- if eq (include "kube-dc.github.webhookReceiver" .) "true" }}
+  # The GitHub App's webhook, served by the manager; its Callback URL
+  # /github/callback goes to the backend with every other path
+  # (docs/platform/github-app.md).
+  - matches:
+    - path:
+        type: Exact
+        value: /github/webhook
+    backendRefs:
+    - name: {{ printf "%s-github-webhook" (include "kube-dc.manager.fullname" .) | trunc 63 | trimSuffix "-" }}
+      port: {{ $ghw.port | default 9445 }}
+  {{- end }}
+  {{- if include "kube-dc.apps.gitWebhook" . }}
+  # Push webhooks of source.git Applications, served by the apps controller.
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /git/webhook/
+    backendRefs:
+    - name: {{ include "kube-dc.apps.gitWebhookService" . }}
+      namespace: {{ include "kube-dc.apps.namespace" . }}
+      port: {{ include "kube-dc.apps.gitWebhookPort" . }}
   {{- end }}
   - matches:
     - path:

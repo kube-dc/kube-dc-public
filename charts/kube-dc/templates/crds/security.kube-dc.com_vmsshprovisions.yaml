@@ -1,0 +1,243 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: vmsshprovisions.security.kube-dc.com
+spec:
+  group: security.kube-dc.com
+  names:
+    kind: VMSSHProvision
+    listKind: VMSSHProvisionList
+    plural: vmsshprovisions
+    singular: vmsshprovision
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: VMSSHProvision records an idempotent request for an explicitly
+          managed VM.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              VMSSHProvisionSpec binds a managed VM request to the authenticated creator,
+              the Project incarnation, and the exact boot image and pull Secret selected at admission.
+            properties:
+              cpu:
+                format: int32
+                maximum: 16
+                minimum: 1
+                type: integer
+              creator:
+                pattern: ^[a-zA-Z0-9_-]{1,128}$
+                type: string
+              dataDisks:
+                description: DataDisks are attached in order when the manager releases
+                  the verified VM for its first boot.
+                items:
+                  description: VMSSHDataDisk identifies one non-boot PVC in the same
+                    Project.
+                  properties:
+                    claimName:
+                      description: ClaimName names the Project PVC to present as a
+                        virtio data disk.
+                      maxLength: 253
+                      pattern: ^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$
+                      type: string
+                    claimUID:
+                      description: ClaimUID prevents attaching a different PVC which
+                        reused the name.
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                  required:
+                  - claimName
+                  - claimUID
+                  type: object
+                maxItems: 8
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+              image:
+                maxLength: 80
+                minLength: 1
+                type: string
+              imageDigest:
+                maxLength: 512
+                pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}$
+                type: string
+              imagePullSecret:
+                description: ImagePullSecret names the pull credential in the VM's
+                  Project namespace.
+                maxLength: 253
+                pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*$
+                type: string
+              issuer:
+                maxLength: 256
+                minLength: 1
+                type: string
+              membershipGeneration:
+                maxLength: 128
+                minLength: 1
+                type: string
+              memoryMiB:
+                format: int32
+                maximum: 32768
+                minimum: 512
+                type: integer
+              namespaceUID:
+                maxLength: 128
+                minLength: 1
+                type: string
+              operationId:
+                pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+                type: string
+              organization:
+                pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                type: string
+              organizationUID:
+                maxLength: 128
+                minLength: 1
+                type: string
+              project:
+                pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                type: string
+              projectKeyUser:
+                description: |-
+                  ProjectKeyUser is the image's cloud user that also gets the Project SSH
+                  key (Secret authorized-keys-default) through the KubeVirt guest agent.
+                  Empty leaves the VM with managed SSH only. It is part of the request
+                  digest when set.
+                maxLength: 32
+                pattern: ^[a-z_][a-z0-9_-]{0,31}$
+                type: string
+              projectUID:
+                maxLength: 128
+                minLength: 1
+                type: string
+              rootAcceptance:
+                description: |-
+                  RootAcceptance binds a dynamic persistent root to its Project image
+                  catalog acceptance. Static receipts leave it unset.
+                properties:
+                  catalogUID:
+                    description: CatalogUID is the metadata.uid of the Project's vm-ssh-images
+                      catalog.
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  requestDigest:
+                    maxLength: 64
+                    pattern: ^[a-f0-9]{64}$
+                    type: string
+                required:
+                - catalogUID
+                - requestDigest
+                type: object
+              rootApproval:
+                pattern: ^[a-f0-9]{64}$
+                type: string
+              rootDiskGiB:
+                format: int32
+                maximum: 1024
+                minimum: 1
+                type: integer
+              vmName:
+                pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                type: string
+              vpcAddress:
+                description: |-
+                  VPCAddress pins the VM's IPv4 address on the Project VPC network. Empty
+                  lets the VPC assign one. It is part of the request digest when set.
+                maxLength: 15
+                pattern: ^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$
+                type: string
+            required:
+            - cpu
+            - creator
+            - image
+            - imageDigest
+            - issuer
+            - membershipGeneration
+            - memoryMiB
+            - namespaceUID
+            - operationId
+            - organization
+            - organizationUID
+            - project
+            - projectUID
+            - vmName
+            type: object
+            x-kubernetes-validations:
+            - message: VM SSH creation intent is immutable
+              rule: self == oldSelf
+            - message: A persistent root requires an immutable approval
+              rule: has(self.rootDiskGiB) == has(self.rootApproval)
+            - message: A root acceptance requires a root approval
+              rule: '!has(self.rootAcceptance) || has(self.rootApproval)'
+            - message: Data disks require a Project catalog root
+              rule: '!has(self.dataDisks) || has(self.rootAcceptance)'
+          status:
+            properties:
+              createAttempted:
+                description: |-
+                  CreateAttempted reserves the sole Kubernetes create attempt. A retry
+                  observes the resulting VM by its request UID, even after a lost response.
+                type: boolean
+              phase:
+                enum:
+                - pending
+                - enrolling
+                - managed
+                - blocked
+                type: string
+              rootAcceptanceBound:
+                description: |-
+                  RootAcceptanceBound records that the provisioner bound the catalog
+                  acceptance to this receipt UID.
+                type: boolean
+              rootApprovalBlocked:
+                description: RootApprovalBlocked records that an emergency block hit
+                  this receipt.
+                type: boolean
+              vmUID:
+                maxLength: 128
+                type: string
+            type: object
+            x-kubernetes-validations:
+            - message: A VM SSH create attempt cannot be reset
+              rule: '!has(oldSelf.createAttempted) || !oldSelf.createAttempted ||
+                (has(self.createAttempted) && self.createAttempted)'
+            - message: A bound acceptance cannot be reset
+              rule: '!has(oldSelf.rootAcceptanceBound) || !oldSelf.rootAcceptanceBound
+                || (has(self.rootAcceptanceBound) && self.rootAcceptanceBound)'
+            - message: A blocked root approval cannot be reset
+              rule: '!has(oldSelf.rootApprovalBlocked) || !oldSelf.rootApprovalBlocked
+                || (has(self.rootApprovalBlocked) && self.rootApprovalBlocked)'
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

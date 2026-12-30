@@ -1,0 +1,49 @@
+{{- $backend := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.backend.serviceAccountName" .) -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: backend-organization-namespace
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE", "DELETE"]
+        resources: ["namespaces"]
+        scope: Cluster
+  matchConditions:
+    - name: backend
+      expression: 'request.userInfo.username == {{ $backend | toJson }}'
+  variables:
+    - name: marker
+      expression: "'kube-dc.com/organization-create-pending'"
+    - name: annotations
+      expression: "oldObject.metadata.?annotations.orValue({})"
+    - name: preconditions
+      expression: "request.operation == 'DELETE' && has(request.options) && request.options != null ? request.options.?preconditions.orValue({}) : {}"
+  validations:
+    - expression: |-
+        !has(oldObject.metadata.deletionTimestamp) &&
+        oldObject.metadata.?labels.orValue({})[?'kube-dc.com/organization'].orValue('') == oldObject.metadata.name &&
+        variables.annotations[?variables.marker].orValue('') == 'true' &&
+        (request.operation == 'DELETE'
+          ? variables.preconditions[?'uid'].orValue('') == oldObject.metadata.uid &&
+            variables.preconditions[?'resourceVersion'].orValue('') == oldObject.metadata.resourceVersion
+          : !(variables.marker in object.metadata.?annotations.orValue({})) &&
+            size(object.metadata.?annotations.orValue({})) == size(variables.annotations) - 1 &&
+            object.metadata.?annotations.orValue({}).all(k, k in variables.annotations && object.metadata.annotations[k] == variables.annotations[k]) &&
+            object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+            object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]) &&
+            object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) &&
+            object.spec == oldObject.spec)
+      message: The backend can only release or roll back a pending organization namespace.
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: backend-organization-namespace
+spec:
+  policyName: backend-organization-namespace
+  validationActions: [Deny]

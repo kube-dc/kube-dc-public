@@ -1,0 +1,99 @@
+{{- $ssh := .Values.backend.vmSSH | default dict -}}
+{{- if and (include "kube-dc.vmSSH.enabled" .) $ssh.adoptionProjects -}}
+{{- $backend := include "kube-dc.backend.serviceAccountName" . -}}
+{{- $reader := printf "%s-vm-ssh-adoption-key" $backend -}}
+{{- $online := lookup "v1" "Namespace" "" "default" -}}
+{{- $organizations := dict -}}
+{{- $projectsByOrg := dict -}}
+{{- $namespaces := dict -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $reader }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["ssh-keypair-default"]
+    verbs: ["get"]
+{{- range $row := $ssh.adoptionProjects }}
+{{- $name := $row.project | default "" }}
+{{- if and $name (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $name)) }}
+{{- fail "backend.vmSSH.adoptionProjects.project must be a Project name" }}
+{{- end }}
+{{- $namespace := "" }}
+{{- $namespaceUID := "" }}
+{{- if $online }}
+  {{- if not (hasKey $organizations $row.organization) }}
+    {{- $_ := set $organizations $row.organization (lookup "kube-dc.com/v1" "Organization" $row.organization $row.organization) }}
+  {{- end }}
+  {{- $org := get $organizations $row.organization }}
+  {{- if and $org (eq $org.metadata.uid $row.organizationUID) (not $org.metadata.deletionTimestamp) (eq (dig "spec" "suspension" nil $org) nil) }}
+    {{- $project := dict }}
+    {{- if $name }}
+      {{- $project = lookup "kube-dc.com/v1" "Project" $row.organization $name }}
+    {{- else }}
+      {{- if not (hasKey $projectsByOrg $row.organization) }}
+        {{- $ids := dict }}
+        {{- range (lookup "kube-dc.com/v1" "Project" $row.organization "").items }}
+          {{- $_ := set $ids .metadata.uid . }}
+        {{- end }}
+        {{- $_ := set $projectsByOrg $row.organization $ids }}
+      {{- end }}
+      {{- $project = get (get $projectsByOrg $row.organization) $row.projectUID }}
+    {{- end }}
+    {{- if and $project (eq $project.metadata.uid $row.projectUID) (not $project.metadata.deletionTimestamp) }}
+      {{- $expected := printf "%s-%s" $row.organization $project.metadata.name }}
+      {{- $ns := lookup "v1" "Namespace" "" $expected }}
+      {{- if and $ns (not $ns.metadata.deletionTimestamp) (eq (dig "status" "namespace" "" $project) $expected) (eq (dig "status" "namespaceUID" "" $project) $ns.metadata.uid) }}
+        {{- $ann := $ns.metadata.annotations | default dict }}
+        {{- $witness := printf "%s/%s" $row.projectUID $ns.metadata.uid }}
+        {{- $projectAnn := $project.metadata.annotations | default dict }}
+        {{- $legacy := and
+          (eq (dig "status" "phase" "" $ns) "Active")
+          (eq (get $ann "kube-dc.com/project") (printf "%s/%s" $row.organization $project.metadata.name))
+          (hasKey ($ns.metadata.labels | default dict) "kube-dc.com/project")
+          (eq (get $projectAnn "kube-dc.com/namespace-uid") $witness)
+          (eq (get $projectAnn "kube-dc.com/namespace-observed") $witness)
+          (or (not (hasKey $ann "security.kube-dc.com/vm-ssh-project-namespace"))
+              (eq (get $ann "security.kube-dc.com/vm-ssh-project-namespace") $witness)) }}
+        {{- if or (eq (get $ann "kube-dc.com/created-for-project-uid") $row.projectUID) (and (not (hasKey $ann "kube-dc.com/created-for-project-uid")) $legacy) }}
+          {{- $namespace = $expected }}
+          {{- $namespaceUID = $ns.metadata.uid }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- else if $name }}
+  {{- $namespace = printf "%s-%s" $row.organization $name }}
+{{- end }}
+{{- if $namespace }}
+{{- if or (gt (len $namespace) 63) (hasKey $namespaces $namespace) }}
+{{- fail "backend.vmSSH.adoptionProjects must identify distinct valid Project namespaces" }}
+{{- end }}
+{{- $_ := set $namespaces $namespace true }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $reader }}
+  namespace: {{ $namespace }}
+  annotations:
+    kube-dc.com/project-uid: {{ $row.projectUID | quote }}
+  {{- if $namespaceUID }}
+  ownerReferences:
+    - apiVersion: v1
+      kind: Namespace
+      name: {{ $namespace }}
+      uid: {{ $namespaceUID | quote }}
+  {{- end }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $reader }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $backend }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}
+{{- end }}

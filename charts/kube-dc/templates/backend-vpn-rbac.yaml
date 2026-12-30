@@ -1,0 +1,71 @@
+{{- if include "kube-dc.vpn.enabled" . }}
+# The VPN access service and API in the backend's access sidecar
+# (internal/vpn/access; docs/prd/vpn-access-implementation.md section 7). It
+# reads the declared VPN kinds and the groups roles mode maps to Project
+# roles, and is the only writer of devices (kube-dc-vpn-generated admission
+# policy). Organizations and Projects are read through the managed SSH role.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-vpn-access
+rules:
+  - apiGroups: ["kube-dc.com"]
+    resources: ["vpngateways", "projectvpnattachments", "organizationgroups"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vpnaccessgrants"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vpnaccessgrants/status"]
+    verbs: ["update"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vpndevices"]
+    verbs: ["get", "list", "watch", "create", "update", "delete"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vpndevices/status"]
+    verbs: ["update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-vpn-access
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "kube-dc.backend.fullname" . }}-vpn-access
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kube-dc.backend.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# In the VPN namespace: the peer sets it writes, and the ConfigMaps the
+# manager copies an OpenVPN gateway's CA and tls-crypt key into for profiles.
+# No Secret: the gateways' keys stay out of reach. The gateway pods it asks
+# for sessions are listed through the managed SSH role, which VPN needs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-vpn-access
+  namespace: {{ .Values.vpn.namespace | quote }}
+rules:
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vpnpeersets"]
+    verbs: ["get", "list", "watch", "create", "update"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-vpn-access
+  namespace: {{ .Values.vpn.namespace | quote }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kube-dc.backend.fullname" . }}-vpn-access
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kube-dc.backend.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

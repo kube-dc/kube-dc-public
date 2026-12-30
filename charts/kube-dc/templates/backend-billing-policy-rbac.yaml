@@ -1,5 +1,5 @@
 {{- /*
-PAYG P05 (ADR-001 D8). The backend reads -- never writes -- the billing policy
+PAYG P05 (ADR-001 D8). The backend reads the billing policy
 that governs an organization, to refuse legacy billing writes the policy would
 ignore. Policies live only in the platform namespace, so this is a Role there,
 not a cluster-wide grant.
@@ -23,6 +23,13 @@ rules:
     # its policy with ONE read instead of a get per row, so a pay-as-you-go
     # organization stops reading as "No plan" there.
     verbs: ["get", "list"]
+{{- if include "kube-dc.billing.paygEnabled" . }}
+  # The superadmin trial handover removes its UID/resourceVersion-pinned
+  # projection only after the billing service has ended the free interval.
+  - apiGroups: ["billing.kube-dc.com"]
+    resources: ["organizationbillingpolicies"]
+    verbs: ["delete"]
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

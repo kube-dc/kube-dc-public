@@ -49,3 +49,27 @@ spec:
   selector:
     {{- include "kube-dc.backend.grafana.selectorLabels" . | nindent 4 }}
 {{- end }}
+{{- $worker := .Values.backend.worker | default dict }}
+{{- /* Same condition as GITHUB_APP_WORKER_URL and MCP_GITHUB_CONNECT_URL: Fleet's
+App, or one the console may connect (integrations.consoleOverrides). */}}
+{{- if eq (include "kube-dc.github.workerEndpoints" .) "true" }}
+---
+# The worker holds the GitHub App key; the hosted MCP's connect_repository asks
+# it to open pull requests (POST /internal/github/connect, checked with the
+# caller's own Kubernetes token).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-worker
+  labels:
+    {{- include "kube-dc.backend.worker.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ $worker.healthPort | default 8080 }}
+      targetPort: health
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "kube-dc.backend.worker.selectorLabels" . | nindent 4 }}
+{{- end }}

@@ -1,0 +1,79 @@
+{{- $updates := ((.Values.backend.vmSSH | default dict).guestUpdates | default dict) -}}
+{{- if and (include "kube-dc.vmSSH.enabled" .) (ne (include "kube-dc.vmSSH.guestUpdateMode" .) "off") }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-image-selection
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: vm-ssh-image-candidates
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+        scope: Namespaced
+        resourceNames: [vm-ssh-managed-images]
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [DELETE]
+        resources: [configmaps]
+        scope: Namespaced
+  validations:
+    - expression: |-
+        (request.operation == 'DELETE' &&
+          ((oldObject != null && oldObject.metadata.name != 'vm-ssh-managed-images') ||
+           request.userInfo.username in {{ include "kube-dc.vmSSH.teardownIdentities" . }})) ||
+        (has(request.userInfo.groups) && request.userInfo.groups.exists(group,
+          group in ['system:masters', 'platform:admin'])) ||
+        ({{- include "kube-dc.vmSSH.managerIdentity" . | nindent 10 }}) ||
+        (request.userInfo.username == 'system:serviceaccount:kube-dc:vm-ssh-site-images' &&
+          has(request.userInfo.uid) && request.userInfo.uid != '' &&
+          has(request.userInfo.groups) && 'system:serviceaccounts' in request.userInfo.groups &&
+          'system:serviceaccounts:kube-dc' in request.userInfo.groups)
+        || (request.operation == 'UPDATE' && oldObject != null &&
+            request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.backend.serviceAccountName" .) | quote }} &&
+            has(request.userInfo.uid) && request.userInfo.uid != '' && has(request.userInfo.groups) &&
+            'system:serviceaccounts' in request.userInfo.groups &&
+            {{ printf "system:serviceaccounts:%s" .Release.Namespace | quote }} in request.userInfo.groups &&
+            has(oldObject.data) && has(object.data) &&
+            !('site-request.json' in oldObject.data) && 'site-request.json' in object.data &&
+            object.data['site-request.json'].size() > 0 && object.data['site-request.json'].size() <= 2048 &&
+            object.data.size() == oldObject.data.size() + 1 &&
+            oldObject.data.all(k, k in object.data && oldObject.data[k] == object.data[k]) &&
+            (has(oldObject.binaryData) == has(object.binaryData) &&
+             (!has(oldObject.binaryData) || oldObject.binaryData == object.binaryData)) &&
+            (has(oldObject.immutable) == has(object.immutable) &&
+             (!has(oldObject.immutable) || oldObject.immutable == object.immutable)) &&
+            (has(oldObject.metadata.labels) == has(object.metadata.labels) &&
+             (!has(oldObject.metadata.labels) || oldObject.metadata.labels == object.metadata.labels)) &&
+            (has(oldObject.metadata.annotations) == has(object.metadata.annotations) &&
+             (!has(oldObject.metadata.annotations) || oldObject.metadata.annotations == object.metadata.annotations)) &&
+            (has(oldObject.metadata.finalizers) == has(object.metadata.finalizers) &&
+             (!has(oldObject.metadata.finalizers) || oldObject.metadata.finalizers == object.metadata.finalizers)) &&
+            (has(oldObject.metadata.ownerReferences) == has(object.metadata.ownerReferences) &&
+             (!has(oldObject.metadata.ownerReferences) || oldObject.metadata.ownerReferences == object.metadata.ownerReferences)))
+        {{- if eq (toString ($updates.fluxSelection | default false)) "true" }}
+        || (request.userInfo.username == 'system:serviceaccount:flux-system:kustomize-controller' &&
+            has(request.userInfo.uid) && request.userInfo.uid != '' &&
+            has(request.userInfo.groups) && 'system:serviceaccounts' in request.userInfo.groups &&
+            'system:serviceaccounts:flux-system' in request.userInfo.groups)
+        {{- end }}
+      reason: Forbidden
+      message: Only the platform image selection controllers and administrators can change the managed SSH image selection.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-image-selection
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-image-selection
+  validationActions: [Deny]
+{{- end }}

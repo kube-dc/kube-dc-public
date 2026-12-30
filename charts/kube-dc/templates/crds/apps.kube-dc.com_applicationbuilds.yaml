@@ -1,0 +1,483 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: applicationbuilds.apps.kube-dc.com
+spec:
+  group: apps.kube-dc.com
+  names:
+    kind: ApplicationBuild
+    listKind: ApplicationBuildList
+    plural: applicationbuilds
+    shortNames:
+    - appbuild
+    - appbuilds
+    singular: applicationbuild
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.applicationRef.name
+      name: App
+      type: string
+    - jsonPath: .status.accepted.commit
+      name: Commit
+      type: string
+    - jsonPath: .spec.reason
+      name: Reason
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          ApplicationBuild is one build of one commit of an Application.
+          Its name labels its pod and Secrets (apps.kube-dc.com/build), so it is a
+          label value: at most 63 characters.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              ApplicationBuildSpec asks for one build of one commit of an Application.
+              It cannot change after creation, except that cancelled can go from false
+              to true.
+            properties:
+              applicationRef:
+                description: |-
+                  ApplicationRef is the Application to build, in this namespace. With a
+                  UID the build is for that exact object, and is rejected if the
+                  Application was replaced. Without one it is for the Application that
+                  has this name when the build is accepted.
+                properties:
+                  name:
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  uid:
+                    maxLength: 64
+                    type: string
+                required:
+                - name
+                type: object
+              cancelled:
+                description: Cancelled stops the build. A cancelled build is not resumed.
+                type: boolean
+              commit:
+                description: |-
+                  Commit to build; omitted: the head of the Application's branch (or of
+                  the pull request) when the build is accepted. It must be the head of
+                  the branch or an ancestor of it, in the same repository.
+                maxLength: 40
+                pattern: ^[0-9a-f]{40}$
+                type: string
+              pullRequest:
+                description: PullRequest builds that pull request's preview of the
+                  Application.
+                format: int64
+                minimum: 1
+                type: integer
+              reason:
+                default: Manual
+                description: Reason the build exists. Users create Manual builds;
+                  default Manual.
+                enum:
+                - Initial
+                - Push
+                - PullRequest
+                - ConfigChange
+                - Manual
+                - Retry
+                type: string
+            required:
+            - applicationRef
+            type: object
+            x-kubernetes-validations:
+            - message: applicationRef cannot change
+              rule: self.applicationRef.name == oldSelf.applicationRef.name && has(self.applicationRef.uid)
+                == has(oldSelf.applicationRef.uid) && (!has(self.applicationRef.uid)
+                || self.applicationRef.uid == oldSelf.applicationRef.uid)
+            - message: commit cannot change
+              rule: has(self.commit) == has(oldSelf.commit) && (!has(self.commit)
+                || self.commit == oldSelf.commit)
+            - message: pullRequest cannot change
+              rule: has(self.pullRequest) == has(oldSelf.pullRequest) && (!has(self.pullRequest)
+                || self.pullRequest == oldSelf.pullRequest)
+            - message: reason cannot change
+              rule: has(self.reason) == has(oldSelf.reason) && (!has(self.reason)
+                || self.reason == oldSelf.reason)
+            - message: 'a cancelled build cannot be resumed: create another'
+              rule: '!(has(oldSelf.cancelled) && oldSelf.cancelled) || (has(self.cancelled)
+                && self.cancelled)'
+          status:
+            description: |-
+              ApplicationBuildStatus is the observed state of a build, written only by
+              the platform.
+            properties:
+              accepted:
+                description: |-
+                  Accepted is written once, before any credential or pod exists. Every
+                  attempt of the build uses it.
+                properties:
+                  applicationUID:
+                    maxLength: 64
+                    type: string
+                  builders:
+                    description: |-
+                      Builders are the BuildKit and Railpack the latest attempt ran with
+                      (written when an attempt starts).
+                    properties:
+                      buildkit:
+                        maxLength: 512
+                        type: string
+                      railpack:
+                        maxLength: 512
+                        type: string
+                    type: object
+                  commit:
+                    maxLength: 40
+                    type: string
+                  destination:
+                    description: Destination is the image repository, without a tag.
+                    maxLength: 512
+                    type: string
+                  inputs:
+                    description: BuildInputs are the settings a build was accepted
+                      with.
+                    properties:
+                      args:
+                        additionalProperties:
+                          description: |-
+                            BuildArgValue is a build argument's value: one line, at most 4096
+                            characters.
+                          maxLength: 4096
+                          pattern: ^[^\x00-\x08\x0a-\x1f\x7f]*$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: a build argument value is at most 4096 bytes
+                            rule: size(bytes(self)) <= 4096
+                        maxProperties: 64
+                        type: object
+                      cache:
+                        description: CacheMode turns the registry layer cache on or
+                          off.
+                        enum:
+                        - Enabled
+                        - Disabled
+                        type: string
+                      contextDir:
+                        maxLength: 200
+                        type: string
+                      dockerfile:
+                        maxLength: 200
+                        type: string
+                      method:
+                        description: |-
+                          Method is how a source.git build reads the repository (https or
+                          ssh); empty for GitHub.
+                        type: string
+                      repository:
+                        maxLength: 140
+                        type: string
+                      secretRefs:
+                        description: 'SecretRefs: names only; contents are not part
+                          of a build''s identity.'
+                        items:
+                          maxLength: 270
+                          type: string
+                        maxItems: 10
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      server:
+                        description: Server is the Git host of a source.git build;
+                          empty for GitHub.
+                        maxLength: 253
+                        type: string
+                      strategy:
+                        description: BuildStrategy says how the platform builds a
+                          commit.
+                        enum:
+                        - Auto
+                        - Dockerfile
+                        - Railpack
+                        type: string
+                    required:
+                    - cache
+                    - repository
+                    - strategy
+                    type: object
+                  inputsHash:
+                    maxLength: 128
+                    type: string
+                  pullRequest:
+                    format: int64
+                    type: integer
+                required:
+                - applicationUID
+                - commit
+                - destination
+                - inputs
+                - inputsHash
+                type: object
+              attempts:
+                description: Attempts made (pods started), at most 3.
+                format: int32
+                type: integer
+              checkRun:
+                description: CheckRun is the GitHub check run of the build.
+                format: int64
+                type: integer
+              checkRunReported:
+                description: 'CheckRunReported: the check run''s completion reached
+                  GitHub.'
+                type: boolean
+              completionTime:
+                format: date-time
+                type: string
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              failure:
+                description: Failure says why the build failed.
+                properties:
+                  logTail:
+                    description: LogTail is the end of the build log, at most 2 KB.
+                    maxLength: 2048
+                    type: string
+                    x-kubernetes-validations:
+                    - message: logTail is at most 2048 bytes
+                      rule: size(bytes(self)) <= 2048
+                  message:
+                    maxLength: 1024
+                    type: string
+                  reason:
+                    maxLength: 64
+                    type: string
+                required:
+                - reason
+                type: object
+              gitStatus:
+                description: |-
+                  GitStatus is the GitLab commit status of a build from a Git server,
+                  when the connection reports them: running (the start was posted) or
+                  reported (the end was, or was given up).
+                enum:
+                - running
+                - reported
+                type: string
+              message:
+                maxLength: 1024
+                type: string
+              phase:
+                description: BuildPhase is where a build is.
+                enum:
+                - Pending
+                - Rejected
+                - Queued
+                - Running
+                - Succeeded
+                - Failed
+                - Cancelled
+                - Superseded
+                type: string
+              pod:
+                description: Pod of the current or last attempt.
+                properties:
+                  createdAt:
+                    description: CreatedAt is when the API server created the pod.
+                    format: date-time
+                    type: string
+                  finishedAt:
+                    description: FinishedAt is when the build container exited.
+                    format: date-time
+                    type: string
+                  name:
+                    maxLength: 253
+                    type: string
+                  scheduledAt:
+                    description: ScheduledAt is when Kubernetes assigned the pod to
+                      a node.
+                    format: date-time
+                    type: string
+                  startedAt:
+                    description: StartedAt is when the build container started, after
+                      image pulls and init.
+                    format: date-time
+                    type: string
+                  uid:
+                    maxLength: 64
+                    type: string
+                required:
+                - name
+                type: object
+              queue:
+                description: Queue position while Queued.
+                properties:
+                  position:
+                    format: int32
+                    type: integer
+                required:
+                - position
+                type: object
+              reason:
+                description: Reason of the phase (for Rejected, Cancelled, Superseded).
+                maxLength: 128
+                type: string
+              result:
+                description: Result of a succeeded build.
+                properties:
+                  detected:
+                    description: DetectedApp is what a build found.
+                    properties:
+                      port:
+                        format: int32
+                        type: integer
+                      provider:
+                        maxLength: 64
+                        type: string
+                      startCommand:
+                        maxLength: 1024
+                        type: string
+                      strategy:
+                        description: BuildStrategy says how the platform builds a
+                          commit.
+                        enum:
+                        - Auto
+                        - Dockerfile
+                        - Railpack
+                        type: string
+                    type: object
+                  image:
+                    description: BuiltImage is a pushed image.
+                    properties:
+                      digest:
+                        pattern: ^sha256:[0-9a-f]{64}$
+                        type: string
+                      repository:
+                        maxLength: 512
+                        type: string
+                      tag:
+                        maxLength: 128
+                        type: string
+                    required:
+                    - digest
+                    - repository
+                    - tag
+                    type: object
+                  planHash:
+                    maxLength: 128
+                    type: string
+                  strategy:
+                    description: BuildStrategy says how the platform builds a commit.
+                    enum:
+                    - Auto
+                    - Dockerfile
+                    - Railpack
+                    type: string
+                required:
+                - image
+                - strategy
+                type: object
+              slot:
+                description: Slot is the build slot the build holds or held.
+                properties:
+                  releasedAt:
+                    format: date-time
+                    type: string
+                  reservedAt:
+                    format: date-time
+                    type: string
+                type: object
+              startTime:
+                format: date-time
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: a build's name is at most 63 characters
+          rule: size(self.metadata.name) <= 63
+    served: true
+    storage: true
+    subresources:
+      status: {}

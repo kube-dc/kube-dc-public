@@ -1,0 +1,75 @@
+{{- $plan := .Values.k8Manager.paidStandardPlan -}}
+{{- if or $plan.enabled $plan.activeFrom -}}
+  {{- if not (regexMatch "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" $plan.activeFrom) -}}
+    {{- fail "k8Manager.paidStandardPlan.activeFrom must be a prospective RFC3339 UTC timestamp" -}}
+  {{- end -}}
+  {{- $_ := mustToDate "2006-01-02T15:04:05Z" $plan.activeFrom -}}
+  {{- if not (and .Values.k8Manager.enabled .Values.manager.webhook.enabled .Values.billing.policy.admissionEnabled) -}}
+    {{- fail "k8Manager.paidStandardPlan.activeFrom requires managed Kubernetes, manager webhooks and protected billing policies, including while orders are paused" -}}
+  {{- end -}}
+{{- end -}}
+{{- if $plan.enabled -}}
+  {{- if not (and (get .Values.billing.payg "enabled") .Values.k8Manager.nativeFeeEvidence.configMapName) -}}
+    {{- fail "k8Manager.paidStandardPlan.enabled requires PAYG and native Kubernetes fee evidence" -}}
+  {{- end -}}
+  {{- if not (regexMatch "^[a-z0-9][a-z0-9._-]{0,63}@[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" $plan.rateCardRevision) -}}
+    {{- fail "k8Manager.paidStandardPlan.rateCardRevision must name a reviewed rate card as cardId@revision" -}}
+  {{- end -}}
+{{- end -}}
+{{- if .Values.k8Manager.enabled }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-kube-dc-kubernetes-plan-acceptance
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["k8s.kube-dc.com"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["kdcclusters"]
+  variables:
+    - name: acceptanceKey
+      expression: "'billing.kube-dc.com/kubernetes-plan-acceptance-v1'"
+    - name: hasAcceptance
+      expression: has(object.metadata.annotations) && variables.acceptanceKey in object.metadata.annotations
+    - name: hadAcceptance
+      expression: oldObject != null && has(oldObject.metadata.annotations) && variables.acceptanceKey in oldObject.metadata.annotations
+    - name: trustedLifetime
+      expression: |-
+        {{- if $plan.activeFrom }}
+        has(object.metadata.creationTimestamp) && timestamp(object.metadata.creationTimestamp) >= timestamp({{ $plan.activeFrom | squote }})
+        {{- else }}
+        false
+        {{- end }}
+  validations:
+    - expression: |-
+        request.operation == 'UPDATE'
+          ? !variables.trustedLifetime ||
+            (variables.hasAcceptance == variables.hadAcceptance &&
+             (!variables.hasAcceptance ||
+              object.metadata.annotations[variables.acceptanceKey] == oldObject.metadata.annotations[variables.acceptanceKey]))
+          : !variables.hasAcceptance ||
+            ({{ $plan.enabled }} && variables.trustedLifetime && namespaceObject != null &&
+             has(namespaceObject.metadata.labels) && 'kube-dc.com/project' in namespaceObject.metadata.labels)
+      message: The accepted managed Kubernetes plan is immutable and requires the paid offer.
+    - expression: |-
+        (request.operation == 'UPDATE' && !variables.trustedLifetime) ||
+        !has(object.metadata.annotations) || !('billing.kube-dc.com/kubernetes-standard-quote' in object.metadata.annotations)
+      message: The Standard managed Kubernetes quote must be verified during cluster creation.
+    - expression: |-
+        !variables.trustedLifetime || !variables.hasAcceptance ||
+        (has(object.spec.enableClusterAPI) && object.spec.enableClusterAPI &&
+          (!has(object.spec.controlPlane) || !has(object.spec.controlPlane.replicas) ||
+           object.spec.controlPlane.replicas in [1, 2]))
+      message: The accepted Standard plan requires managed Cluster API and one or two control plane replicas.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-kube-dc-kubernetes-plan-acceptance
+spec:
+  policyName: protect-kube-dc-kubernetes-plan-acceptance
+  validationActions: [Deny]
+{{- end }}

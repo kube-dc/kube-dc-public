@@ -1,0 +1,422 @@
+{{- if not (kindIs "bool" .Values.projectGitOps.enabled) }}{{ fail "projectGitOps.enabled must be a boolean" }}{{ end }}
+{{- if .Values.projectGitOps.enabled }}
+{{- $control := .Values.projectGitOps.controlNamespace }}
+{{- $dynamic := .Values.projectGitOps.selfService }}
+{{- if not (kindIs "bool" $dynamic) }}{{ fail "projectGitOps.selfService must be boolean" }}{{ end }}
+{{- $reviewed := dict }}
+{{- if $dynamic }}
+{{- $p := .Values.projectGitOps.entitlement }}
+{{- if or .Values.projectGitOps.repositoryProjectUIDs (not (hasPrefix "kdc-" $control)) (not (kindIs "bool" $p.all)) (eq $p.all (not (empty (concat $p.organizationUIDs $p.projectUIDs)))) }}
+{{- fail "choose all or explicit UID entitlements, a private kdc- namespace and no static repository UIDs" }}
+{{- end }}
+{{- if and (hasKey $p "reviewedNamespaces") (not (kindIs "map" $p.reviewedNamespaces)) }}{{ fail "GitOps namespace reviews must be a map" }}{{ end }}
+{{- range $ns, $pin := $p.reviewedNamespaces }}
+{{- $uid := "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" }}
+{{- if or (gt (len $ns) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns)) (not (regexMatch (printf "^%s/%s/%s$" $uid $uid $uid) (toString $pin))) }}
+{{- fail "GitOps namespace reviews require exact namespace names and organization/Project/namespace UIDs" }}
+{{- end }}
+{{- $parts := splitList "/" $pin }}
+{{- $key := printf "%s/%s" $ns (index $parts 2) }}
+{{- $_ := set $reviewed $key (index $parts 1) }}
+{{- end }}
+{{- range $uid := concat $p.organizationUIDs $p.projectUIDs $p.excludedProjectUIDs }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9-]{0,45}$" (toString $uid)) }}{{ fail "invalid GitOps entitlement UID" }}{{ end }}
+{{- end }}
+{{- end }}
+{{- if not (regexMatch "^[a-z][a-z0-9-]{0,40}[a-z0-9]$" $control) }}
+{{- fail "projectGitOps.controlNamespace must be a dedicated DNS label" }}
+{{- end }}
+{{- if or (lt (int .Values.projectGitOps.quota) 1) (gt (int .Values.projectGitOps.quota) 3) }}
+{{- fail "projectGitOps.quota must be between 1 and 3" }}
+{{- end }}
+{{- $uids := .Values.projectGitOps.repositoryProjectUIDs }}
+{{- if $uids }}
+{{- if or (not (kindIs "slice" $uids)) (gt (len $uids) 64) (not (hasPrefix "kdc-" $control)) }}
+{{- fail "repository credentials require up to 64 Project UIDs and a dedicated kdc- control namespace" }}
+{{- end }}
+{{- range $uid := $uids }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9-]{0,45}$" (toString $uid)) }}
+{{- fail "invalid Project UID for repository credentials" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $gitLabOrigins := compact (prepend (.Values.projectGitOps.gitLabOrigins | default list) .Values.projectGitOps.gitLabOrigin) }}
+{{- if gt (len $gitLabOrigins) 9 }}{{- fail "list at most 9 GitLab origins" }}{{- end }}
+{{- if ne (len $gitLabOrigins) (len (uniq $gitLabOrigins)) }}{{- fail "list each GitLab origin once" }}{{- end }}
+{{- range $gitLabOrigins }}
+{{- if or (not $uids) (not (regexMatch "^https://[a-z0-9][a-z0-9.-]*[a-z0-9](:[0-9]{1,5})?$" .)) }}
+{{- fail "GitLab sign-in requires enrolled repository Project UIDs and an HTTPS origin" }}
+{{- end }}
+{{- end }}
+{{- $creator := "namespaceObject.metadata.?annotations.orValue({})[?'kube-dc.com/created-for-project-uid'].orValue('')" }}
+{{- if $reviewed }}
+{{- /* Native CEL declares NamespaceMetadata.UID but exposes JSON uid at
+       runtime. The live UID keeps a review from following name reuse. */}}
+{{- $creator = printf "namespaceObject.metadata.?annotations.orValue({})[?'kube-dc.com/created-for-project-uid'].orValue(%s[?request.namespace + '/' + dyn(namespaceObject.metadata).uid].orValue(''))" ($reviewed | toJson) }}
+{{- end }}
+# These checks execute in the API server. They do not depend on the tenant
+# controllers being available. Deletes are deliberately outside their scope.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: project-gitops-inputs
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [gitops.kube-dc.com]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [projectsyncs, gitgrants, syncexecutions, objectclaims, applicationgitgrants]
+  validations:
+    - expression: >-
+        request.resource.resource == 'projectsyncs'
+        ? namespaceObject.metadata.?labels.orValue({}).exists(k, k == 'kube-dc.com/project')
+          && ({{ $creator }} != ''
+              || (!('kube-dc.com/created-for-project-uid' in namespaceObject.metadata.?annotations.orValue({}))
+                  && dyn(object).spec.suspend == true))
+          && !('kube-dc.com/project-deleting' in namespaceObject.metadata.?annotations.orValue({}))
+          && request.namespace != '{{ $control }}'
+          && size(object.metadata.?ownerReferences.orValue([])) == 0
+          && size(object.metadata.?finalizers.orValue([])) == 0
+          && object.metadata.?annotations.orValue({}).all(k, k in
+            ['gitops.kube-dc.com/requested-at','kubectl.kubernetes.io/last-applied-configuration'])
+          && size(object.metadata.?annotations.orValue({})[?'gitops.kube-dc.com/requested-at'].orValue('')) <= 64
+        : request.namespace == '{{ $control }}'
+          && request.userInfo.username == 'system:serviceaccount:{{ $control }}:project-gitops'
+      message: ProjectSync requires an attested Project. Private records belong to the GitOps controller.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: project-gitops-inputs
+spec:
+  policyName: project-gitops-inputs
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: project-gitops-enrollment}
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: v1, kind: ConfigMap}
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [gitops.kube-dc.com]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [projectsyncs]
+  validations:
+    - expression: >-
+        has(params.data) && request.namespace in params.data &&
+        ('kube-dc.com/created-for-project-uid' in namespaceObject.metadata.?annotations.orValue({})
+         ? params.data[request.namespace].startsWith(
+             namespaceObject.metadata.annotations['kube-dc.com/created-for-project-uid'] + '/')
+         {{- if $dynamic }}
+         : params.data[request.namespace].endsWith('/' + dyn(namespaceObject.metadata).uid) &&
+           ('reviewed.' + request.namespace) in params.data &&
+           params.data['reviewed.' + request.namespace] == params.data['org.' + request.namespace] + '/' + params.data[request.namespace])
+         {{- else }}
+         : object.spec.suspend && !(('execute.' + request.namespace) in params.data) &&
+           ('legacy.' + request.namespace) in params.data &&
+           params.data['legacy.' + request.namespace] == params.data[request.namespace])
+      {{- end }}
+      message: Project GitOps requires an enrolled Project and namespace identity.
+    - expression: >-
+        object.spec.suspend || (params.data.execution == 'true' &&
+          ('execute.' + request.namespace) in params.data &&
+          params.data['execute.' + request.namespace] == params.data[request.namespace] &&
+          !(('legacy.' + request.namespace) in params.data))
+      message: A preview-only Project cannot activate a ProjectSync.
+    - expression: >-
+        object.spec.suspend || oldObject == null || !oldObject.spec.suspend ||
+        (oldObject.?status.previewEpoch.orValue('') == params.data.epoch{{ if $dynamic }} + '/' + params.data['generation.' + request.namespace]{{ end }} &&
+         oldObject.?status.preview.orValue('') == object.spec.approvedPreview &&
+         oldObject.?status.observedGeneration.orValue(0) == oldObject.metadata.generation)
+      message: Generate a fresh preview for the current execution epoch before activation.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: project-gitops-epoch}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+  matchConditions:
+    - name: enrollment-only
+      expression: "request.namespace == '{{ $control }}' && request.name == 'project-gitops-enrollment'"
+  validations:
+    - expression: >-
+        object.data.execution in ['true','false'] &&
+        object.data.epoch.matches('^(0|[1-9][0-9]{0,8})$') &&
+        (object.data.execution == 'false' || int(object.data.epoch) > 0) &&
+        (oldObject == null || int(object.data.epoch) >= int(oldObject.data.epoch) &&
+         (object.data.execution != 'true' || oldObject.data.execution == 'true' ||
+          int(object.data.epoch) > int(oldObject.data.epoch)))
+      message: Keep the current epoch when disabling and increment it on re-enable.
+    - expression: >-
+        object.data.all(k, !k.startsWith('execute.') ||
+          (object.data.execution == 'true' && k.substring(8) in object.data &&
+           object.data[k] == object.data[k.substring(8)] &&
+           !(('legacy.' + k.substring(8)) in object.data)))
+      message: Execution pins must match enrolled non-legacy Projects.
+    - expression: >-
+        object.data.execution == 'false' ||
+        {{- if $dynamic }}
+        (object.data.selfService == 'true' && object.data.all(k, !k.startsWith('execute.')))
+        {{- else }}
+        (size(object.data.filter(k, k.startsWith('execute.'))) in [1,2,3,4,5,6,7,8])
+        {{- end }}
+      message: Explicitly select one to eight execution Projects.
+    - expression: >-
+        oldObject == null || object.data.execution == 'false' ||
+        int(object.data.epoch) > int(oldObject.data.epoch) ||
+        (object.data.all(k, !k.startsWith('execute.') ||
+          (k in oldObject.data && object.data[k] == oldObject.data[k])) &&
+         oldObject.data.all(k, !k.startsWith('execute.') || k in object.data))
+      message: Increment the execution epoch when changing the selected Projects.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: project-gitops-epoch}
+spec:
+  policyName: project-gitops-epoch
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: project-gitops-enrollment}
+spec:
+  policyName: project-gitops-enrollment
+  paramRef:
+    name: {{ ternary "project-gitops-directory" "project-gitops-enrollment" $dynamic }}
+    namespace: {{ $control }}
+    parameterNotFoundAction: Deny
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: project-gitops-quota}
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: v1, kind: ResourceQuota}
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [gitops.kube-dc.com]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [projectsyncs]
+  matchConditions:
+    - name: create-or-activate
+      expression: "oldObject == null || !object.spec.suspend"
+  validations:
+    - expression: >-
+        has(params.spec.hard) &&
+        'count/projectsyncs.gitops.kube-dc.com' in params.spec.hard &&
+        string(params.spec.hard['count/projectsyncs.gitops.kube-dc.com']) in ['1','2','3'] &&
+        has(params.status.hard) && has(params.status.used) &&
+        'count/projectsyncs.gitops.kube-dc.com' in params.status.used &&
+        params.status.hard['count/projectsyncs.gitops.kube-dc.com'] == params.spec.hard['count/projectsyncs.gitops.kube-dc.com']
+      message: Project sync count quota is missing or out of range.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: project-gitops-quota}
+spec:
+  policyName: project-gitops-quota
+  paramRef:
+    name: kube-dc-app-objects
+    parameterNotFoundAction: Deny
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: project-gitops-flux
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [source.toolkit.fluxcd.io, kustomize.toolkit.fluxcd.io, helm.toolkit.fluxcd.io, notification.toolkit.fluxcd.io, image.toolkit.fluxcd.io, source.extensions.fluxcd.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: ["*"]
+  variables:
+    - name: shard
+      expression: "object.metadata.?labels.orValue({})[?'gitops.kube-dc.com/shard'].orValue('')"
+  validations:
+    - expression: >-
+        !namespaceObject.metadata.?labels.orValue({}).exists(k, k == 'kube-dc.com/project')
+      message: Direct Flux writes are unavailable in Project namespaces.
+    - expression: >-
+        request.namespace == '{{ $control }}'
+        ? variables.shard == 'tenant'
+          && request.resource.resource in ['ocirepositories','kustomizations']
+          && (request.userInfo.username == 'system:serviceaccount:{{ $control }}:project-gitops'
+            || (oldObject != null && object.spec == oldObject.spec
+              && object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({})
+              && request.userInfo.username in ['system:serviceaccount:{{ $control }}:source-controller','system:serviceaccount:{{ $control }}:kustomize-controller']))
+        : !('gitops.kube-dc.com/shard' in object.metadata.?labels.orValue({}))
+          && (oldObject == null || !('gitops.kube-dc.com/shard' in oldObject.metadata.?labels.orValue({})))
+      message: The tenant shard and its specs are reserved.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: project-gitops-flux
+spec:
+  policyName: project-gitops-flux
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: project-gitops-ownership
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        resources: [configmaps, services]
+        operations: [CREATE, UPDATE]
+      - apiGroups: [apps, apps.kube-dc.com]
+        apiVersions: ["*"]
+        resources: [deployments, applications]
+        operations: [CREATE, UPDATE]
+  variables:
+    - name: writer
+      expression: "request.userInfo.username.startsWith('system:serviceaccount:{{ $control }}:apply-')"
+    - name: previous
+      expression: "oldObject == null ? '' : oldObject.metadata.?labels.orValue({})[?'gitops.kube-dc.com/sync-uid'].orValue('')"
+    - name: owner
+      expression: "object.metadata.?labels.orValue({})[?'gitops.kube-dc.com/sync-uid'].orValue('')"
+    # ConfigMaps have data fields. The other kinds have a spec. Only the
+    # optional, kind-specific payload differs across these schemas.
+    - name: payloadChanged
+      expression: >-
+        dyn(object).?spec != dyn(oldObject).?spec ||
+        dyn(object).?data != dyn(oldObject).?data ||
+        dyn(object).?binaryData != dyn(oldObject).?binaryData ||
+        dyn(object).?immutable != dyn(oldObject).?immutable
+    # Consume an explicit opt-in from the workload editor. Only the
+    # coordinator may exchange it for tracking labels, without changing
+    # any other label or the payload. Separate from the writer permit.
+    - name: beforeLabels
+      expression: "oldObject == null ? {} : oldObject.metadata.?labels.orValue({})"
+    - name: afterLabels
+      expression: "object.metadata.?labels.orValue({})"
+    - name: adopt
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:{{ $control }}:project-gitops' &&
+        oldObject != null && variables.previous == '' && variables.owner != '' &&
+        request.resource.resource in ['deployments','configmaps','services'] &&
+        {{ $creator }} != '' &&
+        !('kube-dc.com/project-deleting' in namespaceObject.metadata.?annotations.orValue({})) &&
+        variables.beforeLabels[?'gitops.kube-dc.com/adopt'].orValue('') == variables.owner &&
+        !('gitops.kube-dc.com/adopt' in variables.afterLabels) &&
+        variables.beforeLabels.all(k, k in ['gitops.kube-dc.com/adopt','app','tier','component','version']) &&
+        variables.beforeLabels.all(k, k == 'gitops.kube-dc.com/adopt' ||
+          (k in variables.afterLabels && variables.beforeLabels[k] == variables.afterLabels[k])) &&
+        variables.afterLabels[?'kustomize.toolkit.fluxcd.io/namespace'].orValue('') == '{{ $control }}' &&
+        variables.afterLabels[?'kustomize.toolkit.fluxcd.io/name'].orValue('').matches('^sync-[a-f0-9]{32}$') &&
+        size(variables.afterLabels) == size(variables.beforeLabels) + 2 &&
+        size(object.metadata.?ownerReferences.orValue([])) == 0 &&
+        size(object.metadata.?finalizers.orValue([])) == 0
+  validations:
+    - expression: >-
+        variables.writer
+        ? variables.owner != ''
+          && (oldObject == null || variables.previous == variables.owner)
+          && has(namespaceObject.metadata.annotations)
+          && {{ $creator }} != ''
+          && !('kube-dc.com/project-deleting' in namespaceObject.metadata.annotations)
+        : variables.owner == variables.previous || variables.adopt ||
+          (variables.owner == '' && request.userInfo.username == 'system:serviceaccount:{{ $control }}:project-gitops')
+      message: GitOps ownership requires a matching reservation.
+    - expression: >-
+        !variables.writer || oldObject != null || size(object.metadata.?annotations.orValue({})) == 0
+      message: A writer cannot supply annotations at creation.
+    - expression: >-
+        !variables.writer || oldObject == null ||
+          (object.metadata.?annotations == oldObject.metadata.?annotations &&
+           object.metadata.?finalizers == oldObject.metadata.?finalizers &&
+           object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences &&
+           (variables.payloadChanged ||
+            object.metadata.?labels == oldObject.metadata.?labels))
+      message: A writer cannot change authority through metadata.
+    - expression: >-
+        request.userInfo.username != 'system:serviceaccount:{{ $control }}:project-gitops' ||
+          (oldObject != null && (variables.adopt || (variables.previous != '' && variables.owner == '')) &&
+           !variables.payloadChanged &&
+           object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences &&
+           object.metadata.?finalizers == oldObject.metadata.?finalizers &&
+           object.metadata.?annotations == oldObject.metadata.?annotations)
+      message: The GitOps operator can only accept an explicit handoff or release an owned object.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: project-gitops-ownership
+spec:
+  policyName: project-gitops-ownership
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: project-gitops-writers}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [rolebindings, clusterrolebindings]
+  variables:
+    - name: operator
+      expression: "request.userInfo.username == 'system:serviceaccount:{{ $control }}:project-gitops'"
+    - name: reserved
+      expression: >-
+        object.?subjects.orValue([]).exists(s,
+          (s.kind == 'ServiceAccount' && s.?namespace.orValue(request.namespace) == '{{ $control }}'
+            && s.name.startsWith('apply-')) ||
+          (s.kind == 'User' && s.name.startsWith('system:serviceaccount:{{ $control }}:apply-')) ||
+          (s.kind == 'Group' && s.name == 'system:serviceaccounts:{{ $control }}') ||
+          (s.kind == 'Group' && s.name in ['system:serviceaccounts','system:authenticated']
+            && request.resource.resource == 'rolebindings'
+            && namespaceObject.metadata.?labels.orValue({}).exists(k, k == 'kube-dc.com/project')))
+    - name: local
+      expression: "request.namespace == '{{ $control }}'"
+  validations:
+    - expression: >-
+        !variables.reserved && object.roleRef.name != 'project-gitops-writer' && !variables.operator
+          && !object.metadata.name.matches('^apply-[a-f0-9]{32}-[0-9]+$')
+          && (oldObject == null || oldObject.roleRef.name != 'project-gitops-writer') ||
+          (variables.operator && request.resource.resource == 'rolebindings'
+           && object.metadata.name.matches('^apply-[a-f0-9]{32}-[0-9]+$')
+           && object.metadata.?labels.orValue({})[?'gitops.kube-dc.com/sync-uid'].orValue('') != ''
+           && size(object.?subjects.orValue([])) == 1
+           && object.subjects[0].kind == 'ServiceAccount' && object.subjects[0].namespace == '{{ $control }}'
+           && (variables.local
+             ? object.roleRef.kind == 'Role' && object.roleRef.name == object.metadata.name
+               && object.subjects[0].name == 'kustomize-controller'
+             : variables.reserved && object.roleRef.kind == 'ClusterRole' && object.roleRef.name == 'project-gitops-writer'
+               && object.subjects[0].name == object.metadata.name
+               && namespaceObject.metadata.?labels.orValue({}).exists(k, k == 'kube-dc.com/project')
+               && object.metadata.?annotations.orValue({})[?'kube-dc.com/project-uid'].orValue('') != ''
+               && object.metadata.annotations['kube-dc.com/project-uid'] ==
+                  {{ $creator }}))
+      message: Reserved GitOps writers require an exact Project grant.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: project-gitops-writers}
+spec:
+  policyName: project-gitops-writers
+  validationActions: [Deny]
+{{- end }}

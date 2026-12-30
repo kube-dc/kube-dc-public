@@ -56,6 +56,9 @@ rules:
   verbs:
   - create
   - patch
+# pods create/delete: the per-cluster scheduler configuration is checked in a
+# short-lived Pod (<cluster>-scheduler-check, no token, no API access) in the
+# cluster namespace before the control plane mounts it.
 - apiGroups:
   - ""
   resources:
@@ -64,6 +67,16 @@ rules:
   - get
   - list
   - watch
+  - create
+  - delete
+# Resize running etcd members of managed clusters in place, without evicting
+# them (KdcClusterDatastore autoscaling mode InPlace).
+- apiGroups:
+  - ""
+  resources:
+  - pods/resize
+  verbs:
+  - patch
 - apiGroups:
   - apps
   resources:
@@ -80,6 +93,8 @@ rules:
 # replicasets list: before arming a worker MachineHealthCheck on a CloudSigma
 # cluster, k8-manager verifies that no old CCM ReplicaSet can bring back a
 # pod that deletes Nodes (read uncached; list only).
+# The per-cluster scheduler configuration also lists the control-plane
+# ReplicaSets so it never deletes a configuration one of them names.
 - apiGroups:
   - apps
   resources:

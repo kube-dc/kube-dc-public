@@ -28,11 +28,13 @@ metadata:
      were removed then (chartcontract TestBackendHoldsNoUnusedGrants). */}}
 {{- $minimal := (.Values.backend.rbac).minimal }}
 rules:
-  {{- if .Values.platformApi.enabled }}
-  # The platform internal listener verifies the extension API server's token.
+  # The relay of an access tunnel proves which Pod it is (console-api
+  # scripts/tunnel/relay.ts), and the platform internal listener verifies the
+  # extension API server's token.
   - apiGroups: ["authentication.k8s.io"]
     resources: ["tokenreviews"]
     verbs: ["create"]
+  {{- if .Values.platformApi.enabled }}
   # Superadmin Provisioning API page (controllers/admin/provisioningApi.js):
   # machine clients are RBAC bindings. Kubernetes lets an identity bind only
   # the roles it may `bind` (or whose permissions it holds), so `bind` is
@@ -111,6 +113,12 @@ rules:
   - apiGroups: ["batch"]
     resources: ["cronjobs"]
     verbs: ["get", "list"]
+  # Applications and builds cluster-wide: the admin Applications page
+  # (docs/prd/application-operations.md, AO4). Reads only; tenants' own
+  # reads and writes use their token.
+  - apiGroups: ["apps.kube-dc.com"]
+    resources: ["applications", "applicationbuilds"]
+    verbs: ["get", "list"]
   # volumesnapshots (get/list): the admin OS-Images view lists golden images
   # cluster-wide (golden-images + golden-images-block) with the backend SA.
   - apiGroups: ["snapshot.storage.k8s.io"]
@@ -118,6 +126,10 @@ rules:
     # picker's badges (the caller's own StorageClass read gates it).
     resources: ["volumesnapshots", "volumesnapshotclasses"]
     verbs: ["get", "list"]
+  # The Project golden catalog compares retained releases with the live selection.
+  - apiGroups: ["kube-dc.com"]
+    resources: ["goldenimageselections"]
+    verbs: ["list"]
   {{- if $minimal }}
   # Reads only, and no Secrets or subresources (nodes/proxy, pods/log, ...).
   - apiGroups: [""]
@@ -333,7 +345,8 @@ rules:
     verbs: ["update", "patch"]
   - apiGroups: [""]
     resources: ["namespaces"]
-    verbs: ["create", "get", "list", "watch"]
+    # backend-organization-namespace limits these mutations to create rollback.
+    verbs: ["create", "get", "list", "watch", "patch", "delete"]
   # Object Storage: CephObjectStoreUser quota + S3 keys from rook-ceph.
   # cephclusters/cephblockpools/cephobjectstores are read by the admin console
   # Storage -> Ceph tab (GET /api/admin/storage/ceph -> getCephStorage), which

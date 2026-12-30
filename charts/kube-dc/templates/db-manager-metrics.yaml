@@ -40,6 +40,10 @@ spec:
       protocol: TCP
       targetPort: metrics
 ---
+{{- if .Values.controllerMetricsTLS.enabled }}
+{{ include "kube-dc.controllerMetrics.certificate" (dict "root" . "service" $metricsName "namespace" .Release.Namespace) }}
+---
+{{- end }}
 {{- if .Values.dbManager.metrics.serviceMonitor.enabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
@@ -66,9 +70,13 @@ spec:
       scheme: https
       interval: {{ .Values.dbManager.metrics.serviceMonitor.interval }}
       scrapeTimeout: {{ .Values.dbManager.metrics.serviceMonitor.scrapeTimeout }}
+{{- if .Values.controllerMetricsTLS.enabled }}
+{{- include "kube-dc.controllerMetrics.auth" (dict "root" . "service" $metricsName "namespace" .Release.Namespace) | nindent 6 }}
+{{- else }}
       bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
       tlsConfig:
         insecureSkipVerify: true
+{{- end }}
 ---
 {{- end }}
 {{- if .Values.dbManager.metrics.prometheusRule.enabled }}

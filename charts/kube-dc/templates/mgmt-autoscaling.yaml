@@ -223,7 +223,7 @@ spec:
         # EXACTLY the k8-manager Deployment's image expression — no invented
         # default (that template has none; Chart.AppVersion is the MANAGER's
         # convention, review finding): any divergence would miss the roll.
-        kube-dc.com/adapter-image: {{ .Values.k8Manager.image.tag | quote }}
+        kube-dc.com/adapter-image: {{ include "kube-dc.k8manager.image" . | quote }}
     spec:
       serviceAccountName: mgmt-cluster-autoscaler
       # The autoscaler must survive the very capacity shortage it fixes:

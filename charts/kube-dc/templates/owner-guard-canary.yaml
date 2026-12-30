@@ -60,10 +60,19 @@ spec:
       labels:
         app: owner-guard-probe-target
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: target
-          image: "{{ .Values.manager.image.repository }}:{{ .Values.manager.image.tag | default .Chart.AppVersion }}"
+          image: "{{ .Values.manager.image.repository }}:{{ .Values.manager.image.tag | default .Chart.AppVersion }}{{ with .Values.manager.image.digest }}@{{ . }}{{ end }}"
           command: ["/bin/true"]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

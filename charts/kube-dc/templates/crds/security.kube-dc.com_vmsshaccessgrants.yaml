@@ -1,0 +1,161 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: vmsshaccessgrants.security.kube-dc.com
+spec:
+  group: security.kube-dc.com
+  names:
+    kind: VMSSHAccessGrant
+    listKind: VMSSHAccessGrantList
+    plural: vmsshaccessgrants
+    singular: vmsshaccessgrant
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: VMSSHAccessGrant declares one source of SSH access for a managed
+          VM.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: VMSSHAccessGrantSpec grants one VM SSH role to a named member
+              or group.
+            properties:
+              expiresAt:
+                format: date-time
+                type: string
+              groupRef:
+                maxLength: 255
+                minLength: 1
+                type: string
+              memberRef:
+                description: VMSSHAccessMemberReference binds a tenant subject to
+                  continuous membership.
+                properties:
+                  membershipGeneration:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  subject:
+                    maxLength: 255
+                    minLength: 1
+                    type: string
+                required:
+                - membershipGeneration
+                - subject
+                type: object
+              methods:
+                items:
+                  description: VMSSHMethod identifies how a managed SSH connection
+                    is authenticated.
+                  enum:
+                  - browser
+                  - publicKey
+                  - certificate
+                  type: string
+                maxItems: 3
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              organization:
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                type: string
+              project:
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                type: string
+              projectUID:
+                maxLength: 128
+                minLength: 1
+                type: string
+              role:
+                description: VMSSHRole is the privilege of a named guest account.
+                enum:
+                - user
+                - administrator
+                type: string
+              vmRef:
+                description: VMSSHAccessVMReference identifies one incarnation of
+                  a VM in this namespace.
+                properties:
+                  name:
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                    type: string
+                  uid:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                - uid
+                type: object
+            required:
+            - methods
+            - organization
+            - project
+            - projectUID
+            - role
+            - vmRef
+            type: object
+            x-kubernetes-validations:
+            - message: choose a member or a group
+              rule: has(self.memberRef) != has(self.groupRef)
+            - message: the VM and Project references are immutable
+              rule: self.organization == oldSelf.organization && self.project == oldSelf.project
+                && self.projectUID == oldSelf.projectUID && self.vmRef == oldSelf.vmRef
+            - message: the grant recipient reference is immutable
+              rule: has(self.memberRef) == has(oldSelf.memberRef) && (!has(self.memberRef)
+                || self.memberRef == oldSelf.memberRef) && (has(self.memberRef) ||
+                self.groupRef == oldSelf.groupRef)
+          status:
+            description: |-
+              VMSSHAccessManifestStatus describes the last inspection of the desired state.
+              Authentication always checks live policy, including membership and key retirement.
+            properties:
+              observedGeneration:
+                format: int64
+                minimum: 0
+                type: integer
+              ready:
+                type: boolean
+              reason:
+                maxLength: 128
+                type: string
+            required:
+            - ready
+            type: object
+        required:
+        - spec
+        type: object
+    selectableFields:
+    - jsonPath: .spec.vmRef.uid
+    served: true
+    storage: true
+    subresources:
+      status: {}

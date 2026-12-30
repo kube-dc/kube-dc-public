@@ -4,6 +4,7 @@
 #   release namespace  Secrets rw (impersonation, SMTP), ConfigMaps write
 #                      (billing-plans, billing-config, branding, notifications)
 #   secretNamespaces   Secrets read, or rw with write: true
+#   Projects           the console login of a VM only, see the policy below
 # Test: hack/backend-rbac-wide-live-test.sh. Revert: minimal=false.
 # =============================================================================
 {{- if (.Values.backend.rbac).minimal }}
@@ -52,4 +53,101 @@ subjects:
     name: {{ $sa }}
     namespace: {{ $.Release.Namespace }}
 {{- end }}
+{{- $own := list }}
+{{- range $grants }}{{- if .write }}{{- $own = append $own .name }}{{- end }}{{- end }}
+---
+# The console login of a VM is one Secret in its Project: <vm>-console-credentials.
+# The backend writes it as itself for a caller who may create or change the VM
+# (ui/backend/controllers/create-vm/windowsCredentials.js) and reads it with the
+# caller's token. RBAC cannot limit create to a name pattern; the policy below
+# limits all three verbs to these Secrets.
+# Never add patch here. The API server applies a patch before any policy sees it,
+# and the error text of one that fails shows the stored Secret, in any namespace.
+# An update shows nothing stored, but the API server judges it before the policy
+# too: for an immutable Secret the answer tells whether a guess of all of its data
+# is right.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $sa }}-console-credentials
+  labels:
+    {{- $labels | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "update", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $sa }}-console-credentials
+  labels:
+    {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $sa }}-console-credentials
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: backend-console-credentials
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["secrets"]
+        scope: Namespaced
+  matchConditions:
+    - name: backend
+      expression: 'request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" .Release.Namespace $sa | toJson }}'
+    # Here a Role above lets the backend write other Secrets too.
+    - name: not-its-own-namespaces
+      expression: '!(request.namespace in {{ $own | toJson }})'
+  variables:
+    - name: secret
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: vm
+      expression: "variables.secret.metadata.?labels[?'kube-dc.com/vm'].orValue('')"
+    - name: options
+      expression: "has(request.options) && request.options != null ? request.options : {}"
+  validations:
+    - expression: "'kube-dc.com/project' in namespaceObject.metadata.?labels.orValue({})"
+      message: The backend writes Secrets of tenants in Projects only.
+      reason: Forbidden
+    - expression: |-
+        variables.vm != '' &&
+        variables.secret.metadata.name == variables.vm + '-console-credentials' &&
+        variables.secret.?type.orValue('') == 'Opaque' &&
+        (request.operation != 'UPDATE' || oldObject.metadata.?labels[?'kube-dc.com/vm'].orValue('') == variables.vm)
+      message: The backend may only write the console login of a VM in a Project.
+      reason: Forbidden
+    # Any other delete only marks the Secret and answers with all of it, the
+    # password included, even as a dry run.
+    - expression: |-
+        request.operation != 'DELETE' ||
+        (variables.options.?propagationPolicy.orValue('Background') == 'Background' &&
+         !variables.options.?orphanDependents.orValue(false) &&
+         size(oldObject.metadata.?finalizers.orValue([])) == 0)
+      message: The backend may only delete a console login that goes at once.
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: backend-console-credentials
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  policyName: backend-console-credentials
+  validationActions: [Deny]
 {{- end }}

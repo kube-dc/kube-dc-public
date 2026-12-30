@@ -1,0 +1,374 @@
+{{- /* Rendered whether VPN is on or off: the CRDs ship to every installation
+through the CRD artifact, and the policies must already guard them when an
+upgrade turns VPN on and the role rules appear. They match only the five VPN
+kinds. */ -}}
+{{- $vpnNamespace := toString ((.Values.vpn | default dict).namespace | default "kube-dc-vpn") -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString $vpnNamespace)) -}}
+{{- fail "vpn.namespace must be a namespace name" -}}
+{{- end -}}
+{{- /* The admission policy below embeds the resolver choices even while VPN is off. */ -}}
+{{- $allowedDNS := .Values.vpn.allowedDNSServers -}}
+{{- $dnsExcluded := include "kube-dc.vpn.privateDNSExclusions" . -}}
+{{- if not (kindIs "slice" $allowedDNS) -}}
+{{- fail "vpn.allowedDNSServers must be a list of IPv4 addresses" -}}
+{{- end -}}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" -}}
+{{- range $allowedDNS -}}
+{{- if or (not (kindIs "string" .)) (not (regexMatch (printf "^%s([.]%s){3}$" $octet $octet) .)) (regexMatch "^(0|127|169[.]254|22[4-9]|2[3-5][0-9])[.]" .) -}}
+{{- fail "vpn.allowedDNSServers requires unicast IPv4 addresses without ports" -}}
+{{- end -}}
+{{- end -}}
+{{- $managerUser := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.manager.serviceAccountName" .) -}}
+{{- $backendUser := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.backend.serviceAccountName" .) -}}
+{{- $ovnUser := toString ((.Values.vpn | default dict).kubeOvnControllerUsername | default "system:serviceaccount:kube-system:ovn") -}}
+{{- if not (regexMatch "^system:serviceaccount:[a-z0-9-]+:[a-z0-9-]+$" $ovnUser) -}}
+{{- fail "vpn.kubeOvnControllerUsername must be one ServiceAccount, system:serviceaccount:<namespace>:<name>" -}}
+{{- end -}}
+{{- /* GitOps writers (VPN2.2): one ServiceAccount per Organization, in a
+namespace only platform operators write. Rendered into the policy as a map
+from the ServiceAccount's username to its one Organization. */ -}}
+{{- $gitOpsWriters := dict -}}
+{{- $gitOpsOrganizations := dict -}}
+{{- $dns := "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" -}}
+{{- $reserved := list "platform" "machine" "master" "kube-dc" "system" "admin" "api" "www" "login" "sso" "default" "kube-system" "kube-public" -}}
+{{- /* Writers live only in namespaces the operator lists as written by
+platform operators alone: the check below that a namespace holds no Project
+or Organization needs the API server, and an offline render cannot make it. */ -}}
+{{- $writerNamespaces := (.Values.vpn | default dict).gitOpsWriterNamespaces | default (list "flux-system") -}}
+{{- $writerOrgs := list -}}
+{{- range $w := ((.Values.vpn | default dict).gitOpsWriters | default (list)) -}}
+{{- $writerOrgs = append $writerOrgs (toString ($w.organization | default "")) -}}
+{{- end -}}
+{{- range $w := ((.Values.vpn | default dict).gitOpsWriters | default (list)) -}}
+{{- $org := toString ($w.organization | default "") -}}
+{{- $saNS := toString ($w.serviceAccountNamespace | default "") -}}
+{{- $saName := toString ($w.serviceAccountName | default "") -}}
+{{- if or (not (regexMatch $dns $org)) (has $org $reserved) -}}
+{{- fail (printf "vpn.gitOpsWriters: organization %q must be an Organization name" $org) -}}
+{{- end -}}
+{{- if or (not (regexMatch $dns $saNS)) (not (regexMatch $dns $saName)) (eq $saName "default") -}}
+{{- fail "vpn.gitOpsWriters: serviceAccountNamespace and serviceAccountName must name a dedicated ServiceAccount" -}}
+{{- end -}}
+{{- if not (has $saNS $writerNamespaces) -}}
+{{- fail (printf "vpn.gitOpsWriters: %s is not in vpn.gitOpsWriterNamespaces, the namespaces only platform operators write" $saNS) -}}
+{{- end -}}
+{{- range $o := $writerOrgs -}}
+{{- if or (eq $saNS $o) (hasPrefix (printf "%s-" $o) $saNS) -}}
+{{- fail (printf "vpn.gitOpsWriters: %s is, or could become, a namespace of Organization %s; put the ServiceAccount of %s in another namespace" $saNS $o $org) -}}
+{{- end -}}
+{{- end -}}
+{{- $live := lookup "v1" "Namespace" "" $saNS -}}
+{{- if and $live (or (hasKey (($live.metadata).labels | default dict) "kube-dc.com/project") (lookup "kube-dc.com/v1" "Organization" $saNS "").items) -}}
+{{- fail (printf "vpn.gitOpsWriters: %s is a tenant namespace; use a namespace only platform operators write" $saNS) -}}
+{{- end -}}
+{{- $user := printf "system:serviceaccount:%s:%s" $saNS $saName -}}
+{{- if or (hasKey $gitOpsWriters $user) (hasKey $gitOpsOrganizations $org) -}}
+{{- fail "vpn.gitOpsWriters: one ServiceAccount per Organization, and one Organization per ServiceAccount" -}}
+{{- end -}}
+{{- $_ := set $gitOpsWriters $user $org -}}
+{{- $_ := set $gitOpsOrganizations $org $user -}}
+{{- end -}}
+# VPN access admission (docs/prd/vpn-access-implementation.md section 6). No
+# webhook: these policies run inside the API server and match only the five
+# VPN kinds, so they cannot refuse anything else.
+#
+# The garbage collector may also update: it removes the foregroundDeletion
+# finalizer and owner references with a patch.
+#
+# Declared kinds. RBAC lets Project admins write attachments and grants in their
+# Project (the role is shared with Organization admins); this policy narrows
+# writes to Organization admins of the namespace's own Organization, read from
+# the Project namespace's kube-dc.com/project annotation ("<org>/<project>").
+# A gateway lives in an Organization namespace, which is named after the
+# Organization. Status is the platform's.
+#
+# Two more writers (VPN2.2). A person of the namespace's Organization (RBAC
+# gives grant writes to the Project admin role) may write a grant for a
+# gateway named in the namespace's vpn.kube-dc.com/grant-delegation
+# annotation, which only the manager sets (kube-dc-vpn-grant-delegation
+# below). A GitOps writer from vpn.gitOpsWriters writes like an Organization
+# admin of its one Organization.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: kube-dc-vpn-declared
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kube-dc.com"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["vpngateways", "vpngateways/status", "projectvpnattachments", "projectvpnattachments/status"]
+      - apiGroups: ["security.kube-dc.com"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["vpnaccessgrants", "vpnaccessgrants/status"]
+  variables:
+    - name: kind
+      expression: "request.resource.resource"
+    - name: statusWrite
+      expression: "has(request.subResource) && request.subResource == 'status'"
+    - name: groups
+      expression: "has(request.userInfo.groups) ? request.userInfo.groups : []"
+    - name: platformAdmin
+      expression: "'system:masters' in variables.groups || 'platform:admin' in variables.groups"
+    - name: manager
+      expression: {{ printf "request.userInfo.username == '%s'" $managerUser | quote }}
+    - name: backend
+      expression: {{ printf "request.userInfo.username == '%s'" $backendUser | quote }}
+    - name: teardown
+      expression: |-
+        (request.operation == 'DELETE' && request.userInfo.username in [
+          'system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector',
+          'system:kube-controller-manager']) ||
+        (request.operation == 'UPDATE' && request.userInfo.username in [
+          'system:serviceaccount:kube-system:generic-garbage-collector',
+          'system:kube-controller-manager'])
+    - name: projectNamespace
+      expression: |-
+        namespaceObject != null && has(namespaceObject.metadata.labels) &&
+        'kube-dc.com/project' in namespaceObject.metadata.labels
+    - name: hasProjectRef
+      expression: |-
+        variables.projectNamespace && has(namespaceObject.metadata.annotations) &&
+        'kube-dc.com/project' in namespaceObject.metadata.annotations &&
+        namespaceObject.metadata.annotations['kube-dc.com/project'].matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?/[a-z0-9]([a-z0-9-]*[a-z0-9])?$')
+    - name: organization
+      expression: |-
+        variables.kind == 'vpngateways' ? request.namespace :
+        variables.hasProjectRef ? namespaceObject.metadata.annotations['kube-dc.com/project'].split('/')[0] : ''
+    - name: orgAdmin
+      expression: "variables.organization != '' && (variables.organization + ':org-admin') in variables.groups"
+    - name: gitOpsWriters
+      expression: '{{ $gitOpsWriters | toJson }}'
+    - name: gitOpsWriter
+      expression: |-
+        !variables.statusWrite && variables.organization != '' &&
+        request.userInfo.username in variables.gitOpsWriters &&
+        variables.gitOpsWriters[request.userInfo.username] == variables.organization
+    - name: delegation
+      expression: |-
+        variables.kind == 'vpnaccessgrants' && variables.hasProjectRef &&
+        'vpn.kube-dc.com/grant-delegation' in namespaceObject.metadata.annotations ?
+          namespaceObject.metadata.annotations['vpn.kube-dc.com/grant-delegation'].split(',') : []
+    - name: delegatedGrant
+      expression: |-
+        !variables.statusWrite && size(variables.delegation) > 0 &&
+        request.userInfo.username.startsWith(variables.organization + ':') &&
+        (request.operation == 'CREATE' || oldObject.spec.gatewayRef in variables.delegation) &&
+        (request.operation == 'DELETE' || object.spec.gatewayRef in variables.delegation)
+  validations:
+    - expression: |-
+        !variables.statusWrite || variables.platformAdmin ||
+        (variables.kind == 'vpnaccessgrants' ? variables.backend : variables.manager)
+      reason: Forbidden
+      message: "VPN status is written by the platform"
+    # Reject a bad edit before it can interrupt a working gateway. If a
+    # resolver was retired, still permit status, finalizers and clearing it.
+    - expression: |-
+        variables.kind != 'vpngateways' || variables.statusWrite || request.operation == 'DELETE' ||
+        !has(object.spec.dnsServers) ||
+        (request.operation == 'UPDATE' && has(oldObject.spec.dnsServers) && oldObject.spec.dnsServers == object.spec.dnsServers) ||
+        object.spec.dnsServers.all(s, s in {{ $allowedDNS | uniq | toJson }}
+        {{- if .Values.vpn.privateDNSOrganizations }}
+          || (variables.organization in {{ .Values.vpn.privateDNSOrganizations | toJson }} &&
+              isIP(s) && ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'].exists(c, cidr(c).containsIP(ip(s))) &&
+              !{{ $dnsExcluded }}.exists(c, cidr(c).containsIP(ip(s))))
+        {{- end }}
+        )
+      reason: Invalid
+      message: "Choose DNS servers allowed for this Organization outside protected networks"
+    - expression: |-
+        request.operation != 'CREATE' ||
+        (variables.kind == 'vpngateways' ?
+          namespaceObject != null && !variables.projectNamespace :
+          variables.hasProjectRef)
+      reason: Invalid
+      message: "a VPNGateway belongs in an Organization namespace; a ProjectVPNAttachment or VPNAccessGrant belongs in a Project namespace"
+    - expression: |-
+        variables.statusWrite || variables.platformAdmin || variables.teardown || variables.orgAdmin ||
+        variables.gitOpsWriter || variables.delegatedGrant ||
+        (variables.manager && request.operation != 'CREATE')
+      reason: Forbidden
+      message: "only an Organization admin of this namespace's Organization can change VPN gateways, attachments and grants; a Project admin can change grants only for a gateway that delegates them and is attached to the Project"
+    # Finalizers and owner references are the platform's: a tenant who removed
+    # the manager's finalizer would skip drain-first teardown, and one who added
+    # a finalizer could hold the namespace in Terminating.
+    - expression: |-
+        request.operation == 'DELETE' || variables.statusWrite || variables.platformAdmin || variables.manager || variables.teardown ||
+        (request.operation == 'CREATE' ?
+          (!has(object.metadata.finalizers) || size(object.metadata.finalizers) == 0) &&
+          (!has(object.metadata.ownerReferences) || size(object.metadata.ownerReferences) == 0) :
+          has(object.metadata.finalizers) == has(oldObject.metadata.finalizers) &&
+          (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers) &&
+          has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences) &&
+          (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences == oldObject.metadata.ownerReferences))
+      reason: Forbidden
+      message: "finalizers and owner references of VPN objects are set by the platform"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: kube-dc-vpn-declared
+spec:
+  policyName: kube-dc-vpn-declared
+  validationActions: [Deny]
+---
+# The grant delegation annotation on a Project namespace is the manager's
+# (internal/vpn/delegation.go): kube-dc-vpn-declared admits a Project admin's
+# grant on it. Only namespace updates are checked, and an unchanged value
+# passes at once, so teardown and other namespace writes never reach the
+# other terms. Creates are not checked: only platform components create
+# namespaces; on a restored namespace the manager's attachment sync or its
+# sweep (every 10 minutes) corrects the annotation. A namespace status write can
+# carry metadata, so the subresources are matched too.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: kube-dc-vpn-grant-delegation
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["namespaces", "namespaces/status", "namespaces/finalize"]
+  variables:
+    - name: key
+      expression: "'vpn.kube-dc.com/grant-delegation'"
+    - name: before
+      expression: "has(oldObject.metadata.annotations) && variables.key in oldObject.metadata.annotations ? oldObject.metadata.annotations[variables.key] : ''"
+    - name: after
+      expression: "has(object.metadata.annotations) && variables.key in object.metadata.annotations ? object.metadata.annotations[variables.key] : ''"
+  validations:
+    - expression: |-
+        variables.before == variables.after ||
+        (!has(request.subResource) && request.userInfo.username == {{ printf "'%s'" $managerUser }}) ||
+        (has(request.userInfo.groups) && ('system:masters' in request.userInfo.groups || 'platform:admin' in request.userInfo.groups))
+      reason: Forbidden
+      message: "the VPN grant delegation annotation is set by the platform"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: kube-dc-vpn-grant-delegation
+spec:
+  policyName: kube-dc-vpn-grant-delegation
+  validationActions: [Deny]
+---
+# Generated kinds. VPNDevice and VPNPeerSet are written only by the access
+# service (the backend's managed SSH sidecar). The gateway agent, a
+# ServiceAccount in the VPN namespace, writes peer set status; its Role limits
+# it to its own peer set by name. The manager may clean up.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: kube-dc-vpn-generated
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["security.kube-dc.com"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["vpndevices", "vpndevices/status", "vpnpeersets", "vpnpeersets/status"]
+  variables:
+    - name: kind
+      expression: "request.resource.resource"
+    - name: statusWrite
+      expression: "has(request.subResource) && request.subResource == 'status'"
+    - name: platformAdmin
+      expression: |-
+        has(request.userInfo.groups) &&
+        ('system:masters' in request.userInfo.groups || 'platform:admin' in request.userInfo.groups)
+    - name: manager
+      expression: {{ printf "request.userInfo.username == '%s'" $managerUser | quote }}
+    - name: backend
+      expression: {{ printf "request.userInfo.username == '%s'" $backendUser | quote }}
+    - name: gatewayAgent
+      expression: {{ printf "request.userInfo.username.startsWith('system:serviceaccount:%s:')" $vpnNamespace | quote }}
+    - name: projectNamespace
+      expression: |-
+        namespaceObject != null && has(namespaceObject.metadata.labels) &&
+        'kube-dc.com/project' in namespaceObject.metadata.labels
+    - name: teardown
+      expression: |-
+        (request.operation == 'DELETE' && request.userInfo.username in [
+          'system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector',
+          'system:kube-controller-manager']) ||
+        (request.operation == 'UPDATE' && request.userInfo.username in [
+          'system:serviceaccount:kube-system:generic-garbage-collector',
+          'system:kube-controller-manager'])
+  validations:
+    - expression: |-
+        variables.platformAdmin || variables.teardown ||
+        (variables.kind == 'vpnpeersets' && variables.statusWrite ? variables.gatewayAgent :
+          variables.backend || (variables.manager && request.operation != 'CREATE'))
+      reason: Forbidden
+      message: "VPN devices and peer sets are written only by the platform's access service"
+    - expression: |-
+        request.operation != 'CREATE' ||
+        (variables.kind == 'vpnpeersets' ? request.namespace == {{ $vpnNamespace | squote }} :
+          namespaceObject != null && !variables.projectNamespace)
+      reason: Invalid
+      message: {{ printf "a VPNPeerSet belongs in the %s namespace; a VPNDevice belongs in its Organization namespace" $vpnNamespace | quote }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: kube-dc-vpn-generated
+spec:
+  policyName: kube-dc-vpn-generated
+  validationActions: [Deny]
+---
+# Objects the manager makes for VPN (section 4): the gateway workload and its
+# identity in the VPN namespace, link subnets and their network definitions,
+# and the address side (EIp, Service, Endpoints) and read access in Project
+# namespaces. They carry kube-dc.com/vpn-generated; only platform identities
+# may create, change or delete such an object, or remove the label. A tenant
+# who rewrote the Endpoints in an edge Project could send VPN traffic
+# elsewhere. The match condition names only labelled objects.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: kube-dc-vpn-workload
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["", "apps", "policy", "k8s.cni.cncf.io", "kubeovn.io", "kube-dc.com", "rbac.authorization.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["configmaps", "secrets", "serviceaccounts", "services", "endpoints", "deployments", "poddisruptionbudgets",
+          "network-attachment-definitions", "subnets", "eips", "roles", "rolebindings"]
+  matchConditions:
+    - name: vpn-generated
+      expression: |-
+        (request.operation != 'DELETE' && has(object.metadata.labels) && 'kube-dc.com/vpn-generated' in object.metadata.labels) ||
+        (request.operation != 'CREATE' && has(oldObject.metadata.labels) && 'kube-dc.com/vpn-generated' in oldObject.metadata.labels)
+  validations:
+    - expression: |-
+        (has(request.userInfo.groups) && ('system:masters' in request.userInfo.groups || 'platform:admin' in request.userInfo.groups)) ||
+        request.userInfo.username in [{{ $managerUser | quote }}, {{ $backendUser | quote }}, {{ $ovnUser | quote }}] ||
+        (request.operation == 'DELETE' && request.userInfo.username in [
+          'system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector',
+          'system:serviceaccount:kube-system:endpoint-controller',
+          'system:kube-controller-manager']) ||
+        (request.operation == 'UPDATE' && request.userInfo.username in [
+          'system:serviceaccount:kube-system:generic-garbage-collector',
+          'system:kube-controller-manager'])
+      reason: Forbidden
+      message: "objects the platform made for VPN are changed only by the platform"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: kube-dc-vpn-workload
+spec:
+  policyName: kube-dc-vpn-workload
+  validationActions: [Deny]

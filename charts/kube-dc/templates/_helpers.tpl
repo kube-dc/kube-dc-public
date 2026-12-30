@@ -295,18 +295,16 @@ mode remains upgrade-neutral. Explicit modes form the new fleet contract.
 {{- end -}}
 
 {{/*
-kube-dc.manager.failClosedAdmission — "this installation depends on the
-manager's admission being available". FOUR features put a fail-closed webhook
-on the ordinary tenant path: tenant-VLAN attachment (projectNetwork), routed
-networks, managed-services protection, and FIP source policy. They share one definition:
-the budget, the replica floor and the node spread were previously derived from
+Fail-closed manager admission includes project and routed networks, managed
+service protection, FIP source policy and selected DNS deployments. Keep
+the budget, replica floor and node spread together. They were previously derived from
 different subsets of them, so a managed-services-only installation got the
 budget but neither a replica floor nor a spread, and both manager replicas
 could land on one node while ordinary tenant Pod/PVC/Secret admission depended
 on them (release-boundary review 2026-09-05, F3).
 */}}
 {{- define "kube-dc.manager.failClosedAdmission" -}}
-{{- if and .Values.manager.webhook.enabled (or .Values.projectNetwork.enabled .Values.routedNetwork.enabled .Values.projectPolicies.protectManagedServices.enabled .Values.manager.fipSourcePolicy.enabled) -}}
+{{- if and .Values.manager.webhook.enabled (or .Values.projectNetwork.enabled .Values.routedNetwork.enabled .Values.projectPolicies.protectManagedServices.enabled .Values.manager.fipSourcePolicy.enabled .Values.tenantPortSecurity.dnsProjects .Values.tenantPortSecurity.dnsAllProjects) -}}
 true
 {{- end -}}
 {{- end }}
@@ -424,7 +422,7 @@ Renders nothing.
 {{- /* The platform's own trust graph and the built-in engines: never a root or a hop of an extra family. */ -}}
 {{- /* Reserved by GROUP and KIND / RESOURCE, whatever the version: a second served version of the same CRD is the same object. */ -}}
 {{- $platformRoots := list "kamaji.clastix.io/TenantControlPlane" "k8s.kube-dc.com/KdcCluster" "k8s.kube-dc.com/KdcClusterDatastore" "db.kube-dc.com/KdcDatabase" "postgresql.cnpg.io/Cluster" "k8s.mariadb.com/MariaDB" -}}
-{{- $builtinOps := list "postgresql.cnpg.io/backups" "postgresql.cnpg.io/scheduledbackups" "postgresql.cnpg.io/publications" "postgresql.cnpg.io/subscriptions" "k8s.mariadb.com/backups" "k8s.mariadb.com/physicalbackups" "k8s.mariadb.com/restores" "k8s.mariadb.com/pointintimerecoveries" "k8s.mariadb.com/sqljobs" "k8s.mariadb.com/users" "k8s.mariadb.com/grants" "k8s.mariadb.com/databases" "k8s.mariadb.com/connections" "k8s.mariadb.com/maxscales" -}}
+{{- $builtinOps := list "postgresql.cnpg.io/backups" "postgresql.cnpg.io/scheduledbackups" "postgresql.cnpg.io/publications" "postgresql.cnpg.io/subscriptions" "postgresql.cnpg.io/databaseroles" "k8s.mariadb.com/backups" "k8s.mariadb.com/physicalbackups" "k8s.mariadb.com/restores" "k8s.mariadb.com/pointintimerecoveries" "k8s.mariadb.com/sqljobs" "k8s.mariadb.com/users" "k8s.mariadb.com/grants" "k8s.mariadb.com/databases" "k8s.mariadb.com/connections" "k8s.mariadb.com/maxscales" -}}
 {{- $reservedSuffixes := list "kube-dc.com" "kamaji.clastix.io" "kubevirt.io" "x-k8s.io" -}}
 {{- $kubeSystemGroups := list "" "apps" "batch" -}}
 {{- /* Groups the reference gate judges with hand-written handlers (matched by group and resource before the registry): no extra family may declare operations or passthroughs there. */ -}}
@@ -969,5 +967,709 @@ treats a zero memory limit as none.
 {{- $q := ternary "" (toString .) (kindIs "invalid" .) | trim -}}
 {{- if and $q (not (hasPrefix "-" $q)) (not (regexMatch "^[+]?0*([.]0*)?([a-zA-Z]+)?$" $q)) -}}
 true
+{{- end -}}
+{{- end -}}
+
+{{- /* The non-secret Fleet baseline of Platform settings -> Integrations
+(docs/prd/integrations-settings.md, ui/backend/services/integrations/fleet.js).
+Secrets stay in the Secrets it names. */}}
+{{- define "kube-dc.integrations.fleet" -}}
+{{- $gh := .Values.githubApp | default dict -}}
+{{- $ghw := $gh.webhook | default dict -}}
+{{- $ghb := $gh.builds | default dict -}}
+{{- $mcp := .Values.backend.mcp | default dict -}}
+{{- $worker := .Values.backend.worker | default dict -}}
+{{- $int := .Values.integrations | default dict -}}
+{{- $backend := include "kube-dc.backend.fullname" . -}}
+{{- /* A numeric appId from a values file is a float to Helm: print it whole. */ -}}
+{{- $appId := "" -}}
+{{- if kindIs "float64" $gh.appId }}{{ $appId = printf "%.0f" $gh.appId }}{{ else if $gh.appId }}{{ $appId = toString $gh.appId }}{{ end -}}
+{{- $doc := dict
+  "consoleOverrides" (eq (include "kube-dc.integrations.consoleOverrides" .) "true")
+  "namespace" .Release.Namespace
+  "backendURL" (ternary (printf "https://%s" .Values.backend.gateway.hostname) "" (not (empty .Values.backend.gateway.hostname)))
+  "consoleURL" (ternary (printf "https://%s" .Values.frontend.gateway.hostname) "" (not (empty .Values.frontend.gateway.hostname)))
+  "adminURL" (ternary (printf "https://%s" (include "kube-dc.adminHost" .)) "" (not (empty (include "kube-dc.adminHost" .))))
+  "lokiNamespace" ($int.lokiNamespace | default "monitoring")
+  "worker" (dict "enabled" ($worker.enabled | default false))
+  "deployments" (dict "mcp" (printf "%s-mcp" $backend) "worker" (printf "%s-worker" $backend))
+  "mcpPodName" (printf "%s-mcp" (include "kube-dc.backend.name" .))
+  "github" (dict
+    "enabled" ($gh.enabled | default false)
+    "appId" $appId
+    "slug" ($gh.slug | default "")
+    "clientId" ($gh.clientId | default "")
+    "secretName" ($gh.secretName | default "github-app")
+    "privateKeyKey" ($gh.privateKeyKey | default "private-key.pem")
+    "clientSecretName" ($gh.clientSecretName | default "")
+    "clientSecretKey" ($gh.clientSecretKey | default "client-secret")
+    "webhook" (dict "enabled" (and ($gh.enabled | default false) ($ghw.enabled | default false)) "receiver" (include "kube-dc.github.webhookReceiver" . | eq "true") "secretName" ($ghw.secretName | default "") "secretKey" ($ghw.secretKey | default "webhook-secret"))
+    "builds" (dict "enabled" (and ($gh.enabled | default false) ($ghb.enabled | default false)) "image" (not (empty $ghb.image))))
+  "mcp" (dict
+    "enabled" ($mcp.enabled | default false)
+    "publicURL" (ternary (include "kube-dc.mcp.publicURL" .) "" ($mcp.enabled | default false))
+    "replicas" (int ($mcp.replicaCount | default 0))
+    "trustedRedirectHosts" ($mcp.trustedRedirectHosts | default list)
+    "cimdClientDomains" ($mcp.cimdClientDomains | default list)
+    "preregisteredApps" ($mcp.preregisteredApps | default list)
+    "enforceReadOnly" ($mcp.enforceReadOnly | default false)) -}}
+{{- toJson $doc -}}
+{{- end }}
+
+{{- /* Whether Fleet configures the App's webhook (its secret is mounted). */}}
+{{- define "kube-dc.github.fleetWebhook" -}}
+{{- $gh := .Values.githubApp | default dict -}}
+{{- if and $gh.enabled ($gh.webhook | default dict).enabled }}true{{ else }}false{{ end -}}
+{{- end }}
+
+{{- /* Whether the console may set the GitHub App and the MCP lists
+(integrations.consoleOverrides, default on). */}}
+{{- define "kube-dc.integrations.consoleOverrides" -}}
+{{- $int := .Values.integrations | default dict -}}
+{{- if ne (toString $int.consoleOverrides) "false" }}true{{ else }}false{{ end -}}
+{{- end }}
+
+{{- /* Whether the manager runs the GitHub webhook receiver: for Fleet's App
+with its webhook, and whenever the console may connect an App (the manager
+then reads the secret from Secret integrations-settings). */}}
+{{- define "kube-dc.github.webhookReceiver" -}}
+{{- if or (eq (include "kube-dc.github.fleetWebhook" .) "true") (and (eq (include "kube-dc.integrations.consoleOverrides" .) "true") .Values.backend.gateway.hostname) }}true{{ else }}false{{ end -}}
+{{- end }}
+
+{{- /* Whether the GitHub endpoints of the backend worker are offered to the
+API and MCP pods: for Fleet's App, or one the console may connect. */}}
+{{- define "kube-dc.github.workerEndpoints" -}}
+{{- $worker := .Values.backend.worker | default dict -}}
+{{- if and $worker.enabled (or (.Values.githubApp | default dict).enabled (eq (include "kube-dc.integrations.consoleOverrides" .) "true")) }}true{{ else }}false{{ end -}}
+{{- end }}
+
+{{- /* The admin console's host: adminFrontend.gateway.hostname, else
+admin.<domain> beside the console (ui runtime config, integrations). */}}
+{{- define "kube-dc.adminHost" -}}
+{{- if .Values.adminFrontend.gateway.hostname -}}
+{{- .Values.adminFrontend.gateway.hostname -}}
+{{- else if .Values.frontend.gateway.hostname -}}
+{{- printf "admin.%s" (trimPrefix "console." .Values.frontend.gateway.hostname) -}}
+{{- end -}}
+{{- end }}
+
+{{- /*
+kube-dc.apps.serviceAccountName -- the Application API controller's service
+account (docs/prd/application-crd.md, slice 2).
+*/ -}}
+{{- define "kube-dc.apps.serviceAccountName" -}}
+{{- printf "%s-apps-controller" (include "kube-dc.manager.fullname" . | trunc 47 | trimSuffix "-") }}
+{{- end }}
+
+{{- /*
+kube-dc.apps.namespace -- the controller's own namespace (apps.namespace). Not
+the release namespace and no platform or exempt namespace: the platform's
+policies exempt ServiceAccounts there by namespace prefix, and this account
+must meet every tenant policy, with only the allowances made for it by name.
+*/ -}}
+{{- define "kube-dc.apps.namespace" -}}
+{{- $ns := toString (.Values.apps.namespace | default "") -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns) -}}
+{{- fail (printf "apps.namespace %q is not a namespace name" $ns) -}}
+{{- end -}}
+{{- if gt (len $ns) 63 -}}{{- fail "apps.namespace is longer than 63" -}}{{- end -}}
+{{- $platform := list .Release.Namespace "kube-dc" "default" "kube-system" "kube-public" "kube-node-lease" "kubevirt" "kamaji-system" "capi-system" "capk-system" "capcs-system" "capi-k3s-bootstrap-system" "capi-k3s-control-plane-system" "capi-kubeadm-bootstrap-system" "capi-kubeadm-control-plane-system" "cnpg-system" "mariadb-system" "hnc-system" "cert-manager" "flux-system" -}}
+{{- if or (has $ns $platform) (has $ns (include "kube-dc.managedServices.exemptNamespaces" . | fromJsonArray)) -}}
+{{- fail (printf "apps.namespace %q is a platform namespace; the app controller needs a namespace of its own" $ns) -}}
+{{- end -}}
+{{- $ns -}}
+{{- end }}
+
+{{- /*
+kube-dc.apps.projectRole -- the ClusterRole bound in every project, named for
+the account's namespace too: a changed apps.namespace makes Helm delete the
+old role, so a binding still naming the old account (a project whose sync is
+behind) grants nothing, whoever later owns a namespace of the old name.
+*/ -}}
+{{- define "kube-dc.apps.projectRole" -}}
+{{- printf "%s-project-%s" (include "kube-dc.apps.serviceAccountName" .) (include "kube-dc.apps.namespace" .) -}}
+{{- end }}
+
+{{- /*
+kube-dc.apps.username -- the controller's ServiceAccount username.
+*/ -}}
+{{- define "kube-dc.apps.username" -}}
+{{- printf "system:serviceaccount:%s:%s" (include "kube-dc.apps.namespace" .) (include "kube-dc.apps.serviceAccountName" .) -}}
+{{- end }}
+
+{{/*
+Managed SSH auto-enable (docs/prd/vm-ssh-on-by-default.md §5): the first
+condition that does not hold, or nothing.
+*/}}
+{{- define "kube-dc.vmSSH.unmetCondition" -}}
+{{- $autoscaling := .Values.backend.autoscaling | default dict -}}
+{{- $apiReplicas := ternary (int $autoscaling.maxReplicas) (int .Values.backend.replicaCount) ($autoscaling.enabled | default false) | max 1 -}}
+{{- if not (.Values.manager.openBao | default dict).enabled -}}manager.openBao.enabled is off
+{{- else if not (.Values.backend.consoleApi | default dict).enabled -}}backend.consoleApi.enabled is off
+{{- else if not (.Values.manager.webhook | default dict).enabled -}}manager.webhook.enabled is off
+{{- else if or (gt $apiReplicas 1) $autoscaling.enabled -}}the backend API needs one replica without autoscaling
+{{- else if not (.Values.backend.gateway | default dict).hostname -}}backend.gateway.hostname is empty
+{{- end -}}
+{{- end }}
+
+{{/*
+"true" when managed SSH is on, else empty. Unset (or "auto") turns it on only
+when every condition holds; an explicit true is checked, and fails loudly, in
+backend-deployment.yaml; false is off.
+*/}}
+{{- define "kube-dc.vmSSH.enabled" -}}
+{{- $set := include "kube-dc.vmSSH.enabledSetting" . -}}
+{{- if eq $set "auto" -}}
+{{- if not (include "kube-dc.vmSSH.unmetCondition" .) -}}true{{- end -}}
+{{- else if eq $set "true" -}}true
+{{- end -}}
+{{- end }}
+
+{{/*
+Resolve the generated enrollment endpoint after all site patches have
+applied. Keep explicit origins subject to the existing admission checks.
+*/}}
+{{- define "kube-dc.vmSSH.enrollmentOrigin" -}}
+{{- $ssh := .Values.backend.vmSSH | default dict -}}
+{{- if $ssh.ephemeralCreateOrigin -}}
+{{- $ssh.ephemeralCreateOrigin -}}
+{{- else if and $ssh.autoEnrollment (include "kube-dc.vmSSH.enabled" .) -}}
+{{- printf "https://%s" .Values.backend.gateway.hostname -}}
+{{- end -}}
+{{- end }}
+
+{{- /* backend.vmSSH.enabled as auto, true or false. */ -}}
+{{- define "kube-dc.vmSSH.enabledSetting" -}}
+{{- $ssh := .Values.backend.vmSSH | default dict -}}
+{{- $set := "auto" -}}
+{{- if and (hasKey $ssh "enabled") (not (kindIs "invalid" $ssh.enabled)) (ne (toString $ssh.enabled) "") -}}
+{{- $set = toString $ssh.enabled -}}
+{{- end -}}
+{{- if not (has $set (list "auto" "true" "false")) -}}
+{{- fail "backend.vmSSH.enabled must be true, false, or unset for auto" -}}
+{{- end -}}
+{{- $set -}}
+{{- end }}
+
+{{/*
+Managed SSH Organization scope: "all" or a JSON list (VMSSH_ORGANIZATION_SCOPE).
+The deprecated pilotOrganizations, when non-empty, is the list.
+*/}}
+{{- define "kube-dc.vmSSH.organizationScope" -}}
+{{- $ssh := .Values.backend.vmSSH | default dict -}}
+{{- $pilots := $ssh.pilotOrganizations | default list -}}
+{{- $orgs := $ssh.organizations -}}
+{{- $list := list -}}
+{{- if $pilots -}}
+{{- if and (kindIs "slice" $orgs) (not (deepEqual $orgs $pilots)) -}}
+{{- fail "set backend.vmSSH.organizations or the deprecated pilotOrganizations, not both" -}}
+{{- end -}}
+{{- $list = $pilots -}}
+{{- else if or (kindIs "invalid" $orgs) (eq (toString $orgs) "") (eq (toString $orgs) "all") -}}
+{{- $list = "all" -}}
+{{- else if kindIs "slice" $orgs -}}
+{{- $list = $orgs -}}
+{{- else -}}
+{{- fail "backend.vmSSH.organizations must be all or a list of Organization names" -}}
+{{- end -}}
+{{- if kindIs "string" $list -}}all
+{{- else -}}
+{{- range $list -}}
+{{- if or (not (kindIs "string" .)) (not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString .))) (has . (list "master" "sso")) -}}
+{{- fail "backend.vmSSH.organizations requires tenant Organization names" -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $list -}}
+{{- end -}}
+{{- end }}
+
+{{- /* Bind pilot release to the exact CEL shipped with this manager. */ -}}
+{{- define "kube-dc.vmSSH.pilotAdmissionDigests" -}}
+{{- $digests := dict -}}
+{{- range $file := list "vap-protect-vm-ssh-access.yaml" "vap-vm-ssh-launcher.yaml" "vap-vm-ssh-provision.yaml" "vap-vm-ssh-adoption-operation.yaml" "vap-vm-ssh-persistent-root.yaml" "vap-vm-ssh-project-catalog.yaml" -}}
+  {{- $rendered := include (printf "%s/%s" $.Template.BasePath $file) $ | trim -}}
+  {{- range $document := splitList "\n---\n" $rendered -}}
+    {{- $policy := fromYaml $document -}}
+    {{- if eq (get $policy "kind") "ValidatingAdmissionPolicy" -}}
+      {{- $parts := list -}}
+      {{- range $policy.spec.variables -}}
+        {{- $parts = append $parts (list "variable" .name (trim .expression)) -}}
+      {{- end -}}
+      {{- range $policy.spec.matchConditions -}}
+        {{- $parts = append $parts (list "condition" .name (trim .expression)) -}}
+      {{- end -}}
+      {{- range $policy.spec.validations -}}
+        {{- $parts = append $parts (list "validation" (trim .expression)) -}}
+      {{- end -}}
+      {{- $_ := set $digests $policy.metadata.name (sha256sum (mustToJson $parts)) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- mustToJson $digests -}}
+{{- end }}
+{{/*
+Namespace incarnations pinned by protected root approvals. Admission uses these
+exact pins for older Projects that predate the namespace creation stamp.
+*/}}
+{{- define "kube-dc.vmSSHRootNamespacePins" -}}
+{{- $pins := dict -}}
+{{- $ssh := .Values.backend.vmSSH | default dict -}}
+{{- range $root := $ssh.persistentCreateRoots -}}
+  {{- $project := dig "qualification" "project" (dict) $root -}}
+  {{- $namespace := dig "snapshot" "namespace" "" $project -}}
+  {{- $uid := dig "snapshot" "namespaceUID" "" $project -}}
+  {{- if and $namespace $uid $project.organization $project.name $project.uid -}}
+    {{- $pin := dict "namespaceUID" $uid "organization" $project.organization "project" $project.name "projectUID" $project.uid -}}
+    {{- if and (hasKey $pins $namespace) (not (deepEqual (get $pins $namespace) $pin)) -}}
+      {{- fail "persistent VM SSH roots disagree about the Project namespace incarnation" -}}
+    {{- end -}}
+    {{- $_ := set $pins $namespace $pin -}}
+  {{- end -}}
+{{- end -}}
+{{- toJson $pins -}}
+{{- end -}}
+{{- define "kube-dc.snapshotControllerUsername" -}}
+{{- $catalog := .Values.osImages | default dict -}}
+{{- $managed := ((.Values.backend | default dict).vmSSH | default dict) -}}
+{{- $catalog.snapshotControllerUsername | default $managed.persistentSnapshotControllerUsername | default "system:serviceaccount:kube-system:rke2-snapshot-controller" -}}
+{{- end -}}
+
+{{/*
+Project image catalog mode (docs/prd/vm-ssh-project-image-catalog-contract.md
+§5): off, shadow, dynamic or paused. An unquoted YAML off is false, which
+default turns into "off".
+*/}}
+{{- define "kube-dc.vmSSH.catalogMode" -}}
+{{- $ssh := .Values.backend.vmSSH | default dict -}}
+{{- /* A generated catalog must not extend namespace attestation if the
+      site disabled managed SSH. Preserve explicitly configured older sites. */ -}}
+{{- if and $ssh.autoEnrollment (not (include "kube-dc.vmSSH.enabled" .)) -}}
+off
+{{- else -}}
+{{- ($ssh.projectCatalog | default dict).mode | default "off" | toString -}}
+{{- end -}}
+{{- end }}
+{{/*
+The managed SSH candidate collection mode (backend.vmSSH.candidateCollection).
+Unset, null or empty is the default, report. Unquoted YAML off and on are booleans:
+false is off and true is on.
+*/}}
+{{- define "kube-dc.vmSSH.candidateCollectionMode" -}}
+{{- $collection := (.Values.backend.vmSSH | default dict).candidateCollection | default dict -}}
+{{- $mode := get $collection "mode" -}}
+{{- if or (kindIs "invalid" $mode) (eq (toString $mode) "") -}}report
+{{- else if kindIs "bool" $mode -}}{{ ternary "on" "off" $mode }}
+{{- else -}}{{ $mode | toString }}
+{{- end -}}
+{{- end }}
+{{/*
+The identities namespace teardown deletes VM SSH records with. One list for
+every policy, so they cannot drift (contract §5).
+*/}}
+{{- define "kube-dc.vmSSH.teardownIdentities" -}}
+['system:serviceaccount:kube-system:namespace-controller', {{ include "kube-dc.vmSSH.gcIdentities" . }}]
+{{- end }}
+{{/* Only these identities remove the orphan finalizer after an approved delete. */}}
+{{- define "kube-dc.vmSSH.gcIdentities" -}}
+'system:serviceaccount:kube-system:generic-garbage-collector', 'system:kube-controller-manager'
+{{- end }}
+{{/*
+The strict manager identity test of the namespace attestation policy.
+*/}}
+{{- define "kube-dc.vmSSH.managerIdentity" -}}
+request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.manager.serviceAccountName" .) | quote }} &&
+has(request.userInfo.uid) && request.userInfo.uid != '' &&
+has(request.userInfo.groups) && 'system:serviceaccounts' in request.userInfo.groups &&
+{{ printf "system:serviceaccounts:%s" .Release.Namespace | quote }} in request.userInfo.groups
+{{- end }}
+{{/*
+The same test for the backend service account.
+*/}}
+{{- define "kube-dc.vmSSH.backendIdentity" -}}
+request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.backend.serviceAccountName" .) | quote }} &&
+has(request.userInfo.uid) && request.userInfo.uid != '' &&
+has(request.userInfo.groups) && 'system:serviceaccounts' in request.userInfo.groups &&
+{{ printf "system:serviceaccounts:%s" .Release.Namespace | quote }} in request.userInfo.groups
+{{- end }}
+
+{{- define "kube-dc.projectCIDRReserved" -}}
+{{- $reserved := join "," .reserved -}}
+{{- $endpoints := join "," .reservedPlatformEndpoints -}}
+{{- join "," (compact (list $reserved $endpoints)) -}}
+{{- end -}}
+
+{{- define "kube-dc.controllerMetrics.secret" -}}
+{{- printf "%s-tls" (. | trunc 59 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "kube-dc.controllerMetrics.certificate" -}}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "kube-dc.controllerMetrics.secret" .service }}
+  namespace: {{ .namespace }}
+spec:
+  secretName: {{ include "kube-dc.controllerMetrics.secret" .service }}
+  issuerRef:
+    name: {{ required "controllerMetricsTLS.clusterIssuer is required" .root.Values.controllerMetricsTLS.clusterIssuer }}
+    kind: ClusterIssuer
+  dnsNames: [{{ printf "%s.%s.svc" .service .namespace | quote }}]
+  usages: [server auth]
+  privateKey:
+    rotationPolicy: Always
+{{- end -}}
+
+{{- define "kube-dc.controllerMetrics.auth" -}}
+followRedirects: false
+authorization:
+  type: Bearer
+  credentials:
+    name: {{ required "controllerMetricsTLS.credentialSecret is required" .root.Values.controllerMetricsTLS.credentialSecret }}
+    key: token
+tlsConfig:
+  ca:
+    secret:
+      name: {{ .root.Values.controllerMetricsTLS.credentialSecret }}
+      key: ca.crt
+  serverName: {{ printf "%s.%s.svc" .service .namespace | quote }}
+{{- end -}}
+
+{{- define "kube-dc.controllerMetrics.mount" -}}
+- name: controller-metrics-tls
+  mountPath: /tmp/k8s-metrics-server/serving-certs
+  readOnly: true
+{{- end -}}
+
+{{- define "kube-dc.controllerMetrics.volume" -}}
+- name: controller-metrics-tls
+  secret:
+    secretName: {{ include "kube-dc.controllerMetrics.secret" . }}
+    items:
+    - {key: tls.crt, path: tls.crt}
+    - {key: tls.key, path: tls.key}
+{{- end -}}
+
+{{/*
+VPN access (docs/prd/vpn-access-implementation.md section 8): vpn.enabled as
+auto, true or false.
+*/}}
+{{- define "kube-dc.vpn.enabledSetting" -}}
+{{- $vpn := .Values.vpn | default dict -}}
+{{- $set := "auto" -}}
+{{- if and (hasKey $vpn "enabled") (not (kindIs "invalid" $vpn.enabled)) (ne (toString $vpn.enabled) "") -}}
+{{- $set = toString $vpn.enabled -}}
+{{- end -}}
+{{- if not (has $set (list "auto" "true" "false")) -}}
+{{- fail "vpn.enabled must be true, false, or unset for auto" -}}
+{{- end -}}
+{{- $set -}}
+{{- end }}
+
+{{/*
+VPN automatic mode: the first condition that does not hold, or nothing. VPN
+uses managed SSH's access runtime (membership, journal, OpenBao, the access
+sidecar), and the gateway must know the installation's Service range.
+*/}}
+{{- define "kube-dc.vpn.unmetCondition" -}}
+{{- if not (include "kube-dc.vmSSH.enabled" .) -}}managed SSH (backend.vmSSH) is off
+{{- else if not ((.Values.vpn | default dict).serviceCIDR) -}}vpn.serviceCIDR is empty
+{{- end -}}
+{{- end }}
+
+{{/*
+"true" when VPN access is on, else empty. Automatic mode turns it on only when
+every condition holds and never fails the render; an explicit true with an
+unmet condition fails it.
+*/}}
+{{- define "kube-dc.vpn.enabled" -}}
+{{- $set := include "kube-dc.vpn.enabledSetting" . -}}
+{{- $unmet := include "kube-dc.vpn.unmetCondition" . -}}
+{{- if eq $set "true" -}}
+{{- if $unmet -}}
+{{- fail (printf "vpn.enabled=true but %s" $unmet) -}}
+{{- end -}}
+true
+{{- else if and (eq $set "auto") (not $unmet) -}}true
+{{- end -}}
+{{- end }}
+
+{{/* Private DNS destinations are opt-in per Organization. The manager and API
+     also check live Kube-OVN subnets before accepting a new address. */}}
+{{- define "kube-dc.vpn.privateDNSExclusions" -}}
+{{- $v := .Values.vpn -}}
+{{- if not (and (kindIs "slice" $v.privateDNSOrganizations) (kindIs "slice" $v.privateDNSExcludedCIDRs)) -}}
+{{- fail "vpn.privateDNSOrganizations and vpn.privateDNSExcludedCIDRs must be lists" -}}
+{{- end -}}
+{{- range $v.privateDNSOrganizations -}}
+{{- if or (not (kindIs "string" .)) (gt (len .) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .)) -}}
+{{- fail "vpn.privateDNSOrganizations requires exact Organization names" -}}
+{{- end -}}
+{{- end -}}
+{{- if and $v.privateDNSOrganizations (not (compact $v.privateDNSExcludedCIDRs)) -}}
+{{- fail "set vpn.privateDNSExcludedCIDRs to protect node and infrastructure addresses" -}}
+{{- end -}}
+{{- $cidrs := concat $v.privateDNSExcludedCIDRs (list $v.clientPool $v.linkPool $v.serviceCIDR) | compact | uniq -}}
+{{- if $v.privateDNSOrganizations -}}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" -}}
+{{- range $cidrs -}}
+{{- if or (not (kindIs "string" .)) (not (regexMatch (printf "^%s([.]%s){3}/([0-9]|[12][0-9]|3[0-2])$" $octet $octet) .)) -}}
+{{- fail "vpn.privateDNSExcludedCIDRs requires IPv4 network prefixes" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $cidrs | toJson -}}
+{{- end -}}
+
+{{/* A headless install has no console to proxy. Existing external listeners
+     retain their own names and ownership on upgrades. */}}
+{{- define "kube-dc.vpn.privateConsole" -}}
+{{- $mode := .Values.vpn.privateConsole -}}
+{{- if eq $mode "auto" -}}
+{{- if and (include "kube-dc.vpn.enabled" .) (not .Values.vpn.consoleHosts) .Values.frontend.gateway.hostname .Values.backend.gateway.hostname .Values.manager.keycloakSecret.url -}}
+enabled
+{{- else -}}
+disabled
+{{- end -}}
+{{- else if has $mode (list "disabled" "prepare" "enabled") -}}
+{{- $mode -}}
+{{- else -}}
+{{- fail "vpn.privateConsole must be auto, disabled, prepare or enabled" -}}
+{{- end -}}
+{{- end -}}
+
+{{/* One ordered set of names for the listener, manager and access sidecar. */}}
+{{- define "kube-dc.vpn.consoleHosts" -}}
+{{- $vpn := .Values.vpn -}}
+{{- $hosts := $vpn.consoleHosts | default list -}}
+{{- if ne (include "kube-dc.vpn.privateConsole" .) "disabled" -}}
+{{- if $hosts }}{{ fail "vpn.privateConsole and externally managed vpn.consoleHosts are mutually exclusive" }}{{ end -}}
+{{- $url := .Values.manager.keycloakSecret.url | default "" -}}
+{{- if not (hasPrefix "https://" $url) }}{{ fail "vpn.privateConsole requires an HTTPS manager.keycloakSecret.url" }}{{ end -}}
+{{- $hosts = list .Values.frontend.gateway.hostname (trimSuffix "/" (trimPrefix "https://" $url)) .Values.backend.gateway.hostname -}}
+{{- end -}}
+{{- if $hosts -}}
+{{- if or (not (kindIs "slice" $hosts)) (ne (len $hosts) 3) (ne (len (uniq $hosts)) 3) -}}
+{{- fail "vpn.consoleHosts requires three distinct tenant console, login and API hosts" -}}
+{{- end -}}
+{{- $label := "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?" -}}
+{{- range $hosts -}}
+{{- if or (not (kindIs "string" .)) (gt (len .) 253) (not (regexMatch (printf "^%s([.]%s)+$" $label $label) .)) (regexMatch "(^[0-9.]+$|[.](local|svc)$)" .) (eq . (include "kube-dc.adminHost" $)) -}}
+{{- fail "VPN console requires exact tenant console, login and API hostnames without ports or paths" -}}
+{{- end -}}
+{{- end -}}
+{{- join "," $hosts -}}
+{{- end -}}
+{{- end -}}
+
+{{/* VPN Organization scope: "all" or a JSON list (VPN_ORGANIZATION_SCOPE). */}}
+{{- define "kube-dc.vpn.organizationScope" -}}
+{{- $orgs := (.Values.vpn | default dict).organizations -}}
+{{- if or (kindIs "invalid" $orgs) (eq (toString $orgs) "") (eq (toString $orgs) "all") -}}all
+{{- else if kindIs "slice" $orgs -}}
+{{- range $orgs -}}
+{{- if or (not (kindIs "string" .)) (not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString .))) (has . (list "master" "sso")) -}}
+{{- fail "vpn.organizations requires tenant Organization names" -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $orgs -}}
+{{- else -}}
+{{- fail "vpn.organizations must be all or a list of Organization names" -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Checks the vpn values when VPN is on. Rendered by vpn-namespace.yaml so a bad
+value fails the render instead of reaching the manager.
+*/}}
+{{- /* vpn.sleepAfter as the manager reads it: hours or minutes such as 720h,
+or 0 for no sleep. A bare 0 is kept (default would drop it). */ -}}
+{{- define "kube-dc.vpn.sleepAfter" -}}
+{{- if hasKey .Values.vpn "sleepAfter" -}}
+{{- toString .Values.vpn.sleepAfter -}}
+{{- else -}}
+720h
+{{- end -}}
+{{- end -}}
+
+{{- define "kube-dc.vpn.validate" -}}
+{{- $vpn := .Values.vpn -}}
+{{- $cidr := "^([0-9]{1,3}\\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$" -}}
+{{- $dns := "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" -}}
+{{- if not (regexMatch $dns ($vpn.namespace | default "")) -}}
+{{- fail "vpn.namespace must be a DNS label" -}}
+{{- end -}}
+{{- range $key := list "linkPool" "clientPool" "serviceCIDR" -}}
+{{- if not (regexMatch $cidr (toString (index $vpn $key))) -}}
+{{- fail (printf "vpn.%s must be an IPv4 CIDR when VPN is on" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- if or (eq $vpn.linkPool $vpn.clientPool) (eq $vpn.linkPool $vpn.serviceCIDR) (eq $vpn.clientPool $vpn.serviceCIDR) -}}
+{{- fail "vpn.linkPool, vpn.clientPool and vpn.serviceCIDR must differ" -}}
+{{- end -}}
+{{- $engines := $vpn.engines | default list -}}
+{{- if not $engines -}}
+{{- fail "vpn.engines needs at least one engine" -}}
+{{- end -}}
+{{- range $engines -}}
+{{- if not (has . (list "wireguard" "openvpn")) -}}
+{{- fail "vpn.engines accepts wireguard and openvpn" -}}
+{{- end -}}
+{{- end -}}
+{{- range ($vpn.sharedEngines | default list) -}}
+{{- if not (has . $engines) -}}
+{{- fail "vpn.sharedEngines must be a subset of vpn.engines" -}}
+{{- end -}}
+{{- end -}}
+{{- $sleepAfter := include "kube-dc.vpn.sleepAfter" . -}}
+{{- if not (regexMatch "^(0|[0-9]{1,6}(h|m))$" $sleepAfter) -}}
+{{- fail "vpn.sleepAfter must be hours or minutes such as 720h, or 0 for no sleep" -}}
+{{- end -}}
+{{- $sleepMinutes := atoi (trimSuffix "m" $sleepAfter) -}}
+{{- if and (hasSuffix "m" $sleepAfter) (gt $sleepMinutes 0) (lt $sleepMinutes 10) -}}
+{{- fail "vpn.sleepAfter must be at least 10m" -}}
+{{- end -}}
+{{- $shared := $vpn.shared | default dict -}}
+{{- if not (regexMatch "^[0-9]{1,5}-[0-9]{1,5}$" (toString $shared.portRange)) -}}
+{{- fail "vpn.shared.portRange must be first-last" -}}
+{{- end -}}
+{{- $ports := splitList "-" (toString $shared.portRange) -}}
+{{- if or (lt (atoi (first $ports)) 1024) (gt (atoi (last $ports)) 65535) (gt (atoi (first $ports)) (atoi (last $ports))) -}}
+{{- fail "vpn.shared.portRange must lie within 1024-65535, first not above last" -}}
+{{- end -}}
+{{- if and $shared.edgeProject (not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?/[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString $shared.edgeProject))) -}}
+{{- fail "vpn.shared.edgeProject must be <organization>/<project>" -}}
+{{- end -}}
+{{- $limits := $vpn.limits | default dict -}}
+{{- range $key := list "gatewaysPerOrganization" "attachmentsPerGateway" "sharedDevicesPerOrganization" -}}
+{{- $v := index $limits $key -}}
+{{- if not (regexMatch "^[0-9]{1,4}$" (toString $v)) -}}
+{{- fail (printf "vpn.limits.%s must be a whole number below 10000" $key) -}}
+{{- end -}}
+{{- if lt (atoi (toString $v)) 1 -}}
+{{- fail (printf "vpn.limits.%s must be at least 1" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- /* A peer set names each peer's Projects; 16 keeps the largest one well under
+the API server's object size limit (VPNPeerSet in vpnaccess_types.go). */ -}}
+{{- if gt (atoi (toString $limits.attachmentsPerGateway)) 16 -}}
+{{- fail "vpn.limits.attachmentsPerGateway must be at most 16" -}}
+{{- end -}}
+{{- $_ := include "kube-dc.vpn.organizationScope" $ -}}
+{{- end }}
+
+{{/* Permit controller retirement of old ReplicaSets and metadata-only
+garbage collection of legacy workload parents. Never exempt pod creation. */}}
+{{- define "kube-dc.legacyWorkloadMaintenance" -}}
+matchConditions:
+  - name: retire-unchanged-legacy-workload
+    expression: |-
+      !(request.operation == 'UPDATE' &&
+        ((request.resource.group == 'apps' && request.resource.resource == 'replicasets' &&
+          request.userInfo.username in ['system:serviceaccount:kube-system:deployment-controller','system:kube-controller-manager'] &&
+          object.spec.template == oldObject.spec.template && object.spec.replicas <= oldObject.spec.replicas) ||
+         (request.userInfo.username in {{ include "kube-dc.vmSSH.teardownIdentities" . }} &&
+          object.spec == oldObject.spec &&
+          object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+          object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}))))
+{{- end }}
+
+{{/* Ephemeral containers are append-only. Check all additions independently
+of the controller that originally created the regular containers. */}}
+{{- define "kube-dc.tenantContainers" }}
+    - name: containers
+      expression: |-
+        request.operation == 'UPDATE' && request.subResource == 'ephemeralcontainers' ?
+          object.spec.?ephemeralContainers.orValue([]).filter(c,
+            !oldObject.spec.?ephemeralContainers.orValue([]).exists(old, old.name == c.name)) :
+          (object.spec.containers + object.spec.?initContainers.orValue([]) +
+           object.spec.?ephemeralContainers.orValue([]))
+{{- end }}
+
+{{/* The client-only renderer has API groups, a discovered server has kinds. */}}
+{{- define "kube-dc.requireKyvernoMutation" -}}
+{{- if and (.Capabilities.APIVersions.Has "v1/ServiceAccount") (not (.Capabilities.APIVersions.Has "policies.kyverno.io/v1/MutatingPolicy")) -}}
+{{- fail "tenant security requires the Kyverno policies.kyverno.io/v1 MutatingPolicy API before activation" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "kube-dc.k8manager.image" -}}
+{{ .Values.k8Manager.image.repository }}:{{ .Values.k8Manager.image.tag }}{{ with .Values.k8Manager.image.digest }}@{{ . }}{{ end }}
+{{- end }}
+
+{{- /*
+kube-dc.cnpgPrimaryLease.instanceUpdateCEL -- CEL: the per-instance account of
+a CloudNativePG Cluster renews, takes over or releases that Cluster's primary
+Lease (CNPG 1.30 and later): the Lease the operator created, named after the
+Cluster, labelled with it and controlled by it; the requester is the account
+named after the Cluster in the same namespace; nothing changes but the Lease's
+spec and, from CNPG 1.31, the annotation cnpg.io/position. In that annotation the
+primary publishes its WAL position with every claim, renewal and release, and a
+replica waits for it before it promotes, so it may be written but never removed.
+Everything is read from the stored object. Shared by
+protect-platform-leases-in-projects and protect-managed-services-in-projects,
+which both match the Lease and must agree.
+*/ -}}
+{{- define "kube-dc.cnpgPrimaryLease.instanceUpdateCEL" -}}
+request.operation == 'UPDATE' && request.resource.group == 'coordination.k8s.io' && request.resource.resource == 'leases' &&
+oldObject.metadata.?labels.orValue({})[?'cnpg.io/cluster'].orValue('') == oldObject.metadata.name &&
+request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':' + oldObject.metadata.name &&
+oldObject.metadata.?ownerReferences.orValue([]).exists(o, o.?controller.orValue(false) &&
+  o.apiVersion.startsWith('postgresql.cnpg.io/') && o.kind == 'Cluster' && o.name == oldObject.metadata.name) &&
+object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+object.metadata.?annotations.orValue({}).all(k, k == 'cnpg.io/position' ||
+  (k in oldObject.metadata.?annotations.orValue({}) && object.metadata.annotations[k] == oldObject.metadata.annotations[k])) &&
+oldObject.metadata.?annotations.orValue({}).all(k, k in object.metadata.?annotations.orValue({})) &&
+object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]) &&
+object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([])
+{{- end }}
+
+{{- /* Push webhooks for source.git Applications (apps.gitSources.webhook):
+"true" when the apps controller serves them, else empty. */ -}}
+{{- define "kube-dc.apps.gitWebhook" -}}
+{{- $gs := .Values.apps.gitSources | default dict -}}
+{{- $hook := $gs.webhook | default dict -}}
+{{- if not (or (kindIs "invalid" $hook.enabled) (kindIs "bool" $hook.enabled)) -}}{{- fail "apps.gitSources.webhook.enabled requires a boolean" -}}{{- end -}}
+{{- if and .Values.apps.enabled $gs.enabled $hook.enabled -}}true{{- end -}}
+{{- end -}}
+
+{{- define "kube-dc.apps.gitWebhookPort" -}}
+{{- $p := int (((.Values.apps.gitSources | default dict).webhook | default dict).port | default 9446) -}}
+{{- if or (lt $p 1024) (gt $p 65535) -}}{{- fail "apps.gitSources.webhook.port is 1024 to 65535" -}}{{- end -}}
+{{- $p -}}
+{{- end -}}
+
+{{- define "kube-dc.apps.gitWebhookService" -}}
+{{- printf "%s-git-webhook" (include "kube-dc.apps.serviceAccountName" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- /* kube-dc.keycloakAdminUrl checks an optional address inside the cluster for
+Keycloak admin calls and returns it, or nothing when it is absent.
+Call it with (dict "value" <the value> "name" "<its path in values>").
+
+Absent is: not set, null, or the empty string. Anything else that is set must
+be a string that matches the grammar below, or the render fails: false, 0, a
+number or a map is a mistake in the values, and treating it as "not set" would
+leave the admin calls on the public address without a word.
+
+The grammar is one regular expression, the same text as
+KeycloakAdminURLPattern in api/kube-dc.com/v1/keycloak_admin_url.go (the
+manager) and as the pattern in ui/backend/util/keycloakAdminUrl.js (the
+backend): https://, a lowercase DNS name or an IPv4 address, an optional port
+1-65535, an optional plain path, an optional trailing slash, nothing else.
+internal/chartcontract compares the three copies and runs the shared cases
+(ui/backend/tests/fixtures/keycloak-admin-url-cases.json) through this
+helper. The message never repeats the value: it may hold a password. */ -}}
+{{- define "kube-dc.keycloakAdminUrl" -}}
+{{- $value := .value -}}
+{{- if not (kindIs "invalid" $value) -}}
+{{- if not (kindIs "string" $value) -}}
+{{- fail (printf "%s must be a string: an https:// address such as https://keycloak.keycloak.svc, or empty to leave it unset" .name) -}}
+{{- end -}}
+{{- if ne $value "" -}}
+{{- if not (regexMatch `^https://(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?|(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9]))(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(?:/[A-Za-z0-9][A-Za-z0-9._~-]*)*/?$` $value) -}}
+{{- fail (printf "%s must be an https:// URL: a lowercase DNS name or an IPv4 address, an optional port and an optional plain path, and nothing else (no credentials, query, fragment, %% or spaces; for example https://keycloak.keycloak.svc)" .name) -}}
+{{- end -}}
+{{- $value -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}

@@ -1,0 +1,113 @@
+{{- /* Use the target release's rendered configurations. Full object retirement is Helm's responsibility. */ -}}
+{{- $mutating := "mutatingwebhookconfigurations" -}}
+{{- $validating := "validatingwebhookconfigurations" -}}
+{{- $byKind := dict "MutatingWebhookConfiguration" $mutating "ValidatingWebhookConfiguration" $validating -}}
+{{- $files := list "manager-webhook.yaml" "shared-startup-webhooks.yaml" "kafka-clickhouse-shared-startup-webhooks.yaml" "sql-shared-startup-handoff.yaml" "postgresql-startup-webhook.yaml" "valkey-startup-webhook.yaml" "valkey-shared-startup-handoff.yaml" "registry-bucket-webhook.yaml" -}}
+{{- $configs := list -}}
+{{- $targets := dict $mutating (list) $validating (list) -}}
+{{- range $file := $files -}}
+  {{- range $doc := regexSplit `(?m)^---[ \t]*$` (include (printf "%s/%s" $.Template.BasePath $file) $) -1 -}}
+    {{- if regexMatch `(?m)^kind: (MutatingWebhookConfiguration|ValidatingWebhookConfiguration)[ \t]*$` $doc -}}
+      {{- $object := fromYaml $doc -}}
+      {{- if hasKey $object "Error" -}}
+        {{- fail (printf "reading webhook configuration from %s: %s" $file $object.Error) -}}
+      {{- end -}}
+      {{- $resource := index $byKind $object.kind -}}
+      {{- $name := $object.metadata.name -}}
+      {{- $names := list -}}
+      {{- range $object.webhooks -}}
+        {{- $names = append $names .name -}}
+      {{- end -}}
+      {{- $configs = append $configs (dict "resource" $resource "name" $name "webhooks" (concat $names ($.Values.manager.webhook.preserveEntries | default (list)) | uniq)) -}}
+      {{- $_ := set $targets $resource (append (index $targets $resource) $name) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if $configs -}}
+{{- $identity := printf "%s/%s" .Release.Namespace .Release.Name | sha256sum | trunc 8 -}}
+{{- $name := printf "%s-%s-retired-webhooks" (include "kube-dc.manager.fullname" . | trunc 36 | trimSuffix "-") $identity -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    helm.sh/hook: pre-upgrade,pre-rollback
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  annotations:
+    helm.sh/hook: pre-upgrade,pre-rollback
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+rules:
+{{- range $resource, $names := $targets }}
+  {{- if $names }}
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [{{ $resource }}]
+    resourceNames: {{ $names | toJson }}
+    verbs: [get, patch]
+  {{- end }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  annotations:
+    helm.sh/hook: pre-upgrade,pre-rollback
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    helm.sh/hook: pre-upgrade,pre-rollback
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 180
+  template:
+    spec:
+      serviceAccountName: {{ $name }}
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: prune
+          image: {{ .Values.manager.webhook.cleanupImage | quote }}
+          command: [/bin/sh, -ec]
+          args:
+            - |
+{{ .Files.Get "files/prune-retired-webhooks.sh" | indent 14 }}
+          env:
+            - name: HELM_RELEASE
+              value: {{ .Release.Name | quote }}
+            - name: HELM_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+            - name: DESIRED_WEBHOOKS
+              value: {{ $configs | toJson | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+{{- end }}

@@ -1,0 +1,1402 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: applications.apps.kube-dc.com
+spec:
+  group: apps.kube-dc.com
+  names:
+    kind: Application
+    listKind: ApplicationList
+    plural: applications
+    shortNames:
+    - app
+    - apps
+    singular: application
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.source.github.repository
+      name: Repository
+      type: string
+    - jsonPath: .status.deployed.commit
+      name: Commit
+      type: string
+    - jsonPath: .status.phase
+      name: Status
+      type: string
+    - jsonPath: .status.url
+      name: URL
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Application is one app: built from GitHub by the platform, or an image
+          built elsewhere, and run by the platform.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              ApplicationSpec is the desired state of one app: where its code or image
+              comes from, how it is built, where the image goes, how it runs, and its
+              pull request previews. The platform never writes the spec of an
+              Application a user created.
+            properties:
+              build:
+                description: Build says how a github source is built.
+                properties:
+                  args:
+                    additionalProperties:
+                      description: |-
+                        BuildArgValue is a build argument's value: one line, at most 4096
+                        characters.
+                      maxLength: 4096
+                      pattern: ^[^\x00-\x08\x0a-\x1f\x7f]*$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: a build argument value is at most 4096 bytes
+                        rule: size(bytes(self)) <= 4096
+                    description: |-
+                      Args are build arguments (Dockerfile ARG values; environment variables
+                      for Railpack). Not for secrets: they can end up in image metadata.
+                    maxProperties: 64
+                    type: object
+                    x-kubernetes-validations:
+                    - message: build argument names are letters, digits and underscores
+                      rule: self.all(k, k.matches('^[A-Za-z_][A-Za-z0-9_]{0,127}$'))
+                    - message: build argument values are at most 16384 bytes in all
+                      rule: self.map(k, size(bytes(self[k]))).sum() <= 16384
+                  automatic:
+                    description: |-
+                      Automatic creates a build for each push to the branch and each change
+                      of build settings; false builds only what a user asks for. Default true.
+                    type: boolean
+                  cache:
+                    default: Enabled
+                    description: Cache reads and writes the registry layer cache;
+                      default Enabled.
+                    enum:
+                    - Enabled
+                    - Disabled
+                    type: string
+                  dockerfile:
+                    description: |-
+                      Dockerfile is the Dockerfile's path relative to contextDir; default
+                      Dockerfile.
+                    maxLength: 200
+                    pattern: ^[A-Za-z0-9_./-]+$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: dockerfile is a path inside the repository
+                      rule: '!self.startsWith(''/'') && !self.split(''/'').exists(p,
+                        p == ''..'')'
+                  historyLimit:
+                    description: HistoryLimit bounds the finished build records kept.
+                    properties:
+                      other:
+                        default: 5
+                        description: |-
+                          Other finished builds kept (failed, cancelled, superseded, rejected);
+                          default 5.
+                        format: int32
+                        maximum: 20
+                        minimum: 1
+                        type: integer
+                      succeeded:
+                        default: 5
+                        description: Succeeded builds kept; default 5.
+                        format: int32
+                        maximum: 20
+                        minimum: 1
+                        type: integer
+                    type: object
+                  secretRefs:
+                    description: |-
+                      SecretRefs are Secrets whose keys the build reads as BuildKit secrets
+                      (RUN --mount=type=secret,id=<key>); never stored in the image.
+                    items:
+                      description: SecretReference names a Secret or ManagedSecret
+                        in the Application's namespace.
+                      properties:
+                        kind:
+                          default: Secret
+                          description: 'Kind: Secret (default) or ManagedSecret.'
+                          enum:
+                          - Secret
+                          - ManagedSecret
+                          type: string
+                        name:
+                          description: Name of the Secret or ManagedSecret.
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    maxItems: 10
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - kind
+                    - name
+                    x-kubernetes-list-type: map
+                  strategy:
+                    default: Auto
+                    description: 'Strategy: Auto (default), Dockerfile or Railpack.'
+                    enum:
+                    - Auto
+                    - Dockerfile
+                    - Railpack
+                    type: string
+                type: object
+              deletionPolicy:
+                description: DeletionPolicy says what happens to data when the Application
+                  is deleted.
+                properties:
+                  volume:
+                    description: 'Volume: Retain (default) keeps the data volume;
+                      Delete deletes it.'
+                    enum:
+                    - Retain
+                    - Delete
+                    type: string
+                type: object
+              detach:
+                description: |-
+                  Detach, once true, makes the platform stop managing the workload: it
+                  stops builds, drains release and traffic operations, removes previews,
+                  and releases its ownership of the Deployment, Services and autoscaler,
+                  which keep running. It cannot be undone.
+                type: boolean
+              image:
+                description: Image says where images built from a github source are
+                  pushed.
+                properties:
+                  pushSecretRef:
+                    description: |-
+                      PushSecretRef is a kubernetes.io/dockerconfigjson Secret in the
+                      namespace with push rights to Repository; also used to pull.
+                    properties:
+                      name:
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  registry:
+                    description: |-
+                      Registry is a managed registry of the organization. Images go to
+                      <registry host>/<project>/<app>.
+                    properties:
+                      managedService:
+                        description: ManagedService is the registry ManagedService
+                          (family registry).
+                        properties:
+                          name:
+                            description: Name of the ManagedService.
+                            maxLength: 63
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                            type: string
+                          project:
+                            description: Project the ManagedService is in; default
+                              the Application's project.
+                            maxLength: 63
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                            type: string
+                        required:
+                        - name
+                        type: object
+                    required:
+                    - managedService
+                    type: object
+                  repository:
+                    description: |-
+                      Repository is a registry path without a tag (for example
+                      ghcr.io/owner/app). Images are tagged with the commit.
+                    maxLength: 512
+                    pattern: ^([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*|\[[0-9a-fA-F:.]+\])(:[0-9]+)?(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)+$
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: set exactly one of image.registry and image.repository
+                  rule: has(self.registry) != has(self.repository)
+                - message: pushSecretRef goes with image.repository
+                  rule: '!has(self.pushSecretRef) || has(self.repository)'
+              preview:
+                description: |-
+                  Preview marks an Application the platform generated for a pull request.
+                  Users do not set it.
+                properties:
+                  keepUntil:
+                    description: |-
+                      KeepUntil keeps the preview at least until this time ("Keep longer");
+                      on a temporary app without a parent, the time it is removed. The only
+                      field of a generated preview a user sets.
+                    format: date-time
+                    type: string
+                  of:
+                    description: Of is the Application this preview copies. Set by
+                      the platform.
+                    properties:
+                      name:
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      namespace:
+                        description: 'Namespace of the Application; omitted: the referring
+                          object''s.'
+                        maxLength: 63
+                        type: string
+                      uid:
+                        description: UID binds the reference to one incarnation of
+                          the Application.
+                        maxLength: 64
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  pullRequest:
+                    description: PullRequest number. Set by the platform.
+                    format: int64
+                    minimum: 1
+                    type: integer
+                type: object
+                x-kubernetes-validations:
+                - message: of and pullRequest go together
+                  rule: has(self.of) == has(self.pullRequest)
+                - message: a preview without a parent needs keepUntil
+                  rule: has(self.of) || has(self.keepUntil)
+              previews:
+                description: |-
+                  Previews builds every pull request of the repository into a preview
+                  Application.
+                properties:
+                  buildArgs:
+                    additionalProperties:
+                      description: |-
+                        BuildArgValue is a build argument's value: one line, at most 4096
+                        characters.
+                      maxLength: 4096
+                      pattern: ^[^\x00-\x08\x0a-\x1f\x7f]*$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: a build argument value is at most 4096 bytes
+                        rule: size(bytes(self)) <= 4096
+                    description: BuildArgs for previews, over build.args key by key.
+                    maxProperties: 64
+                    type: object
+                    x-kubernetes-validations:
+                    - message: build argument names are letters, digits and underscores
+                      rule: self.all(k, k.matches('^[A-Za-z_][A-Za-z0-9_]{0,127}$'))
+                    - message: build argument values are at most 16384 bytes in all
+                      rule: self.map(k, size(bytes(self[k]))).sum() <= 16384
+                  database:
+                    description: Database gives each preview its own database.
+                    properties:
+                      from:
+                        description: |-
+                          From is a database of the project to copy for each preview; it needs a
+                          ServiceCopyGrant a project admin made.
+                        maxLength: 63
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      mode:
+                        description: 'Mode of the copy: Restore (default, the newest
+                          backup) or Branch.'
+                        enum:
+                        - Restore
+                        - Branch
+                        type: string
+                      plan:
+                        description: Plan of a fresh, empty database per preview.
+                        maxLength: 63
+                        type: string
+                      secretName:
+                        description: |-
+                          SecretName the app reads its database credentials from; default
+                          <app>-db-owner. The preview reads <preview>-db-owner.
+                        maxLength: 253
+                        type: string
+                    type: object
+                    x-kubernetes-validations:
+                    - message: set exactly one of plan and from
+                      rule: has(self.plan) != has(self.from)
+                    - message: mode goes with from
+                      rule: '!has(self.mode) || has(self.from)'
+                  enabled:
+                    description: |-
+                      Enabled builds every open pull request of the same repository into a
+                      preview Application, <app>-pr-<n>, removed when it closes.
+                    type: boolean
+                  hours:
+                    description: Hours a preview lives after its last build; default
+                      72.
+                    format: int32
+                    maximum: 720
+                    minimum: 1
+                    type: integer
+                  project:
+                    description: Project the previews go to; default the app's project.
+                      Same organization.
+                    maxLength: 63
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                required:
+                - enabled
+                type: object
+              release:
+                description: Release pins a release (rollback) and retries a release
+                  command.
+                properties:
+                  attempt:
+                    description: 'Attempt: raise it to run a failed release command
+                      again.'
+                    format: int64
+                    minimum: 0
+                    type: integer
+                  pin:
+                    description: |-
+                      Pin keeps a release running until it is removed (rollback). New
+                      builds are recorded but not deployed while it holds.
+                    properties:
+                      release:
+                        description: Release number, as listed in status.releases.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                    required:
+                    - release
+                    type: object
+                type: object
+              run:
+                description: |-
+                  Run says how the app runs: the Deployment, Service and autoscaler the
+                  platform generates.
+                properties:
+                  autoscale:
+                    description: Autoscale scales on CPU between min and max replicas.
+                    properties:
+                      cpuPercent:
+                        description: CPUPercent of the CPU limit to keep on average;
+                          default 70.
+                        format: int32
+                        maximum: 100
+                        minimum: 10
+                        type: integer
+                      max:
+                        description: Max replicas.
+                        format: int32
+                        maximum: 20
+                        minimum: 1
+                        type: integer
+                      min:
+                        description: Min replicas; default 1.
+                        format: int32
+                        maximum: 20
+                        minimum: 1
+                        type: integer
+                    required:
+                    - max
+                    type: object
+                    x-kubernetes-validations:
+                    - message: min is at most max
+                      rule: '!has(self.min) || self.min <= self.max'
+                  env:
+                    description: Env are environment variables, as values or from
+                      Secret keys.
+                    items:
+                      description: 'EnvVar is an environment variable: a value, or
+                        a key of a Secret.'
+                      properties:
+                        name:
+                          maxLength: 128
+                          pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                          type: string
+                        secretKeyRef:
+                          description: SecretKeySelector is one key of a Secret or
+                            ManagedSecret.
+                          properties:
+                            key:
+                              maxLength: 253
+                              minLength: 1
+                              pattern: ^[-._a-zA-Z0-9]+$
+                              type: string
+                            kind:
+                              description: 'Kind: Secret (default) or ManagedSecret.'
+                              enum:
+                              - Secret
+                              - ManagedSecret
+                              type: string
+                            name:
+                              maxLength: 253
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                              type: string
+                          required:
+                          - key
+                          - name
+                          type: object
+                        value:
+                          maxLength: 4096
+                          pattern: ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]*$
+                          type: string
+                      required:
+                      - name
+                      type: object
+                      x-kubernetes-validations:
+                      - message: set value or secretKeyRef, not both
+                        rule: '!(has(self.value) && has(self.secretKeyRef))'
+                    maxItems: 100
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                    x-kubernetes-validations:
+                    - message: environment values are at most 32768 bytes in all
+                      rule: 'self.map(e, has(e.value) ? size(bytes(e.value)) : 0).sum()
+                        <= 32768'
+                  envFromSecrets:
+                    description: |-
+                      EnvFromSecrets exposes every key of these Secrets as a variable. Order
+                      matters: a later Secret wins on a duplicate key.
+                    items:
+                      description: SecretReference names a Secret or ManagedSecret
+                        in the Application's namespace.
+                      properties:
+                        kind:
+                          default: Secret
+                          description: 'Kind: Secret (default) or ManagedSecret.'
+                          enum:
+                          - Secret
+                          - ManagedSecret
+                          type: string
+                        name:
+                          description: Name of the Secret or ManagedSecret.
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    maxItems: 10
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  healthPath:
+                    description: |-
+                      HealthPath is an HTTP path that answers 2xx or 3xx when the app is
+                      ready; omitted: a TCP check on the port.
+                    maxLength: 512
+                    pattern: ^/[^\s]*$
+                    type: string
+                  hostnames:
+                    description: |-
+                      Hostnames the app is served on: one custom hostname in this release
+                      (an app with more is not applied: Ready is False, UnsupportedField);
+                      omitted: the platform address.
+                    items:
+                      maxLength: 253
+                      pattern: ^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$
+                      type: string
+                    maxItems: 10
+                    type: array
+                    x-kubernetes-list-type: set
+                    x-kubernetes-validations:
+                    - message: a hostname, not an IP address
+                      rule: self.all(h, !h.matches('^[0-9.]+$'))
+                  imagePullSecrets:
+                    description: |-
+                      ImagePullSecrets for a private image (image source); the platform adds
+                      the managed registry's pull Secret itself.
+                    items:
+                      description: LocalObjectReference names an object in the Application's
+                        namespace.
+                      properties:
+                        name:
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    maxItems: 10
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  keepPreviousWarm:
+                    description: |-
+                      KeepPreviousWarm keeps the previous release running for this long
+                      after each rollout (1m to 24h), so a rollback switches traffic at once.
+                    pattern: ^[1-9][0-9]{0,3}(m|h)$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: keepPreviousWarm is 1m to 24h
+                      rule: duration(self) >= duration('1m') && duration(self) <=
+                        duration('24h')
+                  port:
+                    description: |-
+                      Port the app listens on (Web only); omitted: 8080. An app built with
+                      Railpack gets PORT set to it, unless its env sets PORT.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                  public:
+                    description: |-
+                      Public publishes a Web app over HTTPS on the shared gateway; omitted
+                      means true.
+                    type: boolean
+                  releaseCommand:
+                    description: |-
+                      ReleaseCommand runs once with each new release before it takes
+                      traffic (for example ["npm","run","migrate"]), in a Job with the app's
+                      variables. If it fails, the previous release keeps serving.
+                    items:
+                      maxLength: 4096
+                      pattern: ^[^\x00-\x08\x0a-\x1f\x7f]*$
+                      type: string
+                    maxItems: 64
+                    minItems: 1
+                    type: array
+                    x-kubernetes-validations:
+                    - message: the release command is at most 8192 bytes in all
+                      rule: self.map(a, size(bytes(a))).sum() <= 8192
+                  releaseTimeoutMinutes:
+                    description: ReleaseTimeoutMinutes bounds the release command;
+                      default 15.
+                    format: int32
+                    maximum: 120
+                    minimum: 1
+                    type: integer
+                  replicas:
+                    description: Replicas; default 1. Excluded by autoscale.
+                    format: int32
+                    maximum: 20
+                    minimum: 0
+                    type: integer
+                  resources:
+                    description: Resources of the app's container.
+                    properties:
+                      cpu:
+                        anyOf:
+                        - type: integer
+                        - type: string
+                        description: CPU limit; the request is 50m. Default 500m.
+                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                        x-kubernetes-int-or-string: true
+                        x-kubernetes-validations:
+                        - message: cpu is above zero
+                          rule: quantity(string(self)).isGreaterThan(quantity('0'))
+                      memory:
+                        anyOf:
+                        - type: integer
+                        - type: string
+                        description: Memory request and limit; default 256Mi.
+                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                        x-kubernetes-int-or-string: true
+                        x-kubernetes-validations:
+                        - message: memory is above zero
+                          rule: quantity(string(self)).isGreaterThan(quantity('0'))
+                    type: object
+                  restartOnSecretChange:
+                    description: RestartOnSecretChange restarts the pods when a Secret
+                      they read changes.
+                    type: boolean
+                  secretFiles:
+                    description: SecretFiles mounts individual keys as read-only files
+                      in the app.
+                    items:
+                      description: SecretFile mounts a single key from a project Secret.
+                      properties:
+                        path:
+                          description: Path is the absolute path of the file in the
+                            container.
+                          maxLength: 512
+                          pattern: ^(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+$
+                          type: string
+                        secretKeyRef:
+                          description: SecretKeyRef selects the key that supplies
+                            the file contents.
+                          properties:
+                            key:
+                              maxLength: 253
+                              minLength: 1
+                              pattern: ^[-._a-zA-Z0-9]+$
+                              type: string
+                            kind:
+                              description: 'Kind: Secret (default) or ManagedSecret.'
+                              enum:
+                              - Secret
+                              - ManagedSecret
+                              type: string
+                            name:
+                              maxLength: 253
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                              type: string
+                          required:
+                          - key
+                          - name
+                          type: object
+                      required:
+                      - path
+                      - secretKeyRef
+                      type: object
+                    maxItems: 10
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - path
+                    x-kubernetes-list-type: map
+                  type:
+                    default: Web
+                    description: 'Type: Web (default) or Worker.'
+                    enum:
+                    - Web
+                    - Worker
+                    type: string
+                  volume:
+                    description: |-
+                      Volume is a persistent data volume mounted into the app. At most one
+                      replica; rollouts stop the old pod before starting the new one.
+                    properties:
+                      path:
+                        description: Path the volume is mounted at.
+                        maxLength: 512
+                        pattern: ^/[^\s]*$
+                        type: string
+                      size:
+                        anyOf:
+                        - type: integer
+                        - type: string
+                        description: Size of the claim. It can grow, not shrink.
+                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                        x-kubernetes-int-or-string: true
+                        x-kubernetes-validations:
+                        - message: size is above zero
+                          rule: quantity(string(self)).isGreaterThan(quantity('0'))
+                      storageClass:
+                        description: StorageClass of the claim; default the cluster's
+                          default. Set at creation.
+                        maxLength: 253
+                        type: string
+                    required:
+                    - path
+                    - size
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: a Worker has no port, public, hostnames, healthPath or
+                    keepPreviousWarm
+                  rule: '!has(self.type) || self.type != ''Worker'' || (!has(self.port)
+                    && !has(self.public) && !has(self.hostnames) && !has(self.healthPath)
+                    && !has(self.keepPreviousWarm))'
+                - message: autoscale excludes replicas and volume
+                  rule: '!has(self.autoscale) || (!has(self.replicas) && !has(self.volume))'
+                - message: a volume allows at most 1 replica and no keepPreviousWarm
+                  rule: '!has(self.volume) || ((!has(self.replicas) || self.replicas
+                    <= 1) && !has(self.keepPreviousWarm))'
+              source:
+                description: |-
+                  Source is where the app comes from: a GitHub repository the platform
+                  builds, or an image built elsewhere. Exactly one.
+                properties:
+                  git:
+                    description: |-
+                      Git is a repository on any Git host, over HTTPS or SSH. Its
+                      credential is connected in the console (a generated deploy key, a
+                      token, or none for a public repository) and kept by the platform; the
+                      app is built when the branch moves.
+                    properties:
+                      branch:
+                        description: Branch whose pushes are built.
+                        maxLength: 200
+                        minLength: 1
+                        pattern: ^[^\x00-\x20\x7f~^:?*\[\\]+$
+                        type: string
+                        x-kubernetes-validations:
+                        - message: branch is not a valid git branch name
+                          rule: '!self.startsWith(''-'') && !self.startsWith(''/'')
+                            && !self.startsWith(''refs/'') && !self.endsWith(''/'')
+                            && !self.endsWith(''.'') && !self.contains(''..'') &&
+                            !self.contains(''//'') && !self.contains(''@{'') && self
+                            != ''@'' && !self.matches(''^[0-9a-f]{40}$'') && !self.split(''/'').exists(c,
+                            c.startsWith(''.'') || c.endsWith(''.lock''))'
+                      contextDir:
+                        description: |-
+                          ContextDir is the directory in the repository to build from; default
+                          the repository root.
+                        maxLength: 200
+                        pattern: ^[A-Za-z0-9_./-]+$
+                        type: string
+                        x-kubernetes-validations:
+                        - message: contextDir is a path inside the repository
+                          rule: '!self.startsWith(''/'') && !self.split(''/'').exists(p,
+                            p == ''..'')'
+                      mergeRequest:
+                        description: |-
+                          MergeRequest is the merge request a preview builds (its
+                          refs/merge-requests/<n>/head). Set by the platform on preview
+                          Applications only.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      method:
+                        description: 'Method is how the repository is read: https
+                          or ssh.'
+                        enum:
+                        - https
+                        - ssh
+                        type: string
+                      repository:
+                        description: |-
+                          Repository is the repository's path on the server, for example
+                          group/project, without .git.
+                        maxLength: 140
+                        pattern: ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$
+                        type: string
+                        x-kubernetes-validations:
+                        - message: repository is the path without .git
+                          rule: '!self.lowerAscii().endsWith(''.git'')'
+                      server:
+                        description: Server is the Git host's DNS name, for example
+                          gitlab.com.
+                        maxLength: 253
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$
+                        type: string
+                    required:
+                    - branch
+                    - method
+                    - repository
+                    - server
+                    type: object
+                  github:
+                    description: |-
+                      GitHub is a repository the platform builds. The repository's admins
+                      allow the organization with the repository variable KUBE_DC_ORGANIZATION.
+                    properties:
+                      branch:
+                        description: |-
+                          Branch whose pushes are built; omitted means the repository's default
+                          branch, followed when it is renamed.
+                        maxLength: 255
+                        pattern: ^[^\x00-\x20\x7f~^:?*\[\\]+$
+                        type: string
+                        x-kubernetes-validations:
+                        - message: branch is not a valid git branch name
+                          rule: '!self.startsWith(''-'') && !self.startsWith(''/'')
+                            && !self.endsWith(''/'') && !self.endsWith(''.'') && !self.contains(''..'')
+                            && !self.contains(''//'') && !self.contains(''@{'') &&
+                            self != ''@'' && !self.split(''/'').exists(c, c.startsWith(''.'')
+                            || c.endsWith(''.lock''))'
+                      contextDir:
+                        description: |-
+                          ContextDir is the directory in the repository to build from; default
+                          the repository root.
+                        maxLength: 200
+                        pattern: ^[A-Za-z0-9_./-]+$
+                        type: string
+                        x-kubernetes-validations:
+                        - message: contextDir is a path inside the repository
+                          rule: '!self.startsWith(''/'') && !self.split(''/'').exists(p,
+                            p == ''..'')'
+                      pullRequest:
+                        description: |-
+                          PullRequest is the pull request a preview builds. Set by the platform on
+                          preview Applications only.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      repository:
+                        description: Repository is owner/repo on GitHub.
+                        maxLength: 140
+                        pattern: ^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$
+                        type: string
+                    required:
+                    - repository
+                    type: object
+                  image:
+                    description: Image is an image built elsewhere, deployed as written.
+                    properties:
+                      provenance:
+                        description: |-
+                          Provenance tells GitHub which commit this image is, for deployment
+                          statuses. Optional.
+                        properties:
+                          commit:
+                            description: Commit is the full or short commit SHA.
+                            pattern: ^[0-9a-f]{7,40}$
+                            type: string
+                          environment:
+                            description: Environment is the GitHub deployment environment;
+                              default production.
+                            maxLength: 255
+                            type: string
+                          repository:
+                            description: Repository is owner/repo on GitHub.
+                            maxLength: 140
+                            pattern: ^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$
+                            type: string
+                        required:
+                        - commit
+                        - repository
+                        type: object
+                      reference:
+                        description: |-
+                          Reference is the image to run, by tag or by digest. A tag is not
+                          followed: change the reference to deploy something else. A digest pins
+                          the bytes; a tag does not.
+                        maxLength: 512
+                        minLength: 1
+                        pattern: ^[^\s]+$
+                        type: string
+                    required:
+                    - reference
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: set exactly one of source.github, source.git and source.image
+                  rule: '(has(self.github) ? 1 : 0) + (has(self.git) ? 1 : 0) + (has(self.image)
+                    ? 1 : 0) == 1'
+              suspend:
+                description: Suspend stops new builds and new deployments. Running
+                  pods keep running.
+                type: boolean
+            required:
+            - source
+            type: object
+            x-kubernetes-validations:
+            - message: build applies only to a github or git source
+              rule: '!has(self.build) || has(self.source.github) || has(self.source.git)'
+            - message: image applies only to a github or git source
+              rule: '!has(self.image) || has(self.source.github) || has(self.source.git)'
+            - message: 'a git source needs image: where the built image is pushed'
+              rule: '!has(self.source.git) || has(self.image)'
+            - message: 'the source kind cannot change: create another Application'
+              rule: has(self.source.git) == has(oldSelf.source.git)
+            - message: 'source.git method, server, repository and branch cannot change:
+                its connection is for that branch; create another Application'
+              rule: '!has(self.source.git) || !has(oldSelf.source.git) || (self.source.git.method
+                == oldSelf.source.git.method && self.source.git.server == oldSelf.source.git.server
+                && self.source.git.repository == oldSelf.source.git.repository &&
+                self.source.git.branch == oldSelf.source.git.branch)'
+            - message: previews apply only to a github or git source
+              rule: '!has(self.previews) || has(self.source.github) || has(self.source.git)'
+            - message: 'a git source''s previews stay in its project: previews.project
+                is for github sources'
+              rule: '!has(self.source.git) || !has(self.previews) || !has(self.previews.project)
+                || size(self.previews.project) == 0'
+            - message: source.git.mergeRequest is set only on a generated preview,
+                equal to preview.pullRequest
+              rule: '!has(self.source.git) || !has(self.source.git.mergeRequest) ||
+                (has(self.preview) && has(self.preview.of) && has(self.preview.pullRequest)
+                && self.preview.pullRequest == self.source.git.mergeRequest)'
+            - message: 'a github source needs image: where the built image is pushed'
+              rule: '!has(self.source.github) || has(self.image)'
+            - message: source.github.pullRequest is set only on a generated preview
+              rule: '!has(self.source.github) || !has(self.source.github.pullRequest)
+                || (has(self.preview) && has(self.preview.of))'
+            - message: 'the source kind cannot change: create another Application'
+              rule: has(self.source.github) == has(oldSelf.source.github)
+            - message: 'source.github.repository cannot change: a different repository
+                is a different app'
+              rule: '!has(self.source.github) || !has(oldSelf.source.github) || self.source.github.repository
+                == oldSelf.source.github.repository'
+            - message: a generated preview stays one, and an app cannot become one
+              rule: (has(self.preview) && has(self.preview.of)) == (has(oldSelf.preview)
+                && has(oldSelf.preview.of))
+            - message: preview.of and preview.pullRequest cannot change
+              rule: '!has(self.preview) || !has(self.preview.of) || !has(oldSelf.preview)
+                || !has(oldSelf.preview.of) || (self.preview.of == oldSelf.preview.of
+                && self.preview.pullRequest == oldSelf.preview.pullRequest)'
+            - message: 'detach cannot be undone: create another Application'
+              rule: '!(has(oldSelf.detach) && oldSelf.detach) || (has(self.detach)
+                && self.detach)'
+            - message: a preview's build arguments (build.args with previews.buildArgs
+                over them) are at most 64 and 16384 bytes in all
+              rule: '!has(self.build) || !has(self.build.args) || !has(self.previews)
+                || !has(self.previews.buildArgs) || (size(self.build.args.filter(k,
+                !(k in self.previews.buildArgs))) + size(self.previews.buildArgs)
+                <= 64 && self.build.args.filter(k, !(k in self.previews.buildArgs)).map(k,
+                size(bytes(self.build.args[k]))).sum() + self.previews.buildArgs.map(k,
+                size(bytes(self.previews.buildArgs[k]))).sum() <= 16384)'
+          status:
+            description: |-
+              ApplicationStatus is the observed state of an Application, written only by
+              the platform.
+            properties:
+              build:
+                description: Build is the build state of the app.
+                properties:
+                  held:
+                    description: 'Held: automatic builds of these inputs wait for
+                      the user.'
+                    properties:
+                      build:
+                        maxLength: 253
+                        type: string
+                      inputsHash:
+                        maxLength: 128
+                        type: string
+                      reason:
+                        maxLength: 128
+                        type: string
+                      since:
+                        description: |-
+                          Since is when the held build was created: only a newer build ends the
+                          hold, also after the held record is gone.
+                        format: date-time
+                        type: string
+                    required:
+                    - inputsHash
+                    - reason
+                    type: object
+                  latest:
+                    description: Latest build.
+                    properties:
+                      inputsHash:
+                        maxLength: 128
+                        type: string
+                      name:
+                        maxLength: 253
+                        type: string
+                      phase:
+                        description: BuildPhase is where a build is.
+                        enum:
+                        - Pending
+                        - Rejected
+                        - Queued
+                        - Running
+                        - Succeeded
+                        - Failed
+                        - Cancelled
+                        - Superseded
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  retryAfter:
+                    description: 'RetryAfter: a Retry build is created at this time.'
+                    format: date-time
+                    type: string
+                  retryBuild:
+                    description: |-
+                      RetryBuild: the failed build retryAfter was set from; a later failure
+                      gets its own delay.
+                    maxLength: 253
+                    type: string
+                  retryFor:
+                    description: 'RetryFor: the inputs hash retryAfter is for; other
+                      inputs end it.'
+                    maxLength: 128
+                    type: string
+                type: object
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              counters:
+                description: Counters for build and release numbers.
+                properties:
+                  build:
+                    format: int64
+                    type: integer
+                  release:
+                    format: int64
+                    type: integer
+                type: object
+              deployed:
+                description: Deployed is the release the workload runs.
+                properties:
+                  at:
+                    format: date-time
+                    type: string
+                  build:
+                    maxLength: 253
+                    type: string
+                  commit:
+                    maxLength: 40
+                    type: string
+                  identity:
+                    maxLength: 128
+                    type: string
+                  image:
+                    maxLength: 584
+                    type: string
+                  pullSecrets:
+                    description: |-
+                      PullSecrets are the pull Secrets the deployed image was written with
+                      (kept for it when the destination changes).
+                    items:
+                      maxLength: 253
+                      type: string
+                    maxItems: 8
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  release:
+                    format: int64
+                    type: integer
+                type: object
+              detected:
+                description: Detected is what the newest build found in the repository.
+                properties:
+                  port:
+                    format: int32
+                    type: integer
+                  provider:
+                    maxLength: 64
+                    type: string
+                  startCommand:
+                    maxLength: 1024
+                    type: string
+                  strategy:
+                    description: BuildStrategy says how the platform builds a commit.
+                    enum:
+                    - Auto
+                    - Dockerfile
+                    - Railpack
+                    type: string
+                type: object
+              hostnames:
+                description: Hostnames and whether each is served.
+                items:
+                  description: HostnameStatus is one hostname and whether it is served.
+                  properties:
+                    name:
+                      maxLength: 253
+                      type: string
+                    ready:
+                      type: boolean
+                  required:
+                  - name
+                  - ready
+                  type: object
+                maxItems: 10
+                type: array
+                x-kubernetes-list-type: atomic
+              observedGeneration:
+                format: int64
+                type: integer
+              phase:
+                description: ApplicationPhase is a display word computed from the
+                  conditions.
+                enum:
+                - Pending
+                - Building
+                - Releasing
+                - Deploying
+                - Ready
+                - Degraded
+                - Failed
+                - Stopped
+                - Suspended
+                - Detached
+                type: string
+              previews:
+                description: Previews of open pull requests.
+                items:
+                  description: PreviewRecord is one open pull request's preview.
+                  properties:
+                    expiresAt:
+                      format: date-time
+                      type: string
+                    headCommit:
+                      maxLength: 40
+                      type: string
+                    name:
+                      maxLength: 253
+                      type: string
+                    pullRequest:
+                      format: int64
+                      type: integer
+                    state:
+                      description: PreviewState of a pull request's preview.
+                      enum:
+                      - Active
+                      - Expired
+                      - Removed
+                      type: string
+                  required:
+                  - pullRequest
+                  - state
+                  type: object
+                maxItems: 50
+                type: array
+                x-kubernetes-list-type: atomic
+              previewsWaiting:
+                description: |-
+                  PreviewsWaiting counts open pull requests without a preview because the
+                  list is full.
+                format: int32
+                type: integer
+              release:
+                description: |-
+                  Release holds the next release number being applied and the release
+                  command's last attempt.
+                properties:
+                  command:
+                    description: Command is the last release-command attempt.
+                    properties:
+                      at:
+                        format: date-time
+                        type: string
+                      identity:
+                        maxLength: 128
+                        type: string
+                      job:
+                        maxLength: 253
+                        type: string
+                      message:
+                        maxLength: 1024
+                        type: string
+                      state:
+                        maxLength: 32
+                        type: string
+                    required:
+                    - identity
+                    - state
+                    type: object
+                  next:
+                    description: Next is a release number allocated before its template
+                      is applied.
+                    properties:
+                      identity:
+                        maxLength: 128
+                        type: string
+                      number:
+                        format: int64
+                        type: integer
+                    required:
+                    - identity
+                    - number
+                    type: object
+                type: object
+              releases:
+                description: Releases kept for rollback, newest first.
+                items:
+                  description: ReleaseRecord is one kept release.
+                  properties:
+                    at:
+                      format: date-time
+                      type: string
+                    build:
+                      maxLength: 253
+                      type: string
+                    commit:
+                      maxLength: 40
+                      type: string
+                    identity:
+                      maxLength: 128
+                      type: string
+                    image:
+                      maxLength: 584
+                      type: string
+                    number:
+                      format: int64
+                      type: integer
+                    revisions:
+                      description: Revisions of the Deployment that ran this release's
+                        template.
+                      items:
+                        format: int64
+                        type: integer
+                      maxItems: 26
+                      type: array
+                      x-kubernetes-list-type: atomic
+                  required:
+                  - identity
+                  - number
+                  type: object
+                maxItems: 12
+                type: array
+                x-kubernetes-list-type: atomic
+              replicas:
+                description: Replicas wanted and ready.
+                properties:
+                  ready:
+                    format: int32
+                    type: integer
+                  wanted:
+                    format: int32
+                    type: integer
+                required:
+                - ready
+                - wanted
+                type: object
+              secrets:
+                description: Secrets is the hash of the running template's Secrets,
+                  for restarts.
+                properties:
+                  hash:
+                    maxLength: 128
+                    type: string
+                  references:
+                    description: |-
+                      References is a hash of the set of Secrets the hash is over: when that
+                      set changes (an edit, a pin), the next hash is a new baseline.
+                    maxLength: 64
+                    type: string
+                required:
+                - hash
+                type: object
+              source:
+                description: Source is the last resolved head of the branch.
+                properties:
+                  branch:
+                    maxLength: 255
+                    type: string
+                  commit:
+                    maxLength: 40
+                    type: string
+                  requestedBranch:
+                    description: |-
+                      RequestedBranch is the branch asked for when the source was read
+                      ("" the repository's default): a change of spec reads it again.
+                    maxLength: 255
+                    type: string
+                  resolvedAt:
+                    format: date-time
+                    type: string
+                required:
+                - commit
+                type: object
+              traffic:
+                description: Traffic says which version the Service sends traffic
+                  to.
+                properties:
+                  serving:
+                    description: 'Serving: Current or Previous (an instant rollback
+                      holds).'
+                    enum:
+                    - Current
+                    - Previous
+                    type: string
+                  since:
+                    format: date-time
+                    type: string
+                required:
+                - serving
+                type: object
+              url:
+                description: URL of the app.
+                maxLength: 2048
+                type: string
+              wanted:
+                description: Wanted is what the platform is converging to.
+                properties:
+                  commit:
+                    maxLength: 40
+                    type: string
+                  inputsHash:
+                    maxLength: 128
+                    type: string
+                  release:
+                    description: Release is the wanted release, once its image is
+                      known.
+                    properties:
+                      identity:
+                        maxLength: 128
+                        type: string
+                    required:
+                    - identity
+                    type: object
+                type: object
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: name must be at most 48 characters (63 for a generated preview)
+          rule: 'size(self.metadata.name) <= (has(self.spec.preview) && has(self.spec.preview.of)
+            ? 63 : 48)'
+        - message: 'name starts with a letter and has lower-case letters, digits and
+            dashes: it names the app''s Deployment, Service and address'
+          rule: '!self.metadata.name.contains(''.'') && self.metadata.name.substring(0,
+            1).matches(''^[a-z]$'')'
+    served: true
+    storage: true
+    subresources:
+      status: {}

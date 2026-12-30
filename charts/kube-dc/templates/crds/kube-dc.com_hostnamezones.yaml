@@ -1,0 +1,129 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: hostnamezones.kube-dc.com
+spec:
+  group: kube-dc.com
+  names:
+    kind: HostnameZone
+    listKind: HostnameZoneList
+    plural: hostnamezones
+    singular: hostnamezone
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.domain
+      name: Domain
+      type: string
+    - jsonPath: .spec.exclusiveOwner.organization
+      name: Owner
+      type: string
+    - jsonPath: .spec.sequence
+      name: Sequence
+      priority: 1
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          HostnameZone serializes every claim and verification under one registrable
+          customer domain, and records the exclusive owner of a whole-domain option.
+          It is cluster-scoped and named hz- plus the first 40 hex characters of the
+          SHA-256 of the domain. Only the manager writes zones; tenants cannot read
+          them.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: HostnameZoneSpec is the state of one registrable customer
+              domain.
+            properties:
+              domain:
+                description: |-
+                  Domain is the registrable domain by the public suffix list, lower
+                  case. The object's name is derived from it, so it cannot change.
+                maxLength: 253
+                pattern: ^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$
+                type: string
+                x-kubernetes-validations:
+                - message: domain is immutable
+                  rule: self == oldSelf
+              exclusiveOwner:
+                description: |-
+                  ExclusiveOwner is set only while a whole-domain option exists in the
+                  zone.
+                properties:
+                  domain:
+                    description: 'Domain the organization owns: the zone''s domain
+                      or a subdomain of it.'
+                    maxLength: 253
+                    pattern: ^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$
+                    type: string
+                  organization:
+                    description: Organization that holds the option.
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  verifiedDomainUID:
+                    description: |-
+                      VerifiedDomainUID is the UID of the VerifiedDomain that holds the
+                      option.
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                required:
+                - domain
+                - organization
+                - verifiedDomainUID
+                type: object
+              sequence:
+                default: 0
+                description: |-
+                  Sequence is incremented by every claim or verification in the zone,
+                  in an update that carries the resource version that was read. It
+                  never decreases.
+                format: int64
+                minimum: 0
+                type: integer
+                x-kubernetes-validations:
+                - message: sequence never decreases
+                  rule: self >= oldSelf
+            required:
+            - domain
+            type: object
+            x-kubernetes-validations:
+            - message: exclusiveOwner.domain is the zone's domain or a subdomain of
+                it
+              rule: '!has(self.exclusiveOwner) || self.exclusiveOwner.domain == self.domain
+                || self.exclusiveOwner.domain.endsWith(''.'' + self.domain)'
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: name is hz- and 40 lower-case hex characters
+          rule: self.metadata.name.matches('^hz-[0-9a-f]{40}$')
+    served: true
+    storage: true
+    subresources: {}

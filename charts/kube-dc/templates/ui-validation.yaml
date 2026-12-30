@@ -6,3 +6,11 @@
 {{- fail "Console API v1 with more than one replica requires backend.sealedTickets.keySecretName (tickets every replica can open)" -}}
 {{- end -}}
 {{- end -}}
+{{- if (.Values.backend.consoleApi.imageDeletion | default dict).enabled -}}
+{{- if or (not .Values.backend.consoleApi.enabled) (not (.Values.backend.mcp | default dict).enabled) -}}
+{{- fail "Application image deletion requires the console API and registry token exchange" -}}
+{{- end -}}
+{{- if or .Values.backend.autoscaling.enabled (ne (int .Values.backend.replicaCount) 1) -}}
+{{- fail "Application image deletion requires one backend replica without autoscaling" -}}
+{{- end -}}
+{{- end -}}

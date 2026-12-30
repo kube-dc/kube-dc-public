@@ -1,0 +1,174 @@
+{{- if .Values.issuanceBudget.fallback.enabled }}
+# =============================================================================
+# Certificate issuance budget: renewals when the manager is down
+#
+# Tenant exposure Certificates sign through an IssuanceBudget (kube-dc.com),
+# which records on each Certificate the leaf it issued and its names
+# (annotations kube-dc.com/issuance-leaf, kube-dc.com/issuance-names; tenants
+# cannot write them). Only a Certificate whose current names the budget has
+# issued counts, so a new or renamed hostname never takes this path; the
+# expiry is the served one (status.notAfter).
+# which the manager runs in front of the ACME ClusterIssuer (design
+# docs/prd/gateway-listener-slots-and-domains.md, section 14.2). If the
+# manager does not sign, a renewal waits. This CronJob is the fallback: every
+# Certificate that names a budget, whose served certificate expires within
+# `marginHours` and which has been Issuing for `issuingMinutes`, gets the
+# budget's own ClusterIssuer back, and cert-manager reissues without the
+# manager. The manager keeps a Certificate on the issuer it names while its
+# certificate is served, so the Certificate stays there.
+#
+# The manager grants every renewal within the budget's renewalMargin (default
+# 240h) at once; keep marginHours below it, so this acts only when the signer
+# has not done what it must. The script needs only the API server and
+# cert-manager; an HTTP-01 challenge on the platform Gateway still needs the
+# manager's ACME controller, as it does without a budget. Without
+# IssuanceBudget objects (or the CRD) it does nothing.
+# =============================================================================
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kube-dc-issuance-fallback
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kube-dc.manager.fullname" . }}-issuance-fallback
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["kube-dc.com"]
+    resources: ["issuancebudgets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificates"]
+    verbs: ["get", "list", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "kube-dc.manager.fullname" . }}-issuance-fallback
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "kube-dc.manager.fullname" . }}-issuance-fallback
+subjects:
+  - kind: ServiceAccount
+    name: kube-dc-issuance-fallback
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kube-dc-issuance-fallback
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+data:
+  fallback.sh: |
+    #!/bin/sh
+    set -eu
+    out="${TMPDIR:-/tmp}/fallback.tsv"
+    if ! budgets=$(kubectl get issuancebudgets.kube-dc.com -o json 2>/dev/null); then
+      echo "no issuance budgets to read (CRD absent or unreadable); nothing to do"
+      exit 0
+    fi
+    certs=$(kubectl get certificates.cert-manager.io -A -o json)
+    now=$(date -u +%s)
+    printf '%s' "$certs" | jq -r \
+      --argjson budgets "$budgets" --argjson now "$now" \
+      --argjson margin "$((FALLBACK_MARGIN_HOURS * 3600))" \
+      --argjson issuing "$((FALLBACK_ISSUING_MINUTES * 60))" '
+      ($budgets.items | map({key: .metadata.name, value: .spec.issuerRef}) | from_entries) as $b
+      | .items[]
+      # The dedicated DNS account requires current proof of the specific
+      # delegated challenge. Only the budget signer verifies that proof.
+      | select((.metadata.labels // {} | has("kube-dc.com/whole-domain-option")) | not)
+      | select(.spec.issuerRef.group == "kube-dc.com" and .spec.issuerRef.kind == "IssuanceBudget")
+      | select($b[.spec.issuerRef.name] != null)
+      | (.metadata.annotations // {}) as $a
+      | select(($a["kube-dc.com/issuance-leaf"] // "") != "")
+      | select(($a["kube-dc.com/issuance-names"] // "") == ((.spec.dnsNames // []) | map(ascii_downcase) | sort | join(",")))
+      | select(.status.notAfter != null and (((.status.notAfter | fromdateiso8601) - $now) < $margin))
+      | select(any(.status.conditions[]?; .type == "Issuing" and .status == "True" and (($now - (.lastTransitionTime | fromdateiso8601)) > $issuing)))
+      | [.metadata.namespace, .metadata.name, .metadata.resourceVersion, $b[.spec.issuerRef.name].name, ($b[.spec.issuerRef.name].kind // "ClusterIssuer")]
+      | @tsv' > "$out"
+    count=0
+    while IFS="$(printf '\t')" read -r ns name version issuer kind; do
+      [ -n "$name" ] || continue
+      echo "renewal not signed by the issuance budget: $ns/$name -> $kind/$issuer"
+      # The version that was checked: a Certificate changed since (a new
+      # hostname) is left for the next run.
+      if kubectl -n "$ns" patch certificates.cert-manager.io "$name" --type=merge \
+        -p "{\"metadata\":{\"resourceVersion\":\"$version\"},\"spec\":{\"issuerRef\":{\"group\":\"cert-manager.io\",\"kind\":\"$kind\",\"name\":\"$issuer\"}}}"; then
+        count=$((count + 1))
+      else
+        echo "left $ns/$name: changed since it was checked"
+      fi
+    done < "$out"
+    echo "fallback moved $count Certificate(s)"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: kube-dc-issuance-fallback
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.issuanceBudget.fallback.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  startingDeadlineSeconds: 600
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 86400
+      activeDeadlineSeconds: 300
+      template:
+        spec:
+          serviceAccountName: kube-dc-issuance-fallback
+          restartPolicy: OnFailure
+          containers:
+            - name: fallback
+              image: {{ .Values.issuanceBudget.fallback.image | default .Values.cdiUploadGc.image | quote }}
+              imagePullPolicy: IfNotPresent
+              command: ["/bin/sh", "/scripts/fallback.sh"]
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: FALLBACK_MARGIN_HOURS
+                  value: {{ .Values.issuanceBudget.fallback.marginHours | int | quote }}
+                - name: FALLBACK_ISSUING_MINUTES
+                  value: {{ .Values.issuanceBudget.fallback.issuingMinutes | int | quote }}
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                - name: tmp
+                  mountPath: /tmp
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 65534
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  cpu: 200m
+                  memory: 384Mi
+          volumes:
+            - name: scripts
+              configMap:
+                name: kube-dc-issuance-fallback
+            - name: tmp
+              emptyDir: {}
+{{- end }}

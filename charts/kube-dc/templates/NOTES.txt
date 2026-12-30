@@ -1,0 +1,16 @@
+Kube-DC {{ .Chart.Version }} is installed in namespace {{ .Release.Namespace }}.
+{{- $unmet := include "kube-dc.vmSSH.unmetCondition" . }}
+{{- if and (eq (include "kube-dc.vmSSH.enabledSetting" .) "auto") $unmet }}
+
+Managed SSH is off: {{ $unmet }}.
+It turns on by itself once every condition holds: manager.openBao.enabled,
+backend.consoleApi.enabled, manager.webhook.enabled, one backend API replica
+without autoscaling, and backend.gateway.hostname. Set
+backend.vmSSH.enabled=false to keep it off.
+{{- else if include "kube-dc.vmSSH.enabled" . }}
+{{- $scope := include "kube-dc.vmSSH.organizationScope" . }}
+
+Managed SSH is on for {{ ternary "every Organization" (printf "the Organizations %s" $scope) (eq $scope "all") }}.
+An Organization opts out with the annotation security.kube-dc.com/vm-ssh=disabled,
+which only platform operators can set.
+{{- end }}

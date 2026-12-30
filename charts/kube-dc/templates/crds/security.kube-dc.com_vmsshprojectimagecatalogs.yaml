@@ -1,0 +1,607 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: vmsshprojectimagecatalogs.security.kube-dc.com
+spec:
+  group: security.kube-dc.com
+  names:
+    kind: VMSSHProjectImageCatalog
+    listKind: VMSSHProjectImageCatalogList
+    plural: vmsshprojectimagecatalogs
+    singular: vmsshprojectimagecatalog
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          VMSSHProjectImageCatalog is the manager-owned index of approved Managed SSH
+          roots for one Project namespace and the admission parameter for dynamic
+          creates.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              VMSSHProjectImageCatalogSpec binds the catalog to one Project namespace
+              incarnation. The manager writes it on CREATE only.
+            properties:
+              scope:
+                description: Scope is the Organization, Project and namespace incarnation.
+                properties:
+                  namespaceUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  organization:
+                    maxLength: 63
+                    pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                    type: string
+                  organizationUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  project:
+                    maxLength: 63
+                    pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                    type: string
+                  projectUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                required:
+                - namespaceUID
+                - organization
+                - organizationUID
+                - project
+                - projectUID
+                type: object
+            required:
+            - scope
+            type: object
+            x-kubernetes-validations:
+            - message: The catalog scope is immutable
+              rule: self == oldSelf
+          status:
+            description: |-
+              VMSSHProjectImageCatalogStatus is written by the manager, except that the
+              backend appends acceptances.
+            properties:
+              acceptedCreates:
+                description: AcceptedCreates are the bounded in-flight dynamic creates.
+                items:
+                  description: VMSSHRootAcceptance is one authorized in-flight dynamic
+                    create.
+                  properties:
+                    acceptedAt:
+                      format: date-time
+                      type: string
+                    alias:
+                      maxLength: 80
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                    approvalFingerprint:
+                      maxLength: 64
+                      pattern: ^[a-f0-9]{64}$
+                      type: string
+                    expiresAt:
+                      format: date-time
+                      type: string
+                    issuer:
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    namespaceUID:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    operationId:
+                      maxLength: 36
+                      pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+                      type: string
+                    organizationUID:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    projectUID:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    receiptUID:
+                      description: ReceiptUID is the receipt the manager bound the
+                        acceptance to.
+                      maxLength: 128
+                      type: string
+                    requestDigest:
+                      maxLength: 64
+                      pattern: ^[a-f0-9]{64}$
+                      type: string
+                    rootDiskGiB:
+                      format: int32
+                      maximum: 1024
+                      minimum: 1
+                      type: integer
+                    state:
+                      enum:
+                      - Accepted
+                      - Bound
+                      - Expired
+                      - Revoked
+                      maxLength: 8
+                      type: string
+                    stateChangedAt:
+                      format: date-time
+                      type: string
+                    subject:
+                      maxLength: 128
+                      pattern: ^[a-zA-Z0-9_-]{1,128}$
+                      type: string
+                    vmName:
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                      type: string
+                  required:
+                  - acceptedAt
+                  - alias
+                  - approvalFingerprint
+                  - expiresAt
+                  - issuer
+                  - namespaceUID
+                  - operationId
+                  - organizationUID
+                  - projectUID
+                  - requestDigest
+                  - rootDiskGiB
+                  - state
+                  - subject
+                  - vmName
+                  type: object
+                  x-kubernetes-validations:
+                  - message: An acceptance lasts exactly five minutes
+                    rule: self.expiresAt == self.acceptedAt + duration('300s')
+                  - message: A bound acceptance names its receipt
+                    rule: 'has(self.receiptUID) ? self.state in [''Bound'', ''Revoked'']
+                      : self.state != ''Bound'''
+                  - message: Acceptance fields are immutable
+                    rule: self.operationId == oldSelf.operationId && self.organizationUID
+                      == oldSelf.organizationUID && self.projectUID == oldSelf.projectUID
+                      && self.namespaceUID == oldSelf.namespaceUID && self.issuer
+                      == oldSelf.issuer && self.subject == oldSelf.subject && self.vmName
+                      == oldSelf.vmName && self.alias == oldSelf.alias && self.rootDiskGiB
+                      == oldSelf.rootDiskGiB && self.approvalFingerprint == oldSelf.approvalFingerprint
+                      && self.requestDigest == oldSelf.requestDigest && self.acceptedAt
+                      == oldSelf.acceptedAt && self.expiresAt == oldSelf.expiresAt
+                  - message: Invalid acceptance transition
+                    rule: oldSelf.state == self.state || (oldSelf.state == 'Accepted'
+                      && self.state in ['Bound', 'Expired', 'Revoked']) || (oldSelf.state
+                      == 'Bound' && self.state == 'Revoked')
+                  - message: The bound receipt is immutable
+                    rule: '!has(oldSelf.receiptUID) || (has(self.receiptUID) && self.receiptUID
+                      == oldSelf.receiptUID)'
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - operationId
+                x-kubernetes-list-type: map
+              conditions:
+                description: 'Conditions: Ready, ImagesPrepared, ApprovalAvailable,
+                  ShadowMatch.'
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              entries:
+                description: Entries are the approvals of this Project.
+                items:
+                  description: VMSSHProjectImageEntry is one immutable approval and
+                    its offer state.
+                  properties:
+                    alias:
+                      maxLength: 80
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                    blockReason:
+                      maxLength: 256
+                      type: string
+                    blockSource:
+                      description: BlockSource records why the entry is or was blocked.
+                      enum:
+                      - Store
+                      - Foreign
+                      maxLength: 7
+                      type: string
+                    catalogOS:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                      x-kubernetes-validations:
+                      - message: catalogOS has no surrounding spaces
+                        rule: self == self.trim()
+                    fingerprint:
+                      description: Fingerprint is the existing root approval fingerprint.
+                      maxLength: 64
+                      pattern: ^[a-f0-9]{64}$
+                      type: string
+                    firmware:
+                      description: |-
+                        Firmware is efi for UEFI images. Omit for the default BIOS boot.
+                        A manager that does not know this field drops it. The entry then no
+                        longer matches its fingerprint, so no VM can use it.
+                      enum:
+                      - efi
+                      type: string
+                    guestAgentReadiness:
+                      type: boolean
+                    minimumGiB:
+                      format: int32
+                      maximum: 1024
+                      minimum: 1
+                      type: integer
+                    previouslyBlocked:
+                      description: PreviouslyBlocked is never reset and gates reactivation.
+                      type: boolean
+                    qualification:
+                      description: VMSSHRootQualification mirrors PersistentRootQualificationPlan
+                        without restore.
+                      properties:
+                        approval:
+                          description: VMSSHRootApproval mirrors PersistentRootImageApproval.
+                          properties:
+                            accessMode:
+                              enum:
+                              - ReadWriteOnce
+                              - ReadWriteOncePod
+                              - ReadWriteMany
+                              maxLength: 16
+                              type: string
+                            csiSnapshotSHA256:
+                              maxLength: 64
+                              pattern: ^[a-f0-9]{64}$
+                              type: string
+                            driver:
+                              maxLength: 63
+                              minLength: 1
+                              type: string
+                            image:
+                              maxLength: 512
+                              pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}$
+                              type: string
+                            snapshotClass:
+                              maxLength: 63
+                              minLength: 1
+                              type: string
+                            source:
+                              description: VMSSHRootSnapshot mirrors RootSnapshotIdentity.
+                              properties:
+                                contentName:
+                                  maxLength: 128
+                                  minLength: 1
+                                  type: string
+                                contentUID:
+                                  maxLength: 128
+                                  minLength: 1
+                                  type: string
+                                namespace:
+                                  maxLength: 63
+                                  minLength: 1
+                                  type: string
+                                namespaceUID:
+                                  maxLength: 128
+                                  minLength: 1
+                                  type: string
+                                snapshotName:
+                                  maxLength: 128
+                                  minLength: 1
+                                  type: string
+                                snapshotUID:
+                                  maxLength: 128
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - contentName
+                              - contentUID
+                              - namespace
+                              - namespaceUID
+                              - snapshotName
+                              - snapshotUID
+                              type: object
+                            volumeMode:
+                              enum:
+                              - Block
+                              - Filesystem
+                              maxLength: 10
+                              type: string
+                          required:
+                          - csiSnapshotSHA256
+                          - driver
+                          - image
+                          - snapshotClass
+                          - source
+                          - volumeMode
+                          type: object
+                          x-kubernetes-validations:
+                          - message: ReadWriteMany roots require Block volumes
+                            rule: '!has(self.accessMode) || self.accessMode != ''ReadWriteMany''
+                              || self.volumeMode == ''Block'''
+                        project:
+                          description: VMSSHRootProjectID mirrors PersistentRootProject.
+                          properties:
+                            name:
+                              maxLength: 63
+                              minLength: 1
+                              type: string
+                            organization:
+                              maxLength: 63
+                              minLength: 1
+                              type: string
+                            organizationUID:
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                            snapshot:
+                              description: VMSSHRootSnapshot mirrors RootSnapshotIdentity.
+                              properties:
+                                contentName:
+                                  maxLength: 128
+                                  minLength: 1
+                                  type: string
+                                contentUID:
+                                  maxLength: 128
+                                  minLength: 1
+                                  type: string
+                                namespace:
+                                  maxLength: 63
+                                  minLength: 1
+                                  type: string
+                                namespaceUID:
+                                  maxLength: 128
+                                  minLength: 1
+                                  type: string
+                                snapshotName:
+                                  maxLength: 128
+                                  minLength: 1
+                                  type: string
+                                snapshotUID:
+                                  maxLength: 128
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - contentName
+                              - contentUID
+                              - namespace
+                              - namespaceUID
+                              - snapshotName
+                              - snapshotUID
+                              type: object
+                            uid:
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                          required:
+                          - name
+                          - organization
+                          - organizationUID
+                          - snapshot
+                          - uid
+                          type: object
+                        version:
+                          enum:
+                          - 1
+                          type: integer
+                      required:
+                      - approval
+                      - project
+                      - version
+                      type: object
+                      x-kubernetes-validations:
+                      - message: A Project root snapshot is a managed mirror
+                        rule: self.project.snapshot.snapshotName.startsWith('kdc-vm-ssh-source-')
+                      - message: The mirror lives in the Project namespace
+                        rule: self.project.snapshot.namespace == self.project.organization
+                          + '-' + self.project.name
+                      - message: The source snapshot lives outside the Project
+                        rule: self.approval.source.namespace != self.project.organization
+                          + '-' + self.project.name
+                    release:
+                      description: VMSSHImageRelease is the provenance of the record
+                        that first wrote an entry.
+                      properties:
+                        cloudUser:
+                          description: |-
+                            CloudUser is the login tested for the Project key in this image.
+                            Older releases may omit it. It is separate from the named SSH account.
+                          maxLength: 32
+                          pattern: ^[a-z_][a-z0-9_-]{0,31}$
+                          type: string
+                          x-kubernetes-validations:
+                          - message: Cloud user must not be a reserved login
+                            rule: self != 'root' && !self.startsWith('kdc-')
+                        family:
+                          maxLength: 64
+                          minLength: 1
+                          type: string
+                        id:
+                          maxLength: 128
+                          pattern: ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$
+                          type: string
+                        manifestDigest:
+                          description: ManifestDigest is the SHA-256 of this image's
+                            canonical release record.
+                          maxLength: 71
+                          pattern: ^sha256:[a-f0-9]{64}$
+                          type: string
+                      required:
+                      - family
+                      - id
+                      - manifestDigest
+                      type: object
+                    state:
+                      enum:
+                      - Active
+                      - Retained
+                      - Blocked
+                      maxLength: 8
+                      type: string
+                    stateChangedAt:
+                      description: StateChangedAt is the last state change and the
+                        retention clock.
+                      format: date-time
+                      type: string
+                    storageClass:
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                    storageClassUID:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                  required:
+                  - alias
+                  - catalogOS
+                  - fingerprint
+                  - minimumGiB
+                  - qualification
+                  - release
+                  - state
+                  - stateChangedAt
+                  - storageClass
+                  - storageClassUID
+                  type: object
+                  x-kubernetes-validations:
+                  - message: An approval entry is immutable except for its state
+                    rule: self.alias == oldSelf.alias && self.catalogOS == oldSelf.catalogOS
+                      && self.release == oldSelf.release && self.minimumGiB == oldSelf.minimumGiB
+                      && self.storageClass == oldSelf.storageClass && self.storageClassUID
+                      == oldSelf.storageClassUID && self.guestAgentReadiness == oldSelf.guestAgentReadiness
+                      && self.qualification == oldSelf.qualification
+                  - message: Approval boot firmware cannot be added or changed
+                    rule: '!has(self.firmware) || (has(oldSelf.firmware) && self.firmware
+                      == oldSelf.firmware)'
+                  - message: A blocked entry must be requalified as Retained before
+                      activation
+                    rule: oldSelf.state != 'Blocked' || self.state != 'Active'
+                  - message: A blocked entry records that it was blocked
+                    rule: self.state != 'Blocked' || (has(self.previouslyBlocked)
+                      && self.previouslyBlocked)
+                  - message: previouslyBlocked cannot be reset
+                    rule: '!has(oldSelf.previouslyBlocked) || !oldSelf.previouslyBlocked
+                      || (has(self.previouslyBlocked) && self.previouslyBlocked)'
+                  - message: A blocked entry records its block source
+                    rule: self.state != 'Blocked' || has(self.blockSource)
+                  - message: A foreign entry stays blocked
+                    rule: '!has(oldSelf.blockSource) || oldSelf.blockSource != ''Foreign''
+                      || (has(self.blockSource) && self.blockSource == ''Foreign''
+                      && self.state == ''Blocked'')'
+                maxItems: 96
+                type: array
+                x-kubernetes-list-map-keys:
+                - fingerprint
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: ObservedGeneration is the reconciled generation.
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: The Project image catalog has a fixed name
+          rule: self.metadata.name == 'vm-ssh-images'
+        - message: Entries must belong to the catalog scope
+          rule: '!has(self.status) || !has(self.status.entries) || self.status.entries.all(e,
+            e.qualification.project.uid == self.spec.scope.projectUID && e.qualification.project.organizationUID
+            == self.spec.scope.organizationUID && e.qualification.project.snapshot.namespaceUID
+            == self.spec.scope.namespaceUID && e.qualification.project.organization
+            == self.spec.scope.organization && e.qualification.project.name == self.spec.scope.project)'
+        - message: Acceptances must belong to the catalog scope
+          rule: '!has(self.status) || !has(self.status.acceptedCreates) || self.status.acceptedCreates.all(a,
+            a.organizationUID == self.spec.scope.organizationUID && a.projectUID ==
+            self.spec.scope.projectUID && a.namespaceUID == self.spec.scope.namespaceUID)'
+        - message: One active image per OS, at most 32 active, unique aliases
+          rule: '!has(self.status) || !has(self.status.entries) || (self.status.entries.filter(e,
+            e.state == ''Active'').size() <= 32 && self.status.entries.all(e, e.state
+            != ''Active'' || self.status.entries.exists_one(f, f.state == ''Active''
+            && f.catalogOS == e.catalogOS)) && self.status.entries.all(e, self.status.entries.exists_one(f,
+            f.alias == e.alias)))'
+        - message: Condition messages are at most 1 KiB
+          rule: '!has(self.status) || !has(self.status.conditions) || self.status.conditions.all(c,
+            size(c.message) <= 1024)'
+    served: true
+    storage: true
+    subresources:
+      status: {}

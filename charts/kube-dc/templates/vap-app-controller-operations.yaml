@@ -1,0 +1,53 @@
+{{- if .Values.apps.enabled }}
+# The Application API controller may patch ServiceOperations in every
+# project (its project role), but only to ask its own preview database copy
+# to stop when the preview goes (services.kube-dc.com/cancel: "true",
+# docs/prd/application-crd.md, 5.9): an operation labelled with a preview it
+# made, nothing else changed. A tenant's own restore or maintenance is never
+# its to touch.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: kube-dc-app-controller-operations
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["services.kube-dc.com"]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["serviceoperations", "serviceoperations/status"]
+  matchConditions:
+    - name: app-controller
+      expression: request.userInfo.username == '{{ include "kube-dc.apps.username" . }}'
+  variables:
+    - name: annotations
+      expression: object.metadata.?annotations.orValue({})
+    - name: oldAnnotations
+      expression: oldObject.metadata.?annotations.orValue({})
+  validations:
+    - expression: "!has(request.subResource) || request.subResource == ''"
+      message: "the Application API controller does not write ServiceOperation status"
+      reason: Forbidden
+    - expression: "'apps.kube-dc.com/preview' in oldObject.metadata.?labels.orValue({})"
+      message: "the Application API controller changes only the copies it made for its previews"
+      reason: Forbidden
+    - expression: |-
+        object.spec == oldObject.spec &&
+        object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+        object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) &&
+        object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]) &&
+        variables.annotations.all(k, k == 'services.kube-dc.com/cancel' || (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.annotations[k])) &&
+        variables.oldAnnotations.all(k, k == 'services.kube-dc.com/cancel' || k in variables.annotations) &&
+        (!('services.kube-dc.com/cancel' in variables.annotations) || variables.annotations['services.kube-dc.com/cancel'] == 'true')
+      message: "the Application API controller only asks its preview copies to stop (services.kube-dc.com/cancel: \"true\")"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: kube-dc-app-controller-operations
+spec:
+  policyName: kube-dc-app-controller-operations
+  validationActions: ["Deny"]
+{{- end }}

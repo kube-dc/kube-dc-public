@@ -1,0 +1,40 @@
+{{- /*
+Upgrade maintenance (kube-dc-services tracker UG16.02). The backend reads
+provider ServiceMaintenanceTasks only to show a caller a sanitized view of a
+Task it is entitled to: one exact Task named by a caller-readable request root
+(get), or the Tasks of one Organization after an organization-admin access
+review (list, field-selected by Organization UID). It never writes a Task and
+never approves a customer request.
+
+Rendered only when backend.maintenanceTaskNamespace names the provider Task
+namespace; otherwise the Task views answer MaintenanceTaskReadNotConfigured.
+*/}}
+{{- with .Values.backend.maintenanceTaskNamespace }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kube-dc.backend.serviceAccountName" $ }}-maintenance-task-reader
+  namespace: {{ . }}
+  labels:
+    {{- include "kube-dc.backend.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: ["services.kube-dc.com"]
+    resources: ["servicemaintenancetasks"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kube-dc.backend.serviceAccountName" $ }}-maintenance-task-reader
+  namespace: {{ . }}
+  labels:
+    {{- include "kube-dc.backend.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kube-dc.backend.serviceAccountName" $ }}-maintenance-task-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kube-dc.backend.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}

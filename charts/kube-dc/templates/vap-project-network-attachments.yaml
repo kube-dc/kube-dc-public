@@ -1,0 +1,199 @@
+{{- $actions := .Values.projectNetworkAttachmentGuard.actions | default (list "Deny" "Audit") }}
+{{- $deny := has "Deny" $actions }}
+# =============================================================================
+# ValidatingAdmissionPolicy: a workload in a Project namespace may name only
+# network attachments of its own namespace.
+#
+# Every Project has a NetworkAttachmentDefinition "default" that leads to its
+# own subnet. Multus accepts a reference to an attachment in any namespace, and
+# Kube-OVN picks the subnet from the attachment alone: it does not ask whether
+# the Pod's namespace belongs to that subnet. Two annotations carry such a
+# reference, and KubeVirt writes both from a VM's spec.networks:
+#
+#   v1.multus-cni.io/default-network   the Pod's primary network
+#   k8s.v1.cni.cncf.io/networks        additional interfaces
+#
+# Without this policy a Project could put a Pod or a VM on another Project's
+# subnet, or on a platform attachment, unless the optional project-network
+# webhooks happened to be installed. These policies run inside the API server
+# and do not depend on a webhook.
+#
+# The Pod policy judges the object, whoever creates it: a Deployment's Pods come
+# from replicaset-controller and a VM's launcher Pod from KubeVirt. The VM
+# policy gives the tenant the same answer earlier, with a clearer message.
+# On UPDATE only a value that is added or changed is judged.
+#
+# Not parsed here: JSON. CEL cannot parse it, so the JSON form is compared as
+# text after its white space is removed: every "namespace" key must be followed
+# by this namespace. Backslashes, non-ASCII characters and upper-case key
+# spellings would defeat that comparison and are refused or folded first.
+# So a narrower JSON than Multus reads is accepted: no escaped characters, and
+# no other field called "namespace" (as in cni-args). What KubeVirt writes for
+# a VM's second network, with interface, MAC and addresses, fits.
+#
+# A stored object keeps its value, but what it creates next is judged again: a
+# stored VM that names another namespace cannot start a new launcher Pod.
+# An installation that shares one attachment between Projects on purpose (for
+# example a KubeVirt binding plugin with a common attachment) conflicts with
+# this policy and sets projectNetworkAttachmentGuard.actions to [Audit].
+# =============================================================================
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: restrict-pod-network-attachments-in-projects
+spec:
+  failurePolicy: {{ ternary "Fail" "Ignore" $deny }}
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    # Fast path: most Pods carry neither annotation, or carry them unchanged.
+    - name: names-an-attachment
+      expression: |-
+        has(object.metadata.annotations) &&
+        ['v1.multus-cni.io/default-network', 'k8s.v1.cni.cncf.io/networks'].exists(k, k in object.metadata.annotations)
+    - name: exclude-cluster-admins
+      expression: |-
+        !has(request.userInfo) || !has(request.userInfo.groups) ||
+        !(('system:masters' in request.userInfo.groups || 'platform:admin' in request.userInfo.groups))
+  variables:
+    - name: old
+      expression: |-
+        request.operation == 'UPDATE' && oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}
+    # One attachment name, with an optional "@interface".
+    - name: attachment
+      expression: |-
+        '[a-z0-9]([-a-z0-9.]*[a-z0-9])?(@[A-Za-z0-9_.-]+)?'
+    # The primary network. Multus reads a name without a namespace from its own
+    # namespace and Kube-OVN from the Pod's, so only "<this namespace>/<name>"
+    # is accepted, and no list.
+    - name: primary
+      expression: |-
+        'v1.multus-cni.io/default-network' in object.metadata.annotations
+          ? object.metadata.annotations['v1.multus-cni.io/default-network'] : ''
+    - name: primaryJudged
+      expression: |-
+        variables.primary != '' &&
+        !('v1.multus-cni.io/default-network' in variables.old && variables.old['v1.multus-cni.io/default-network'] == variables.primary)
+    - name: primaryOwn
+      expression: |-
+        variables.primary.trim().matches('^' + request.namespace + '/' + variables.attachment + '$')
+    # Additional interfaces: a comma-separated list, or JSON.
+    - name: more
+      expression: |-
+        'k8s.v1.cni.cncf.io/networks' in object.metadata.annotations
+          ? object.metadata.annotations['k8s.v1.cni.cncf.io/networks'] : ''
+    - name: moreJudged
+      expression: |-
+        variables.more != '' &&
+        !('k8s.v1.cni.cncf.io/networks' in variables.old && variables.old['k8s.v1.cni.cncf.io/networks'] == variables.more)
+    - name: compact
+      expression: |-
+        variables.more.replace(' ', '').replace('\n', '').replace('\t', '').replace('\r', '').lowerAscii()
+    - name: moreIsJSON
+      expression: |-
+        variables.compact.startsWith('[') || variables.compact.startsWith('{')
+    - name: moreOwn
+      expression: |-
+        variables.moreIsJSON
+          ? (variables.more.matches('^[\\x20-\\x7e\\s]*$') && !variables.more.contains('\\') &&
+             size(variables.compact.split('"namespace":')) == size(variables.compact.split('"namespace":"' + request.namespace + '"')))
+          : variables.compact.split(',').all(e, e.matches('^(' + request.namespace + '/)?' + variables.attachment + '$'))
+  validations:
+    - expression: |-
+        !variables.primaryJudged || variables.primaryOwn
+      messageExpression: |-
+        'A Pod in a Project may use only a network of its own Project as its primary network: write v1.multus-cni.io/default-network as ' +
+        request.namespace + '/<name>.'
+    - expression: |-
+        !variables.moreJudged || variables.moreOwn
+      messageExpression: |-
+        'A Pod in a Project may attach only networks of its own Project: every entry of k8s.v1.cni.cncf.io/networks must be <name> or ' +
+        request.namespace + '/<name>.'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: restrict-pod-network-attachments-in-projects
+spec:
+  policyName: restrict-pod-network-attachments-in-projects
+  validationActions: {{ toJson $actions }}
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kube-dc.com/project: ""
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: restrict-vm-network-attachments-in-projects
+spec:
+  failurePolicy: {{ ternary "Fail" "Ignore" $deny }}
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["kubevirt.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["virtualmachines", "virtualmachineinstances"]
+  matchConditions:
+    - name: exclude-cluster-admins
+      expression: |-
+        !has(request.userInfo) || !has(request.userInfo.groups) ||
+        !(('system:masters' in request.userInfo.groups || 'platform:admin' in request.userInfo.groups))
+  variables:
+    # The networks KubeVirt turns into the launcher Pod's annotations: a VM's
+    # template, a VMI's own. Kept as a list of maps: the kinds differ, so the
+    # field is not type-checked per kind.
+    - name: declared
+      expression: |-
+        request.kind.kind == 'VirtualMachine'
+          ? (has(object.spec.template) && has(object.spec.template.spec) && has(object.spec.template.spec.networks) ? object.spec.template.spec.networks : [])
+          : (has(object.spec.networks) ? object.spec.networks : [])
+    # An explicit null is no network.
+    - name: networks
+      expression: |-
+        type(variables.declared) == list ? variables.declared : []
+    - name: oldDeclared
+      expression: |-
+        request.operation != 'UPDATE' || oldObject == null ? [] :
+          (request.kind.kind == 'VirtualMachine'
+            ? (has(oldObject.spec.template) && has(oldObject.spec.template.spec) && has(oldObject.spec.template.spec.networks) ? oldObject.spec.template.spec.networks : [])
+            : (has(oldObject.spec.networks) ? oldObject.spec.networks : []))
+    - name: oldNetworks
+      expression: |-
+        type(variables.oldDeclared) == list ? variables.oldDeclared : []
+    - name: attachment
+      expression: |-
+        '[a-z0-9]([-a-z0-9.]*[a-z0-9])?'
+    # "<namespace>/<name>" for the primary network, as on the Pod; a second
+    # network may also be a bare name, which KubeVirt completes with the VM's
+    # namespace.
+    - name: foreign
+      expression: |-
+        variables.networks.filter(n, type(n) == map && 'multus' in n && type(n.multus) == map && 'networkName' in n.multus &&
+          !string(n.multus.networkName).matches(
+            ('default' in n.multus && n.multus['default'] == true
+              ? '^' + request.namespace + '/'
+              : '^(' + request.namespace + '/)?') + variables.attachment + '$'))
+  validations:
+    # Refused when the networks change; a stored object keeps working.
+    - expression: |-
+        size(variables.foreign) == 0 || (request.operation == 'UPDATE' && variables.networks == variables.oldNetworks)
+      messageExpression: |-
+        'A VM in a Project may use only networks of its own Project: write multus.networkName as ' + request.namespace +
+        '/<name>. Refused: ' + variables.foreign.map(n, string(n.multus.networkName)).join(', ')
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: restrict-vm-network-attachments-in-projects
+spec:
+  policyName: restrict-vm-network-attachments-in-projects
+  validationActions: {{ toJson $actions }}
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kube-dc.com/project: ""

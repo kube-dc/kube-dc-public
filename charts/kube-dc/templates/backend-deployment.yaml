@@ -6,13 +6,34 @@ billing.payg.enabled (see kube-dc.billing.* in _helpers.tpl). The billing maps
 are read through `default dict` so an override that nulls one of them renders
 instead of failing on a nil pointer. */}}
 {{- $billingURL := include "kube-dc.billing.serviceURL" . }}
+{{- if and .Values.backend.upgradeDiscoveryURL (not (regexMatch `^https://[^/?#@ ]+/?$` .Values.backend.upgradeDiscoveryURL)) }}
+{{- fail "backend.upgradeDiscoveryURL requires a fixed HTTPS origin without credentials, path or query" }}
+{{- end }}
 {{- $billingIssuer := include "kube-dc.billing.caIssuerName" . }}
 {{- $payg := include "kube-dc.billing.paygEnabled" . }}
 {{- $billingValues := .Values.billing | default dict }}
+{{- $portalConfiguration := (($billingValues.stripe | default dict).paygPortalConfiguration | default "") }}
+{{- if and $payg $portalConfiguration (not (regexMatch "^bpc_[A-Za-z0-9]+$" $portalConfiguration)) }}
+{{- fail "billing.stripe.paygPortalConfiguration must be a Stripe bpc_ configuration ID" }}
+{{- end }}
 {{- $billingService := $billingValues.service | default dict }}
 {{- $selfService := ($billingValues.policy | default dict).selfService | default dict }}
 {{- if and $selfService.enabled (not $payg) }}
 {{- fail "billing.policy.selfService.enabled requires billing.payg.enabled=true: self-service PAYG signup needs the billing service, which the backend is wired to only on a PAYG installation" }}
+{{- end }}
+{{- $paidSelfService := and $selfService.enabled (eq $selfService.collectionMode "billable") }}
+{{- if $paidSelfService }}
+{{- if not (regexMatch "^(0|[1-9][0-9]{0,2})$" (toString $selfService.trialDays)) }}
+{{- fail "billing.policy.selfService.trialDays must be an integer from 0 to 365" }}
+{{- else if gt (int $selfService.trialDays) 365 }}
+{{- fail "billing.policy.selfService.trialDays must be an integer from 0 to 365" }}
+{{- end }}
+{{- if ne (toString $selfService.requireCardValidation) "true" }}
+{{- fail "billable self-service PAYG requires billing.policy.selfService.requireCardValidation=true" }}
+{{- end }}
+{{- if not (regexMatch `^[a-z0-9][a-z0-9._-]{0,63}@[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$` ($selfService.rateCardRevision | default "")) }}
+{{- fail "billable self-service PAYG requires a pinned billing.policy.selfService.rateCardRevision" }}
+{{- end }}
 {{- end }}
 {{- /* Background workers (ui/backend/jobs/workers.js) write cluster state and
 send email, so exactly one copy may run. With backend.worker.enabled they run in
@@ -24,6 +45,41 @@ it they run inside the API process, which therefore must not scale. */}}
 docs/internal/multi-replica-api.md): the replicas share this key. */}}
 {{- $ticketKey := (.Values.backend.sealedTickets | default dict).keySecretName }}
 {{- $apiReplicas := ternary (int .Values.backend.autoscaling.maxReplicas) (int .Values.backend.replicaCount) (.Values.backend.autoscaling.enabled | default false) | max 1 }}
+{{- $vmSSH := .Values.backend.vmSSH | default dict }}
+{{- $vmSSHOn := include "kube-dc.vmSSH.enabled" . }}
+{{- $vmSSHScope := include "kube-dc.vmSSH.organizationScope" . }}
+{{- $bundle := $vmSSH.adoptionPackages | default dict }}
+{{- $bundleFiles := list }}
+{{- if $bundle }}
+{{- if not (and $vmSSHOn (regexMatch "^[a-z0-9][a-z0-9.:-]*/[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9_.-]+)?@sha256:[a-f0-9]{64}$" ($bundle.bakerImage | default "")) (kindIs "map" $bundle.families) $bundle.families) }}
+{{- fail "backend.vmSSH.adoptionPackages requires Managed SSH, a digest-pinned bakerImage and explicit family pins" }}
+{{- end }}
+{{- $files := dict "debian-12" "guest.deb" "debian-13" "guest.deb" "ubuntu-22.04" "guest.deb" "ubuntu-24.04" "guest.deb" "ubuntu-26.04" "guest.deb" "fedora-45" "guest.rpm" "almalinux-10" "guest.rpm" "centos-stream-9" "guest-el9.rpm" }}
+{{- $byFile := dict }}
+{{- range $family, $pin := $bundle.families }}
+{{- $file := get $files $family }}
+{{- if not (and $file (kindIs "map" $pin)) }}
+{{- fail (printf "unknown family or missing managed SSH adoption package pin for %s" $family) }}
+{{- end }}
+{{- $validDigest := regexMatch "^[0-9a-f]{64}$" ($pin.sha256 | default "") }}
+{{- $validSource := regexMatch "^[0-9a-f]{40}$" ($pin.sourceRevision | default "") }}
+{{- $validVersion := regexMatch "^[0-9][0-9A-Za-z.+~:-]*$" ($pin.version | default "") }}
+{{- $validSize := and (regexMatch "^[1-9][0-9]{0,7}$" (toJson $pin.sizeBytes)) (le (int64 $pin.sizeBytes) 67108864) }}
+{{- if not (and $validDigest $validSource $validVersion $validSize) }}
+{{- fail (printf "invalid managed SSH adoption package pin for %s" $family) }}
+{{- end }}
+{{- if and (hasKey $byFile $file) (ne (get $byFile $file) (toJson $pin)) }}
+{{- fail (printf "managed SSH adoption families using %s must have identical pins" $file) }}
+{{- end }}
+{{- $_ := set $byFile $file (toJson $pin) }}
+{{- end }}
+{{- $bundleFiles = keys $byFile | sortAlpha }}
+{{- end }}
+{{- /* Auto (unset) turns off with a NOTES line; an explicit true fails. */}}
+{{- $vmSSHUnmet := include "kube-dc.vmSSH.unmetCondition" . }}
+{{- if and $vmSSHOn $vmSSHUnmet }}
+{{- fail (printf "backend.vmSSH.enabled is true but %s: managed SSH needs OpenBao, the Console API, the manager webhook, one backend API replica without autoscaling, and backend.gateway.hostname" $vmSSHUnmet) }}
+{{- end }}
 {{- if and (gt $apiReplicas 1) (not $ticketKey) }}
 {{- fail "backend.replicaCount > 1 or backend.autoscaling.enabled requires backend.sealedTickets.keySecretName: console, SSH and download tickets must open on every replica" }}
 {{- end }}
@@ -48,7 +104,18 @@ docs/internal/multi-replica-api.md): the replicas share this key. */}}
 {{- range $role := $roles }}
 {{- with $ }}
 {{- $isWorker := eq $role "worker" }}
+{{- /* GitHub App (docs/platform/github-app.md): only the process that runs the
+platform-event recorder (the worker, or the single API pod) holds the key. */}}
+{{- $gh := .Values.githubApp | default dict }}
+{{- $ghKey := and $gh.enabled (or $isWorker (not $worker.enabled)) }}
 {{- $isGrafana := eq $role "grafana" }}
+{{- $mountBundle := and $bundle (eq $role "api") }}
+{{- $guestCache := and $vmSSHOn (eq $role "api") (has (include "kube-dc.vmSSH.guestUpdateMode" .) (list "canary" "on")) }}
+{{- /* The hosted MCP requester secrets (one kube-dc-mcp client secret per
+organization): the console API exchanges a user's token through that client
+for a registry token (POST .../registry-token, console "docker login"). */}}
+{{- $imageDeletion := and (eq $role "api") (.Values.backend.consoleApi.imageDeletion | default dict).enabled }}
+{{- $mcpRequesters := and (.Values.backend.mcp | default dict).enabled .Values.backend.consoleApi.enabled (not $isWorker) }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -126,6 +193,35 @@ spec:
       serviceAccountName: {{ include "kube-dc.backend.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.backend.podSecurityContext | nindent 8 }}
+      {{- if $mountBundle }}
+      initContainers:
+        - name: vm-ssh-adoption-packages
+          image: {{ $bundle.bakerImage | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/cp"]
+          args:
+            - "--no-dereference"
+            - "--"
+            - "/opt/qga-bake/packages/packages.json"
+            {{- range $bundleFiles }}
+            - "/opt/qga-bake/packages/{{ . }}"
+            {{- end }}
+            - "/packages/"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            capabilities: {drop: ["ALL"]}
+            seccompProfile: {type: RuntimeDefault}
+          volumeMounts:
+            - name: vm-ssh-adoption-packages
+              mountPath: /packages
+            # Suppress the default API token mount for the copy container.
+            - name: vm-ssh-adoption-no-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+      {{- end }}
       containers:
         - name: {{ if $isWorker }}worker{{ else }}{{ .Chart.Name }}{{ end }}
           securityContext:
@@ -156,6 +252,72 @@ spec:
             {{- end }}
           {{- end }}
           env:
+            {{- if and .Values.projectGitOps.enabled .Values.backend.consoleApi.enabled (eq $role "api") }}
+            {{- $gitLabOrigins := compact (prepend (.Values.projectGitOps.gitLabOrigins | default list) .Values.projectGitOps.gitLabOrigin) }}
+            {{- if $gitLabOrigins }}
+            - name: UI_GITOPS_GITLAB_ORIGIN
+              value: {{ join "," $gitLabOrigins | quote }}
+            {{- end }}
+            - name: UI_GITOPS_NAMESPACE
+              value: {{ .Values.projectGitOps.controlNamespace | quote }}
+            {{- end }}
+            {{- if and $vmSSHOn (eq $role "api") }}
+            {{- if and $vmSSH.adoptionProjects (eq $role "api") }}
+            {{- $adoptionRealms := dict }}
+            {{- range $project := $vmSSH.adoptionProjects }}
+            {{- $_ := set $adoptionRealms $project.organization true }}
+            {{- end }}
+            - name: VMSSH_ADOPTION_ORGANIZATIONS
+              value: {{ keys $adoptionRealms | sortAlpha | toJson | quote }}
+            {{- end }}
+            {{- if $mountBundle }}
+            - name: VMSSH_ADOPTION_PACKAGES
+              value: {{ $bundle | toJson | quote }}
+            {{- end }}
+            - name: VMSSH_ENABLED
+              value: "true"
+            - name: VMSSH_ORGANIZATION_SCOPE
+              value: {{ $vmSSHScope | quote }}
+            {{- if ne $vmSSHScope "all" }}
+            {{- /* Deprecated copy for managers and sidecars older than
+            VMSSH_ORGANIZATION_SCOPE during the upgrade. Drop it the release after. */}}
+            - name: VMSSH_PILOT_ORGANIZATIONS
+              value: {{ $vmSSHScope | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if and (include "kube-dc.vpn.enabled" .) (eq $role "api") }}
+            {{- /* /api/vpn answers 404 without asking anyone when VPN is off. */}}
+            - name: VPN_ENABLED
+              value: "true"
+            {{- /* The console offers only the engines the manager accepts. */}}
+            - name: VPN_ENGINES
+              value: {{ join "," (.Values.vpn.engines | default list) | quote }}
+            - name: VPN_SHARED_PORT_RANGE
+              value: {{ .Values.vpn.shared.portRange | quote }}
+            {{- with .Values.vpn.privateDNSOrganizations }}
+            - name: VPN_PRIVATE_DNS_ORGANIZATIONS
+              value: {{ join "," (uniq .) | quote }}
+            - name: VPN_PRIVATE_DNS_EXCLUDED_CIDRS
+              value: {{ include "kube-dc.vpn.privateDNSExclusions" $ | fromJsonArray | join "," | quote }}
+            {{- end }}
+            {{- with .Values.vpn.allowedDNSServers }}
+            - name: VPN_ALLOWED_DNS_SERVERS
+              value: {{ join "," (uniq .) | quote }}
+            {{- end }}
+            - name: VPN_SHARED_ENGINES
+              value: {{ join "," (.Values.vpn.sharedEngines | default list) | quote }}
+            {{- /* The sign-in at OpenVPN connect (VPN2.6) hands the ID token to the gateway pods here. */}}
+            - name: VPN_NAMESPACE
+              value: {{ .Values.vpn.namespace | quote }}
+            {{- end }}
+            {{- if and .Values.backend.upgradeDiscoveryURL (not $isWorker) }}
+            - name: KUBE_DC_UPGRADE_DISCOVERY_URL
+              value: {{ .Values.backend.upgradeDiscoveryURL | quote }}
+            {{- end }}
+            {{- if and .Values.backend.maintenanceTaskNamespace (not $isWorker) }}
+            - name: KUBE_DC_MAINTENANCE_TASK_NAMESPACE
+              value: {{ .Values.backend.maintenanceTaskNamespace | quote }}
+            {{- end }}
             - name: KUBE_DC_BACKEND_VERSION
               value: {{ .Values.backend.image.tag | default .Chart.AppVersion | quote }}
             # The platform release, and which kube-dc CLI versions it accepts:
@@ -176,6 +338,12 @@ spec:
             - name: KUBE_DC_CLI_RECOMMENDED_VERSION
               value: {{ . | quote }}
             {{- end }}
+            {{- end }}
+            {{- /* Kube-DC Desktop (controllers/desktopDiscovery.js): only the pods that
+            serve /.well-known/kube-dc-config check Keycloak. */}}
+            {{- if and (eq $role "api") (ne (toString (.Values.backend.desktop | default dict).enabled) "false") }}
+            - name: KUBE_DC_DESKTOP_ENABLED
+              value: "true"
             {{- end }}
             {{- if $isWorker }}
             - name: WORKER_HEALTH_PORT
@@ -210,6 +378,10 @@ spec:
             {{- end }}
             {{- end }}
             {{- if and .Values.backend.consoleApi.enabled (not $isWorker) }}
+            {{- if $imageDeletion }}
+            - name: APP_IMAGE_DELETION_URL
+              value: {{ printf "https://registry-owner-console.%s.svc" .Release.Namespace | quote }}
+            {{- end }}
             - name: UI_API_ENABLED
               value: "true"
             - name: UI_API_REPLICAS
@@ -218,6 +390,8 @@ spec:
             # Shown in the console (organization access) as the hosted MCP URL.
             - name: MCP_PUBLIC_URL
               value: {{ include "kube-dc.mcp.publicURL" . | quote }}
+            - name: MCP_REQUESTER_SECRETS_DIR
+              value: /etc/kube-dc-mcp-requesters
             {{- end }}
             - name: UI_BACKEND_URL
               value: {{ printf "https://%s" (required "Console API requires backend.gateway.hostname" .Values.backend.gateway.hostname) | quote }}
@@ -254,6 +428,12 @@ spec:
               value: {{ .Values.backend.managedK8sPublicAPISourcePolicy | default false | quote }}
             - name: MANAGED_K8S_PUBLIC_API_SOURCE_POLICY_NAMESPACES
               value: {{ join "," .Values.backend.managedK8sPublicAPISourcePolicyNamespaces | quote }}
+            {{- if or .Values.k8Manager.paidStandardPlan.enabled .Values.k8Manager.paidStandardPlan.activeFrom }}
+            - name: KDC_K8_PAID_STANDARD_RATE_CARD
+              value: {{ ternary .Values.k8Manager.paidStandardPlan.rateCardRevision "" .Values.k8Manager.paidStandardPlan.enabled | quote }}
+            - name: KDC_K8_PAID_STANDARD_ACTIVE_FROM
+              value: {{ .Values.k8Manager.paidStandardPlan.activeFrom | quote }}
+            {{- end }}
             - name: NAMESPACE
               valueFrom:
                 fieldRef:
@@ -285,6 +465,62 @@ spec:
               value: {{ dig "stripeSignupRemindersEnabled" true (.Values.notifications | default dict) | quote }}
             - name: BILLING_NOTIFICATIONS_ENABLED
               value: {{ ((.Values.notifications | default dict).enabled | default false) | quote }}
+            {{- if (.Values.apps | default dict).enabled }}
+            # The Application API runs here (apps.enabled): apps are Applications.
+            - name: APPS_ENABLED
+              value: "true"
+            # Read by backend and MCP images from before APPS_ENABLED, so an older
+            # image under this chart makes new apps Applications too.
+            - name: APPS_CREATE_APPLICATIONS
+              value: "true"
+            {{- if and (dig "gitSources" "enabled" false .Values.apps) .Values.projectGitOps.enabled }}
+            # source.git is served (apps.gitSources): the console and MCP offer
+            # Git repositories and connect them through the coordinator.
+            - name: APPS_GIT_SOURCES
+              value: "true"
+            {{- if include "kube-dc.apps.gitWebhook" . }}
+            # The apps controller serves push webhooks at /git/webhook/.
+            - name: APPS_GIT_WEBHOOKS
+              value: "true"
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if $gh.enabled }}
+            # Public App facts for platform info (console install link).
+            - name: GITHUB_APP_ENABLED
+              value: "true"
+            - name: GITHUB_APP_SLUG
+              value: {{ $gh.slug | default "" | quote }}
+            {{- with $gh.clientId }}
+            # The App's public client ID: the console offers "Allow this
+            # organization" (a repository admin's GitHub sign-in).
+            - name: GITHUB_APP_CLIENT_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if ($gh.builds | default dict).enabled }}
+            # New app from GitHub runs deploy_app in the API pods: the manager builds on push.
+            - name: MCP_BUILD_ON_PUSH
+              value: "true"
+            {{- end }}
+            {{- end }}
+            {{- if and (eq $role "api") (eq (include "kube-dc.github.workerEndpoints" .) "true") }}
+            # The worker holds the key: the console's installation check and
+            # "Allow organization" ask it (Fleet's App or the console's).
+            - name: GITHUB_APP_WORKER_URL
+              value: {{ printf "http://%s-worker:%v" (include "kube-dc.backend.fullname" .) ($worker.healthPort | default 8080) | quote }}
+            {{- end }}
+            {{- if $ghKey }}
+            - name: GITHUB_APP_ID
+              value: {{ required "githubApp.appId is required" $gh.appId | quote }}
+            - name: GITHUB_APP_PRIVATE_KEY_FILE
+              value: /etc/kube-dc/github-app/private-key.pem
+            {{- if $gh.clientId }}
+            # The App's client secret: exchanges a repository admin's sign-in
+            # code and signs the consent flow's state (only here, with the key).
+            - name: GITHUB_APP_CLIENT_SECRET_FILE
+              value: /etc/kube-dc/github-app/client-secret
+            {{- end }}
+            {{- end }}
             {{- if $events.enabled }}
             - name: PLATFORM_EVENTS_ENABLED
               value: "true"
@@ -297,6 +533,11 @@ spec:
                   optional: true
             - name: PLATFORM_EVENTS_DATABASE_CA_FILE
               value: /etc/kube-dc/platform-events-db/ca.crt
+            {{- if include "kube-dc.vpn.enabled" . }}
+            {{- /* VPN session records (VPN2.7): the recorder asks the gateway pods in this namespace for their sessions. */}}
+            - name: VPN_GATEWAY_NAMESPACE
+              value: {{ .Values.vpn.namespace | quote }}
+            {{- end }}
             {{- end }}
             {{- if .Values.platformApi.enabled }}
             - name: PLATFORM_INTERNAL_PORT
@@ -357,11 +598,19 @@ spec:
             # must never disagree: if the backend fell back to a built-in default
             # while the manager reserved a renamed identity, an organization of
             # that name would sail past the backend's guard.
+            - name: VM_PROJECT_STATIC_IPV4
+              value: {{ and .Values.ovnSteeringGuard.projectVMStaticIPv4 .Values.manager.webhook.enabled | quote }}
             - name: S3_PLATFORM_ADMIN_USER
               value: "{{ .Values.objectStorage.platformAdminUser.name }}"
             {{- if .Values.s3Endpoint }}
             - name: S3_ENDPOINT
               value: "{{ .Values.s3Endpoint }}"
+            {{- end }}
+            {{- /* Where the backend calls the RGW admin API; unset, it uses
+                   S3_ENDPOINT. See s3AdminEndpoint in values.yaml. */}}
+            {{- if .Values.s3AdminEndpoint }}
+            - name: S3_ADMIN_ENDPOINT
+              value: {{ .Values.s3AdminEndpoint | quote }}
             {{- end }}
             # Public Grafana hostname for the "Open Grafana" SSO
             # redirect. Same per-cluster pattern as s3Endpoint —
@@ -388,12 +637,30 @@ spec:
                 secretKeyRef:
                   name: master-config
                   key: console_url
+            # The domain expose-route hostnames are published under: the
+            # console API checks that a new custom route hostname already
+            # resolves to the gateway (docs/internal/custom-domains.md).
+            {{- if ((.Values.manager.verifiedDomains | default dict).enforce) }}
+            # Custom route hostnames need a verified domain (pre-check; the
+            # manager enforces it).
+            - name: KUBE_DC_VERIFIED_DOMAINS_ENFORCE
+              value: "true"
+            {{- end }}
+            - name: KUBE_DC_BASE_DOMAIN
+              valueFrom:
+                secretKeyRef:
+                  name: master-config
+                  key: base_domain
+                  optional: true
             # Backend's own externally-reachable base URL — used to build links that
             # must be redeemed by hitting this service directly (e.g. the
             # provisioning-ready welcome email's magic link), as opposed to
             # CONSOLE_URL which points at the frontend SPA.
             - name: BACKEND_PUBLIC_URL
               value: "https://{{ required "backend.gateway.hostname is required" .Values.backend.gateway.hostname }}"
+            # Platform settings -> Integrations: the chart's GitHub App and MCP values.
+            - name: INTEGRATIONS_FLEET
+              value: {{ include "kube-dc.integrations.fleet" . | quote }}
             - name: KEYCLOAK_ADMIN_USER
               valueFrom:
                 secretKeyRef:
@@ -427,6 +694,9 @@ spec:
             {{- if ne .Values.billing.provider "none" }}
             - name: BILLING_PROVIDER
               value: "{{ .Values.billing.provider }}"
+            {{- else }}
+            - name: BILLING_PLAN_REQUIRED
+              value: {{ .Values.billing.planRequired | default false | toString | quote }}
             {{- end }}
             - name: PROJECT_QUOTA_SOURCE
               value: "{{ .Values.projectQuota.source }}"
@@ -470,6 +740,10 @@ spec:
             {{- end }}
             - name: PAYG_SELF_SERVICE_COLLECTION_MODE
               value: {{ .collectionMode | quote }}
+            {{- if $paidSelfService }}
+            - name: PAYG_TRIAL_DAYS
+              value: {{ .trialDays | quote }}
+            {{- end }}
             {{- with .rateCardRevision }}
             - name: PAYG_SELF_SERVICE_RATE_CARD
               value: {{ . | quote }}
@@ -480,12 +754,18 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
-            {{- if eq .Values.billing.provider "stripe" }}
+            {{- if or (eq .Values.billing.provider "stripe") (and $payg $portalConfiguration) }}
             - name: STRIPE_SECRET_KEY
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.billing.stripe.secretName }}
                   key: STRIPE_SECRET_KEY
+            {{- end }}
+            {{- if and $payg $portalConfiguration }}
+            - name: STRIPE_PAYG_PORTAL_CONFIGURATION
+              value: {{ $portalConfiguration | quote }}
+            {{- end }}
+            {{- if eq .Values.billing.provider "stripe" }}
             - name: STRIPE_WEBHOOK_SECRET
               valueFrom:
                 secretKeyRef:
@@ -561,7 +841,7 @@ spec:
             - name: PROJECT_CIDR_PREFIX
               value: {{ .prefix | quote }}
             - name: PROJECT_CIDR_RESERVED
-              value: {{ join "," .reserved | quote }}
+              value: {{ include "kube-dc.projectCIDRReserved" . | quote }}
             {{- end }}
             {{- if and .Values.manager.openBao .Values.manager.openBao.enabled }}
             # M1-T04: backend exchanges users' Keycloak JWTs against
@@ -608,6 +888,20 @@ spec:
                   name: {{ .Values.backend.keycloakAdminClient.secretName | quote }}
                   key: {{ .Values.backend.keycloakAdminClient.clientSecretKey | quote }}
             {{- end }}
+            {{- $keycloakAdminUrl := include "kube-dc.keycloakAdminUrl" (dict "value" .Values.backend.keycloakAdminClient.url "name" "backend.keycloakAdminClient.url") }}
+            {{- if $keycloakAdminUrl }}
+            {{- range .Values.backend.extraEnv }}
+            {{- if eq (toString .name) "KEYCLOAK_ADMIN_CLIENT_URL" }}
+            {{- fail "KEYCLOAK_ADMIN_CLIENT_URL is set twice: remove it from backend.extraEnv, backend.keycloakAdminClient.url renders it" }}
+            {{- end }}
+            {{- end }}
+            # An address inside the cluster for the backend's own Keycloak admin
+            # calls (backend.keycloakAdminClient.url). Not rendered when unset:
+            # those calls then go to KEYCLOAK_URL. Sign-in addresses and token
+            # issuers always come from KEYCLOAK_URL.
+            - name: KEYCLOAK_ADMIN_CLIENT_URL
+              value: {{ $keycloakAdminUrl | quote }}
+            {{- end }}
             # Outbound TLS verification. OFF by default and deliberately so:
             # it can only succeed once the trust bundle covers every host this
             # backend calls — the API server (cluster CA, added by
@@ -624,11 +918,15 @@ spec:
             # Default-deny authentication for /api (ui/backend/util/apiAuthentication.js):
             # report logs what it would refuse, enforce answers 401, off skips it.
             - name: API_AUTH_MODE
-              value: {{ .Values.backend.authMode | default "report" | quote }}
+              value: {{ .Values.backend.authMode | default "enforce" | quote }}
             # ?token= on the Grafana launch route (ui/backend/util/queryToken.js):
             # refuse unless an older client still sends URL tokens.
             - name: QUERY_TOKENS
               value: {{ .Values.backend.queryTokens | default "refuse" | quote }}
+            # The manager's Grafana tenant mode: in "project" mode the Grafana
+            # launch sends only org-admins to the organization-level Org.
+            - name: GRAFANA_TENANT_MODE
+              value: {{ .Values.manager.grafanaTenantMode | default "org" | quote }}
             # Logging: ui/backend/util/logger.js and util/requestContext.js.
             - name: LOG_LEVEL
               value: {{ .Values.backend.logLevel | default "info" | quote }}
@@ -699,8 +997,23 @@ spec:
           {{- /* Volumes for single-copy paths: on the dedicated replica when the API
           scales, else on the one API pod. */}}
           {{- $ownMounts := and (or $isGrafana (and (not $isWorker) (not $grafanaDedicated))) $dedicated.volumeMounts }}
-          {{- if or (and .Values.observabilityUID.enabled (not $isWorker)) .Values.backend.volumeMounts .Values.backend.trustedCA.configMapName (.Values.backend.cliDiscovery | default dict).caConfigMapName $billingURL $events.enabled (and $ticketKey (not $isWorker)) $ownMounts }}
+          {{- if or $mountBundle (and .Values.observabilityUID.enabled (not $isWorker)) .Values.backend.volumeMounts .Values.backend.trustedCA.configMapName (.Values.backend.cliDiscovery | default dict).caConfigMapName $billingURL $events.enabled $ghKey (and $ticketKey (not $isWorker)) $ownMounts $mcpRequesters $imageDeletion }}
           volumeMounts:
+            {{- if $imageDeletion }}
+            - name: image-deletion-client
+              mountPath: /var/run/kube-dc/image-deletion
+              readOnly: true
+            {{- end }}
+            {{- if $mountBundle }}
+            - name: vm-ssh-adoption-packages
+              mountPath: /var/run/kube-dc/vm-ssh-adoption
+              readOnly: true
+            {{- end }}
+            {{- if $mcpRequesters }}
+            - name: mcp-requesters
+              mountPath: /etc/kube-dc-mcp-requesters
+              readOnly: true
+            {{- end }}
             {{- if $ownMounts }}
             {{- toYaml $dedicated.volumeMounts | nindent 12 }}
             {{- end }}
@@ -712,6 +1025,11 @@ spec:
             {{- if $events.enabled }}
             - name: platform-events-db
               mountPath: /etc/kube-dc/platform-events-db
+              readOnly: true
+            {{- end }}
+            {{- if $ghKey }}
+            - name: github-app
+              mountPath: /etc/kube-dc/github-app
               readOnly: true
             {{- end }}
           {{- if and .Values.observabilityUID.enabled (not $isWorker) }}
@@ -746,9 +1064,185 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           {{- end }}
+        {{- if and $vmSSHOn (eq $role "api") }}
+        - name: vm-ssh
+          image: "{{ .Values.manager.image.repository }}:{{ .Values.manager.image.tag | default .Chart.AppVersion }}{{ with .Values.manager.image.digest }}@{{ . }}{{ end }}"
+          imagePullPolicy: {{ .Values.manager.image.pullPolicy | default "IfNotPresent" }}
+          command: ["/manager"]
+          args: ["vm-ssh-api"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            {{- if $mountBundle }}
+            - name: VMSSH_ADOPTION_PACKAGES
+              value: {{ $bundle | toJson | quote }}
+            {{- end }}
+            {{- if $vmSSH.certificateSigner }}
+            - name: VMSSH_SIGNER_ENABLED
+              value: "true"
+            {{- end }}
+            - name: VMSSH_PLATFORM_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+            {{- if include "kube-dc.vpn.enabled" . }}
+            # VPN access runs in this sidecar (internal/vpn/access).
+            - name: VPN_ENABLED
+              value: "true"
+            - name: VPN_NAMESPACE
+              value: {{ .Values.vpn.namespace | quote }}
+            - name: VPN_SERVICE_CIDR
+              value: {{ .Values.vpn.serviceCIDR | quote }}
+            {{- if ne .Values.vpn.privateConsole "prepare" }}
+            {{- with include "kube-dc.vpn.consoleHosts" . }}
+            - name: VPN_CONSOLE_HOSTS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            - name: VM_PROJECT_STATIC_IPV4
+              value: {{ and .Values.ovnSteeringGuard.projectVMStaticIPv4 .Values.manager.webhook.enabled | quote }}
+            {{- if (include "kube-dc.vmSSH.enrollmentOrigin" $) }}
+            - name: VMSSH_EPHEMERAL_CREATE_IMAGES
+              value: {{ $vmSSH.ephemeralCreateImages | default dict | toJson | quote }}
+            - name: VMSSH_PERSISTENT_CREATE_ROOTS
+              value: {{ $vmSSH.persistentCreateRoots | default (list) | toJson | quote }}
+            - name: VMSSH_EPHEMERAL_CREATE_PULL_SECRETS
+              value: {{ $vmSSH.ephemeralCreatePullSecrets | default dict | toJson | quote }}
+            - name: VMSSH_EPHEMERAL_CREATE_ORIGIN
+              value: {{ (include "kube-dc.vmSSH.enrollmentOrigin" $) | quote }}
+            - name: VMSSH_EPHEMERAL_CREATE_CA
+              value: {{ $vmSSH.ephemeralCreateCABundle | quote }}
+            {{- with ($vmSSH.projectCatalog | default dict).windowsStorageClass }}
+            - name: VMSSH_WINDOWS_STORAGE_CLASS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- $catalogMode := include "kube-dc.vmSSH.catalogMode" . }}
+            {{- if ne $catalogMode "off" }}
+            # Project image catalog acceptance (contract §6 steps 2 and 3):
+            # the sidecar verifies the catalog admission objects before it
+            # appends an acceptance.
+            - name: VMSSH_PROJECT_CATALOG_MODE
+              value: {{ $catalogMode | quote }}
+            {{- end }}
+            {{- if or $vmSSH.adoptionProjects (ne $catalogMode "off") }}
+            - name: VMSSH_PILOT_ADMISSION_DIGESTS
+              value: {{ include "kube-dc.vmSSH.pilotAdmissionDigests" . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with $vmSSH.adoptionProjects }}
+            - name: VMSSH_KUBEVIRT_CONTROLLER
+              value: {{ $.Values.gpu.kubevirtControllerUsername | quote }}
+            - name: VMSSH_EPHEMERAL_CREATE_WEBHOOK
+              value: {{ printf "%s-mutating" (include "kube-dc.manager.fullname" $) | quote }}
+            - name: VMSSH_ADOPTION_PROJECTS
+              value: {{ . | toJson | quote }}
+            {{- end }}
+            {{- include "kube-dc.vmSSH.guestUpdateEnv" . | nindent 12 }}
+            - name: VMSSH_ORGANIZATION_SCOPE
+              value: {{ $vmSSHScope | quote }}
+            {{- if ne $vmSSHScope "all" }}
+            {{- /* Deprecated copy for managers and sidecars older than
+            VMSSH_ORGANIZATION_SCOPE during the upgrade. Drop it the release after. */}}
+            - name: VMSSH_PILOT_ORGANIZATIONS
+              value: {{ $vmSSHScope | quote }}
+            {{- end }}
+            {{- with .Values.backend.vmSSH.launcherAudience }}
+            - name: VMSSH_LAUNCHER_AUDIENCE
+              value: {{ . | quote }}
+            {{- end }}
+            - name: VMSSH_MANAGED_IMAGES
+              value: {{ .Values.backend.vmSSH.managedImages | default (list) | toJson | quote }}
+            - name: VMSSH_GITOPS_DELEGATIONS
+              value: {{ $vmSSH.gitOpsDelegations | default (list) | toJson | quote }}
+            - name: KEYCLOAK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: master-config
+                  key: url
+            - name: OPENBAO_URL
+              valueFrom:
+                secretKeyRef:
+                  name: master-config
+                  key: openbao_url
+            - name: OPENBAO_CA_BUNDLE
+              valueFrom:
+                secretKeyRef:
+                  name: master-config
+                  key: openbao_ca_bundle
+                  optional: true
+            {{- /* Optional: the manager writes this Secret after it starts, and
+            restarts this Deployment when it changes. Until then the sidecar
+            runs with managed SSH failing closed. */}}
+            {{- with $vmSSH.directorySecretName }}
+            - name: VMSSH_DIRECTORY_REALM
+              valueFrom: { secretKeyRef: { name: {{ . | quote }}, key: realm, optional: true } }
+            - name: VMSSH_DIRECTORY_CLIENT_ID
+              valueFrom: { secretKeyRef: { name: {{ . | quote }}, key: client-id, optional: true } }
+            - name: VMSSH_DIRECTORY_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: {{ . | quote }}, key: client-secret, optional: true } }
+            - name: VMSSH_DIRECTORY_JOURNAL_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ . | quote }}, key: journal-token, optional: true } }
+            {{- end }}
+            {{- if .Values.backend.trustedCA.configMapName }}
+            - name: VMSSH_DIRECTORY_CA_FILE
+              value: {{ printf "/vmssh/ca/%s" (.Values.backend.trustedCA.fileName | default "ca.crt") | quote }}
+            {{- end }}
+          {{- if or $mountBundle $guestCache .Values.backend.trustedCA.configMapName }}
+          volumeMounts:
+            {{- if $guestCache }}
+            - name: vm-ssh-guest-cache
+              mountPath: /var/cache/vm-ssh-guest
+            {{- end }}
+            {{- if $mountBundle }}
+            - name: vm-ssh-adoption-packages
+              mountPath: /var/run/kube-dc/vm-ssh-adoption
+              readOnly: true
+            {{- end }}
+            {{- if .Values.backend.trustedCA.configMapName }}
+            - name: trusted-ca
+              mountPath: /vmssh/ca
+              readOnly: true
+            {{- end }}
+          {{- end }}
+          resources:
+            requests:
+              cpu: 25m
+              memory: 48Mi
+            limits:
+              memory: 192Mi
+        {{- end }}
       {{- $ownVolumes := and (or $isGrafana (and (not $isWorker) (not $grafanaDedicated))) ((.Values.backend.dedicatedReplica | default dict).volumes) }}
-      {{- if or (and .Values.observabilityUID.enabled (not $isWorker)) .Values.backend.volumes .Values.backend.trustedCA.configMapName (.Values.backend.cliDiscovery | default dict).caConfigMapName $billingURL $events.enabled (and $ticketKey (not $isWorker)) $ownVolumes }}
+      {{- if or $mountBundle $guestCache (and .Values.observabilityUID.enabled (not $isWorker)) .Values.backend.volumes .Values.backend.trustedCA.configMapName (.Values.backend.cliDiscovery | default dict).caConfigMapName $billingURL $events.enabled $ghKey (and $ticketKey (not $isWorker)) $ownVolumes $mcpRequesters $imageDeletion }}
       volumes:
+        {{- if $imageDeletion }}
+        - name: image-deletion-client
+          secret:
+            secretName: registry-owner-console-client
+            items:
+              - {key: ca.crt, path: ca.crt}
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+        {{- end }}
+        {{- if $guestCache }}
+        - name: vm-ssh-guest-cache
+          emptyDir: {sizeLimit: 512Mi}
+        {{- end }}
+        {{- if $mountBundle }}
+        - name: vm-ssh-adoption-packages
+          emptyDir: {sizeLimit: 256Mi}
+        - name: vm-ssh-adoption-no-token
+          emptyDir: {}
+        {{- end }}
+        {{- if $mcpRequesters }}
+        # Written by the manager; optional, as in the MCP Deployment.
+        - name: mcp-requesters
+          secret:
+            secretName: {{ (.Values.backend.mcp | default dict).requesterSecretName | default "kube-dc-mcp-requesters" }}
+            optional: true
+        {{- end }}
         {{- if $ownVolumes }}
         {{- toYaml $ownVolumes | nindent 8 }}
         {{- end }}
@@ -759,6 +1253,40 @@ spec:
             items:
               - key: key
                 path: key
+        {{- end }}
+        {{- if $ghKey }}
+        - name: github-app
+          {{- if and $gh.clientId $gh.clientSecretName }}
+          # The client secret lives in its own Secret (githubApp.clientSecretName).
+          projected:
+            sources:
+              - secret:
+                  name: {{ $gh.secretName | default "github-app" | quote }}
+                  optional: true
+                  items:
+                    - key: {{ $gh.privateKeyKey | default "private-key.pem" | quote }}
+                      path: private-key.pem
+              - secret:
+                  name: {{ $gh.clientSecretName | quote }}
+                  # Optional: without it consent stays off.
+                  optional: true
+                  items:
+                    - key: {{ $gh.clientSecretKey | default "client-secret" | quote }}
+                      path: client-secret
+          {{- else }}
+          secret:
+            secretName: {{ $gh.secretName | default "github-app" | quote }}
+            # Absent, the backend runs without GitHub statuses rather than not at all.
+            optional: true
+            items:
+              - key: {{ $gh.privateKeyKey | default "private-key.pem" | quote }}
+                path: private-key.pem
+              {{- if $gh.clientId }}
+              # Optional like the Secret: without it consent stays off.
+              - key: {{ $gh.clientSecretKey | default "client-secret" | quote }}
+                path: client-secret
+              {{- end }}
+          {{- end }}
         {{- end }}
         {{- if $events.enabled }}
         - name: platform-events-db

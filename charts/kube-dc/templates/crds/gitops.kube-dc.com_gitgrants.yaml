@@ -1,0 +1,152 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: gitgrants.gitops.kube-dc.com
+spec:
+  group: gitops.kube-dc.com
+  names:
+    kind: GitGrant
+    listKind: GitGrantList
+    plural: gitgrants
+    singular: gitgrant
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: GitGrantSpec records consent without storing provider credentials.
+            properties:
+              approverID:
+                format: int64
+                type: integer
+              approverLogin:
+                type: string
+              binding:
+                description: Binding pins every identity across name reuse.
+                properties:
+                  namespace:
+                    type: string
+                  namespaceUID:
+                    type: string
+                  organizationUID:
+                    type: string
+                  projectUID:
+                    type: string
+                  sync:
+                    type: string
+                  syncUID:
+                    type: string
+                required:
+                - namespace
+                - namespaceUID
+                - organizationUID
+                - projectUID
+                - sync
+                - syncUID
+                type: object
+              credentialID:
+                description: CredentialID identifies a secret generation, never a
+                  token or a user-supplied path.
+                pattern: ^[A-Za-z0-9_-]{43}$
+                type: string
+              installationID:
+                format: int64
+                type: integer
+              organization:
+                description: Organization selects the verified OpenBao namespace for
+                  non-App grants.
+                type: string
+              ownerID:
+                format: int64
+                type: integer
+              repositoryID:
+                format: int64
+                type: integer
+              revoked:
+                type: boolean
+              source:
+                description: |-
+                  GitSource selects one exact branch and non-root directory. Omit server and
+                  method for the installation's GitHub App. Credentials never enter the source.
+                properties:
+                  branch:
+                    maxLength: 200
+                    pattern: ^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: use an exact branch name
+                      rule: '!self.startsWith(''refs/'') && !self.contains(''..'')
+                        && !self.endsWith(''.'') && !self.endsWith(''.lock'') && !self.contains(''.lock/'')
+                        && !self.matches(''^[0-9a-fA-F]{40}$'')'
+                  method:
+                    description: Method selects GitLab OAuth, HTTPS credentials or
+                      an SSH deploy key.
+                    enum:
+                    - gitlab
+                    - https
+                    - ssh
+                    type: string
+                  path:
+                    maxLength: 200
+                    pattern: ^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$
+                    type: string
+                  repository:
+                    description: Repository is the host-relative repository path without
+                      a .git suffix.
+                    maxLength: 255
+                    pattern: ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$
+                    type: string
+                  server:
+                    description: Server is the approved DNS hostname, without scheme,
+                      user, path or port.
+                    maxLength: 253
+                    pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                    type: string
+                required:
+                - branch
+                - path
+                - repository
+                type: object
+                x-kubernetes-validations:
+                - message: specify both server and method or neither
+                  rule: has(self.server) == has(self.method)
+                - message: use owner/repository for the GitHub App
+                  rule: has(self.method) || self.repository.matches('^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}$')
+            required:
+            - approverID
+            - approverLogin
+            - binding
+            - installationID
+            - ownerID
+            - repositoryID
+            - revoked
+            - source
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

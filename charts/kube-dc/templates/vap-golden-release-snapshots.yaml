@@ -1,0 +1,46 @@
+{{- $manager := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.manager.serviceAccountName" .) -}}
+{{- $snapshotController := include "kube-dc.snapshotControllerUsername" . -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-project-golden-release-snapshots
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: kube-dc.com/project, operator: Exists}
+    resourceRules:
+      - apiGroups: ["snapshot.storage.k8s.io"]
+        apiVersions: ["v1"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [volumesnapshots]
+        scope: Namespaced
+  variables:
+    - name: snapshot
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+  validations:
+    - expression: |-
+        ((!has(variables.snapshot.metadata.name) ||
+          !variables.snapshot.metadata.name.startsWith('kdc-golden-release-')) &&
+         (!has(variables.snapshot.metadata.generateName) ||
+          !variables.snapshot.metadata.generateName.startsWith('kdc-golden-release-'))) ||
+        request.userInfo.username == {{ $manager | quote }} ||
+        (request.operation == 'UPDATE' && request.userInfo.username == {{ $snapshotController | quote }} &&
+            object.spec == oldObject.spec && object.metadata.annotations == oldObject.metadata.annotations &&
+            object.metadata.labels == oldObject.metadata.labels) ||
+        (request.operation == 'DELETE' && request.userInfo.username in [
+          'system:kube-controller-manager',
+          'system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector'
+        ])
+      reason: Forbidden
+      message: Versioned Project golden snapshots have platform-owned restore sources.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-project-golden-release-snapshots
+spec:
+  policyName: protect-project-golden-release-snapshots
+  validationActions: [Deny]

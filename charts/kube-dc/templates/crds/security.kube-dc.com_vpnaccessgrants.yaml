@@ -1,0 +1,195 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: vpnaccessgrants.security.kube-dc.com
+spec:
+  group: security.kube-dc.com
+  names:
+    kind: VPNAccessGrant
+    listKind: VPNAccessGrantList
+    plural: vpnaccessgrants
+    singular: vpnaccessgrant
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.gatewayRef
+      name: Gateway
+      type: string
+    - jsonPath: .status.ready
+      name: Ready
+      type: boolean
+    - jsonPath: .status.reason
+      name: Reason
+      type: string
+    - jsonPath: .spec.expiresAt
+      name: Expires
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          VPNAccessGrant admits a person or group to the Project whose namespace
+          holds it, through one gateway in grants mode. Written by Organization
+          admins; status by the access service.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              VPNAccessGrantSpec admits one person or group to this Project through one
+              gateway. Used when the gateway's access mode is grants.
+            properties:
+              expiresAt:
+                description: ExpiresAt ends the grant. Empty means no end.
+                format: date-time
+                type: string
+              gatewayRef:
+                description: |-
+                  GatewayRef is the VPNGateway, in this Project's Organization, the grant
+                  applies to.
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                type: string
+              groupRef:
+                description: GroupRef names a directory group. Exactly one of memberRef
+                  and groupRef.
+                properties:
+                  id:
+                    description: ID is the group's stable Keycloak identifier, not
+                      its display name.
+                    maxLength: 255
+                    minLength: 1
+                    type: string
+                required:
+                - id
+                type: object
+              memberRef:
+                description: MemberRef names one person. Exactly one of memberRef
+                  and groupRef.
+                properties:
+                  membershipGeneration:
+                    description: |-
+                      MembershipGeneration is the person's Project membership generation at
+                      grant time, as the membership authority reports it (it combines the
+                      Organization's and the Project's). As for a managed SSH grant, it
+                      changes when the person leaves the Project or the Organization, is
+                      disabled, or an admin removal is attempted; the grant then has to be
+                      given again.
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  subject:
+                    description: Subject is the person's subject in the Organization's
+                      realm.
+                    maxLength: 255
+                    minLength: 1
+                    type: string
+                required:
+                - membershipGeneration
+                - subject
+                type: object
+              targets:
+                description: |-
+                  Targets narrows the grant below the whole Project: its recipient
+                  reaches only these. Empty means the whole Project. A gateway holds at
+                  most 64 distinct target lists; a grant whose list would be one more is
+                  not Ready, reason TargetLimit.
+                items:
+                  description: |-
+                    VPNAccessTarget narrows a grant below the whole Project: one Service (its
+                    cluster address), one VirtualMachine (the Project address the platform allocated to it)
+                    or one address block inside the Project block.
+                  properties:
+                    cidr:
+                      description: CIDR inside this Project's address block.
+                      maxLength: 18
+                      type: string
+                      x-kubernetes-validations:
+                      - message: cidr must be an IPv4 CIDR
+                        rule: isCIDR(self) && cidr(self).ip().family() == 4
+                    kind:
+                      description: Kind is Service, VirtualMachine or CIDR.
+                      enum:
+                      - Service
+                      - VirtualMachine
+                      - CIDR
+                      type: string
+                    name:
+                      description: Name of the Service or VirtualMachine in this Project.
+                      maxLength: 253
+                      minLength: 1
+                      pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                      type: string
+                  required:
+                  - kind
+                  type: object
+                  x-kubernetes-validations:
+                  - message: a CIDR target needs cidr; a Service or VirtualMachine
+                      target needs name
+                    rule: (self.kind == 'CIDR') == has(self.cidr) && (self.kind ==
+                      'CIDR') != has(self.name)
+                  - message: a Service name is a DNS label that starts with a letter
+                    rule: '!has(self.name) || self.kind != ''Service'' || self.name.matches(''^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'')'
+                maxItems: 32
+                type: array
+            required:
+            - gatewayRef
+            type: object
+            x-kubernetes-validations:
+            - message: choose a member or a group
+              rule: has(self.memberRef) != has(self.groupRef)
+            - message: gatewayRef is immutable
+              rule: self.gatewayRef == oldSelf.gatewayRef
+            - message: the grant recipient is immutable
+              rule: has(self.memberRef) == has(oldSelf.memberRef) && (!has(self.memberRef)
+                || self.memberRef == oldSelf.memberRef) && (has(self.memberRef) ||
+                self.groupRef == oldSelf.groupRef)
+          status:
+            description: VPNAccessGrantStatus is written by the access service.
+            properties:
+              observedGeneration:
+                description: ObservedGeneration is the spec generation this status
+                  describes.
+                format: int64
+                minimum: 0
+                type: integer
+              ready:
+                description: Ready is true when the grant admits its recipient now.
+                type: boolean
+              reason:
+                description: |-
+                  Reason: Ready, UnknownSubject, NotAMember, GatewayNotAttached,
+                  GatewayNotInGrantsMode, NotDelegated, Expired, TargetLimit,
+                  TargetOutsideProject or OrganizationSuspended.
+                maxLength: 64
+                type: string
+            required:
+            - ready
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

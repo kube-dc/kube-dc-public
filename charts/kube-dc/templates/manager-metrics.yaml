@@ -27,6 +27,10 @@ spec:
       protocol: TCP
       targetPort: metrics
 ---
+{{- if .Values.controllerMetricsTLS.enabled }}
+{{ include "kube-dc.controllerMetrics.certificate" (dict "root" . "service" $metricsName "namespace" .Release.Namespace) }}
+---
+{{- end }}
 {{- if .Values.manager.metrics.serviceMonitor.enabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
@@ -53,6 +57,9 @@ spec:
       scheme: https
       interval: {{ .Values.manager.metrics.serviceMonitor.interval }}
       scrapeTimeout: {{ .Values.manager.metrics.serviceMonitor.scrapeTimeout }}
+{{- if .Values.controllerMetricsTLS.enabled }}
+{{- include "kube-dc.controllerMetrics.auth" (dict "root" . "service" $metricsName "namespace" .Release.Namespace) | nindent 6 }}
+{{- else }}
       # Each scraper authenticates with its own projected ServiceAccount token.
       # controller-runtime then performs a SubjectAccessReview for GET /metrics.
       bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
@@ -61,6 +68,7 @@ spec:
         # when no cert directory is configured. Authentication and authorization
         # still happen before metrics are returned.
         insecureSkipVerify: true
+{{- end }}
 ---
 {{- end }}
 {{- if .Values.manager.metrics.prometheusRule.enabled }}
@@ -95,8 +103,19 @@ spec:
             summary: Kube-DC organization quota configuration is invalid
             description: Billing plan or GPU catalog validation has failed; keep entitlement changes gated until the configuration reconciles.
             runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/internal/shared-gpu-pilot-runbook.md
+        # The validity gauge exists only once an Organization has been
+        # reconciled, so its absence alone also describes a cluster with no
+        # Organization at all: a new installation, or one whose last
+        # Organization was deleted. The manager's own count of Organizations
+        # separates the two. Only a count of exactly 0 silences the alert; a
+        # missing count (manager down, not scraped, its last count failed or
+        # went stale, or a manager image from before the metric) leaves it as
+        # it was.
         - alert: KubeDcOrganizationQuotaConfigUnobserved
-          expr: absent(kube_dc_organization_quota_config_valid)
+          expr: |
+            absent(kube_dc_organization_quota_config_valid)
+            unless on ()
+            (max(kube_dc_organization_quota_expected_organizations) == 0)
           for: 15m
           labels:
             severity: warning
@@ -105,7 +124,7 @@ spec:
           annotations:
             dashboard_uid: kube-dc-manager
             summary: Kube-DC organization quota configuration has not been observed
-            description: The manager has not completed plan and GPU catalog validation since starting.
+            description: The manager has not completed plan and GPU catalog validation for any organization since starting, although organizations exist or their number could not be read.
             runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/internal/shared-gpu-pilot-runbook.md
         - alert: KubeDcOrganizationQuotaReconcileErrors
           expr: sum by (stage) (increase(kube_dc_organization_quota_reconcile_total{result="error"}[15m])) > 0
@@ -284,6 +303,149 @@ spec:
               That organization's new Project deletions wait (condition NamespaceTombstone=False,
               reason OrganizationCapReached) until held or pending tombstones are reclaimed, usually
               namespaces stuck terminating or Projects that cannot recreate their namespace.
+    # Registry holds (docs/prd/application-operations.md, AO6 R3): the manager's
+    # leader keeps a kdc-hold- tag on every image an Application recorded in a
+    # managed registry, so a registry's retention rule cannot remove it. Only
+    # the leader exports these series; a census expires by itself after its
+    # 6-hour window, and a frozen pass shows as a stale inventory time.
+    - name: kube-dc.registry-holds
+      rules:
+        - alert: KubeDcRegistryHoldCensusIncomplete
+          # The current census when there is one; during a leader handoff,
+          # when the series is briefly absent, the lowest last value of any
+          # replica in 15 minutes (a recent incomplete report wins).
+          expr: |-
+            max by (registry, uid) (kube_dc_registry_hold_census_complete) == 0
+            or (
+              min by (registry, uid) (last_over_time(kube_dc_registry_hold_census_complete[15m])) == 0
+              unless max by (registry, uid) (kube_dc_registry_hold_census_complete)
+            )
+          for: 1h
+          labels:
+            severity: warning
+            service: kube-dc-applications
+            owner: control-plane
+          annotations:
+            summary: 'Images of Applications in registry {{ "{{" }} $labels.registry {{ "}}" }} are not all confirmed held'
+            description: >-
+              For more than an hour the manager could not confirm, within its 6-hour census window, a
+              hold tag on every image Applications recorded in this registry. A retention rule in
+              Delete mode can remove an image whose hold is missing. The manager log (registry-hold)
+              names the repositories.
+            runbook_url: {{ printf "%s#kubedcregistryholdcensusincomplete" "https://github.com/kube-dc/kube-dc-public/blob/main/docs/platform/applications-operations.md" }}
+        {{- if (.Values.manager.registry | default dict).enabled }}
+        - alert: KubeDcRegistryHoldInventoryStale
+          expr: |-
+            time() - max(kube_dc_registry_hold_last_inventory_timestamp_seconds) > 3600
+            or on() absent(kube_dc_registry_hold_last_inventory_timestamp_seconds)
+          for: 15m
+          labels:
+            severity: warning
+            service: kube-dc-applications
+            owner: control-plane
+          annotations:
+            summary: The registry hold reconciler has no recent inventory (none published, or none for over an hour)
+            description: >-
+              The manager's leader runs the hold pass every 10 minutes. Without a fresh inventory every
+              registry's census expires after 6 hours, and images built meanwhile are held only by
+              their build's own tag. The manager log (registry-hold) says why the pass fails.
+            runbook_url: {{ printf "%s#kubedcregistryholdinventorystale" "https://github.com/kube-dc/kube-dc-public/blob/main/docs/platform/applications-operations.md" }}
+        {{- end }}
+        - alert: KubeDcAppReleaseImageMissing
+          # The last missing count in 75 minutes (longer than the hour of
+          # `for`) keeps a confirmed missing image
+          # through leader handoffs and restarts (a zero is exported only by
+          # a complete census); a current complete census with none missing
+          # clears it at once.
+          expr: |-
+            max by (registry, uid) (last_over_time(kube_dc_registry_holds{result="missing"}[75m])) > 0
+            unless on (registry, uid) (
+              max by (registry, uid) (kube_dc_registry_holds{result="missing"}) == 0
+              and on (registry, uid) max by (registry, uid) (kube_dc_registry_hold_census_complete) == 1
+            )
+          for: 1h
+          labels:
+            severity: warning
+            service: kube-dc-applications
+            owner: control-plane
+          annotations:
+            summary: 'An image an Application recorded is gone from registry {{ "{{" }} $labels.registry {{ "}}" }}'
+            description: >-
+              {{ "{{" }} $value {{ "}}" }} images that an Application's release, rollback target or
+              succeeded build names no longer exist in the registry. A rollback to such a release
+              cannot pull its image. The manager log (registry-hold) names them.
+            runbook_url: {{ printf "%s#kubedcappreleaseimagemissing" "https://github.com/kube-dc/kube-dc-public/blob/main/docs/platform/applications-operations.md" }}
+    # Managed SSH (docs/prd/vm-ssh-on-by-default.md, section 6). The manager's
+    # leader counts Organizations by their VMSSHReady condition once a minute.
+    # OptedOut, OutOfScope, NoVirtualMachines and Disabled are choices or facts
+    # of the installation, not faults. The max over 10 minutes bridges a
+    # manager restart, whose new leader exports nothing until its first pass.
+    - name: kube-dc.vm-ssh
+      rules:
+        - alert: KubeDcVMSSHOrganizationsNotReady
+          expr: |-
+            max by (reason) (
+              max_over_time(kube_dc_vm_ssh_organizations{status="False", reason!~"OptedOut|OutOfScope|NoVirtualMachines|Disabled"}[10m])
+            ) > 0
+          for: 1h
+          labels:
+            severity: warning
+            service: kube-dc-control-plane
+            owner: control-plane
+          annotations:
+            dashboard_uid: kube-dc-manager
+            summary: 'Organizations cannot use managed SSH: {{ "{{" }} $labels.reason {{ "}}" }}'
+            description: >-
+              {{ "{{" }} $value {{ "}}" }} Organizations have reported VMSSHReady=False with reason
+              {{ "{{" }} $labels.reason {{ "}}" }} for an hour. The condition message on each names the
+              one action that fixes it (kubectl get organizations -A -o yaml, the VMSSHReady
+              entry of status.conditions).
+            runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/prd/vm-ssh-on-by-default.md
+        {{- if and (include "kube-dc.vmSSH.enabled" .) (ne (include "kube-dc.vmSSH.guestUpdateMode" .) "off") }}
+        - alert: KubeDcVMSSHGuestTargetChanged
+          # The event time catches a change and reversal between scrapes.
+          # Distinct identities in the same window cover leader handoffs.
+          expr: |-
+            count(count by (fingerprint) (count_over_time(kube_dc_vm_ssh_guest_target[15m]))) > 1
+            or (max(max_over_time(kube_dc_vm_ssh_guest_target_change_timestamp_seconds[15m])) > 0) > time() - 900
+          labels:
+            severity: warning
+            service: kube-dc-control-plane
+            owner: control-plane
+          annotations:
+            summary: Managed SSH guest package targets changed
+            description: >-
+              Check the selected package digests and the approved release.
+              The manager log records each observed change to the package set.
+        - alert: KubeDcVMSSHGuestBehind
+          expr: |-
+            max by (access_uid) (last_over_time(kube_dc_vm_ssh_guest_behind[1h])) > 0
+          for: 14d
+          labels:
+            severity: warning
+            service: kube-dc-control-plane
+            owner: control-plane
+          annotations:
+            summary: Managed SSH guest inventory has been behind for 14 days
+            description: >-
+              Check VMSSHAccess UID {{ "{{" }} $labels.access_uid {{ "}}" }} for a missing
+              version, an older package, a hold, a rollback pin or an unsuccessful update.
+        - alert: KubeDcVMSSHGuestInventoryStale
+          expr: |-
+            (max(kube_dc_vm_ssh_guest_inventory_timestamp_seconds) < time() - 600)
+            or absent(kube_dc_vm_ssh_guest_inventory_timestamp_seconds)
+            or absent(kube_dc_vm_ssh_guest_target)
+          for: 15m
+          labels:
+            severity: warning
+            service: kube-dc-control-plane
+            owner: control-plane
+          annotations:
+            summary: Managed SSH guest inventory is unavailable
+            description: >-
+              Check manager readiness, its access to VMSSHAccess records and the
+              selected release before relying on the guest version comparison.
+        {{- end }}
     # Pod NIC address conflicts: kube-ovn's duplicate-address detection refused
     # a pod's address because another host answers for it (a tenant VM announcing
     # a nested-cluster VIP). The manager records a PodIPConflict, and in remediate
@@ -490,6 +652,169 @@ spec:
               minutes (kube-ovn not acknowledging the fence, a subnet missing, or candidates being
               claimed concurrently). Check status.message.
             runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/prd/project-subnet-ipam-delegation.md
+    - name: kube-dc.gateway-listener-slots
+      rules:
+        - alert: KubeDcGatewayListenerSlotsHigh
+          expr: |-
+            max by (kind, object_namespace, object_name) (kube_dc_manager_gateway_listeners{tenant_set!="true"})
+              / max by (kind, object_namespace, object_name) (kube_dc_manager_gateway_listener_capacity{tenant_set!="true"}) >= 0.8
+          for: 15m
+          labels:
+            severity: warning
+            service: kube-dc-networking
+            owner: platform
+          annotations:
+            dashboard_uid: kube-dc-networking
+            summary: At least 80% of the listener slots are used on {{ "{{ $labels.kind }}" }} {{ "{{ $labels.object_name }}" }}
+            description: >-
+              {{ "{{ $labels.kind }}" }} {{ "{{ $labels.object_namespace }}" }}/{{ "{{ $labels.object_name }}" }} holds
+              {{ "{{ $value | humanizePercentage }}" }} of the 64 listeners the Gateway API allows on one object.
+              A full Gateway takes no new tenant hostname; a full platform set no new platform listener.
+              Free slots (remove unused exposures, move platform listeners to a ListenerSet) before that happens.
+              Tenant ListenerSets are left out: the manager creates another when one is full.
+            runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/prd/gateway-listener-slots-and-domains.md
+        - alert: KubeDcGatewayListenerCapacityExhausted
+          expr: sum(increase(kube_dc_manager_gateway_listener_capacity_refusals_total[10m])) > 0
+          for: 5m
+          labels:
+            severity: critical
+            service: kube-dc-networking
+            owner: platform
+          annotations:
+            dashboard_uid: kube-dc-networking
+            summary: Tenant HTTPS hostnames are waiting for a free Gateway listener slot
+            description: >-
+              The platform Gateway is full and at least one tenant Service cannot publish its HTTPS hostname.
+              The tenant sees a GatewayListenerCapacityExhausted event on the Service. The manager retries every
+              minute, so freeing a slot publishes the waiting hostnames without further action.
+            runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/prd/gateway-listener-slots-and-domains.md
+        - alert: KubeDcExposureHostnamesWaiting
+          expr: max by (reason) (kube_dc_manager_exposure_oldest_waiting_seconds{reason!="Certificate"}) >= 600
+          labels:
+            severity: warning
+            service: kube-dc-networking
+            owner: platform
+          annotations:
+            dashboard_uid: kube-dc-networking
+            summary: A tenant hostname has waited 10 minutes ({{ "{{ $labels.reason }}" }})
+            description: >-
+              The oldest exposure waiting for {{ "{{ $labels.reason }}" }} has waited {{ "{{ $value | humanizeDuration }}" }}
+              (route-state on each Service). ListenerSlot: no free listener or the exposure state is unknown;
+              WildcardListener: check that the configured platform ListenerSet and HTTPS section report Accepted,
+              Programmed and resolved certificate references. Policy: the source allow-list is not accepted; CertificateIssuer: the certificate's issuer is missing
+              or not Ready, so it can never be issued (the manager log names the issuer; set
+              defaultTLSIssuerRef, or create the issuer). Certificate waits (issuance in progress) are not alerted here.
+            runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/prd/gateway-listener-slots-and-domains.md
+        - alert: KubeDcVerifiedDomainZoneStepFailing
+          expr: max by (verifieddomain) (kube_dc_manager_verified_domain_zone_step_failures) > 0
+          for: 15m
+          labels:
+            severity: warning
+            service: kube-dc-networking
+            owner: platform
+          annotations:
+            summary: A verified domain cannot record its hostname zone
+            description: >-
+              The manager has failed to record the verification for
+              {{ "{{ $labels.verifieddomain }}" }} in its hostname zone for at least 15 minutes.
+              Check the manager logs for the last zone error.
+            runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/prd/gateway-listener-slots-and-domains.md
+        - alert: KubeDcGatewayListenerSetAllocationFailing
+          expr: >-
+            sum(increase(kube_dc_manager_gateway_listenerset_allocation_failures_total[15m])) > 0
+            or sum(increase(kube_dc_manager_gateway_listenerset_write_refusals_total[15m])) > 0
+            or max(kube_dc_manager_gateway_listenerset_duplicate_listeners) > 0
+          for: 5m
+          labels:
+            severity: warning
+            service: kube-dc-networking
+            owner: platform
+          annotations:
+            dashboard_uid: kube-dc-networking
+            summary: The ListenerSet allocator failed, was refused or left a duplicate listener
+            description: >-
+              A new tenant listener could not be placed, a tenant ListenerSet refused a write (the manager log
+              names it), or one Service's listener is in two tenant sets (same l- name in two t-<n> sets).
+            runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/prd/gateway-listener-slots-and-domains.md
+        - alert: KubeDcGatewayListenerSetNameSquatted
+          expr: sum(increase(kube_dc_manager_gateway_listenerset_name_squats_total[1h])) > 0
+          labels:
+            severity: warning
+            service: kube-dc-networking
+            owner: platform
+          annotations:
+            dashboard_uid: kube-dc-networking
+            summary: A tenant ListenerSet name is held by an object the manager does not own
+            description: >-
+              A ListenerSet named t-<n> in envoy-gateway-system lacks the managed-by label or is not attached to
+              Gateway eg. The manager skips its name and never writes it. Rename or remove it.
+            runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/prd/gateway-listener-slots-and-domains.md
+        - alert: KubeDcExposureStateUnknown
+          expr: max by (namespace) (kube_dc_manager_exposure_state_unknown) > 0
+          for: 5m
+          labels:
+            severity: critical
+            service: kube-dc-networking
+            owner: platform
+          annotations:
+            dashboard_uid: kube-dc-networking
+            summary: The installation exposure state is unknown; new tenant hostnames wait
+            description: >-
+              ConfigMap kube-dc-exposure-state in {{ "{{ $labels.namespace }}" }} is absent while the installation
+              has manager-owned ListenerSets or HostnameClaims, is malformed, or cannot be read (see the reason
+              label of kube_dc_manager_exposure_state_unknown and the manager log). Published hostnames are not
+              affected; a hostname that needs a new listener waits with a GatewayHostnamePending event. Restore the
+              ConfigMap from the installation's records; the manager does not recreate it by itself.
+            runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/prd/gateway-listener-slots-and-domains.md
+        - alert: KubeDcManagerExposureFenced
+          expr: max by (namespace, manager_version, min_manager_version) (kube_dc_manager_exposure_fenced) > 0
+          for: 5m
+          labels:
+            severity: critical
+            service: kube-dc-networking
+            owner: platform
+          annotations:
+            dashboard_uid: kube-dc-networking
+            summary: A manager below the minimum version is running
+            description: >-
+              Manager {{ "{{ $labels.manager_version }}" }} is below minManagerVersion
+              {{ "{{ $labels.min_manager_version }}" }} of kube-dc-exposure-state. If it read the minimum at start it
+              did not set up its Service controller: published hostnames and load balancers keep serving, but no
+              Service is reconciled. If it learned the minimum later, it creates no new listener. Deploy a manager
+              at or above the minimum (KUBE_DC_MANAGER_TAG and EXPOSURE_MIN_MANAGER in the fleet).
+            runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/prd/gateway-listener-slots-and-domains.md
+        - alert: KubeDcPlatformHostnameClaimConflict
+          expr: max by (namespace) (kube_dc_manager_platform_hostname_claim_conflicts) > 0
+          for: 15m
+          labels:
+            severity: warning
+            service: kube-dc-networking
+            owner: platform
+          annotations:
+            dashboard_uid: kube-dc-networking
+            summary: A name the platform serves overlaps a tenant's hostname claim
+            description: >-
+              {{ "{{ $value }}" }} names that the platform serves (a fleet listener, a reserved label or a route
+              the manager does not manage) overlap another owner's HostnameClaim: the same name, or an overlapping
+              pattern in a customer domain's zone. Neither claim is changed. The manager log
+              (platform-hostname-claims) names both; decide with the tenant which one keeps the name.
+            runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/prd/gateway-listener-slots-and-domains.md
+        - alert: KubeDcPlatformHostnameClaimsStale
+          expr: (min by (namespace) (time() - kube_dc_manager_platform_hostname_claims_last_complete_pass_timestamp_seconds) > 1800) unless on (namespace) (max by (namespace) (kube_dc_manager_exposure_state_unknown) > 0)
+          for: 10m
+          labels:
+            severity: warning
+            service: kube-dc-networking
+            owner: platform
+          annotations:
+            dashboard_uid: kube-dc-networking
+            summary: Platform hostname claims have not been checked completely for 30 minutes
+            description: >-
+              The leader's Platform claim reconciler has not read every source (the Gateway, the platform
+              ListenerSets, HTTPRoutes, TLSRoutes, GRPCRoutes) and written every claim for 30 minutes. Claims of
+              removed platform names are kept meanwhile, and new ones may be missing. The manager log
+              (platform-hostname-claims) says which source failed.
+            runbook_url: https://github.com/shalb/kube-dc/blob/main/docs/prd/gateway-listener-slots-and-domains.md
 {{- if get $draMetrics "enabled" }}
     - name: kube-dc.gpu-dra
       rules:

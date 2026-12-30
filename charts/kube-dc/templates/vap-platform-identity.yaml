@@ -156,6 +156,40 @@ at startup, so a resource that matches nothing is refused there.
     - name: ownerTrusted
       expression: |-
         object.metadata.?ownerReferences.orValue([]).exists(o, {{ include "kube-dc.identity.trustedEdge" . }})
+{{- /*
+A family that lists batch CronJob as a via kind makes Pod->Job->CronJob a walked
+chain under any name; the tenant exception jobFromCronJob is not rendered then.
+*/}}
+{{- $cronJobVia := false }}
+{{- range .Values.serviceFamilies.extra }}{{ range .engineRoots }}{{ range .via }}
+{{- if and (eq (.group | default "") "batch") (eq .kind "CronJob") }}{{ $cronJobVia = true }}{{ end }}
+{{- end }}{{ end }}{{ end }}
+{{- if not $cronJobVia }}
+    # `kubectl create job <job> --from=cronjob/<name>` (#669, #1114): a new Job may
+    # name a CronJob as its controller. Without this the standard command to
+    # run one's own schedule once is refused. Why it opens nothing:
+    #   - The classifier (pod_role.go) follows Job->CronJob to one role only,
+    #     and only through a CronJob named <cluster>-etcd-backup, which the
+    #     k8-manager owns. It reads the parent BY this name, so a reference
+    #     that passes here cannot reach the role, whatever its UID.
+    #   - <DEK Secret>-postprocess is db-manager's backup schedule. It earns no
+    #     role; it is excluded so a tenant Job is not counted as one of its runs.
+    #   - The policy cannot look the parent up, so the NAME decides. A tenant
+    #     CronJob with such a name must be run without the reference.
+    #   - Every trusted edge must qualify (all, not exists), and only on CREATE:
+    #     no shipped project role can update a Job, so UPDATE has no exception.
+    #   - It lifts the owner rule alone. The label, annotation and
+    #     ServiceAccount rules still judge the Job, and a Pod with a Job as its
+    #     controller is still refused.
+    - name: jobFromCronJob
+      expression: |-
+        request.operation == 'CREATE'
+          && request.resource.group == 'batch' && request.resource.resource == 'jobs'
+          && object.metadata.?ownerReferences.orValue([]).all(o,
+               !({{ include "kube-dc.identity.trustedEdge" . }}) ||
+               (o.apiVersion == 'batch/v1' && o.kind == 'CronJob'
+                 && !o.name.endsWith('-etcd-backup') && !o.name.endsWith('-postprocess')))
+{{- end }}
     # Every carve-out is an ALL over the object's references: each trusted
     # edge the object carries must be one this operator may create. With
     # `exists`, one allowed edge would hide a second, unauthorised trusted
@@ -388,6 +422,23 @@ the domains the platform itself interprets.
         && oldObject.metadata.?annotations.orValue({}).all(k,
              k == 'services.kube-dc.com/attestation-retry'
              || (k in object.metadata.annotations && oldObject.metadata.annotations[k] == object.metadata.annotations[k]))
+    # The runner's half of the bound above: past its grace window it releases
+    # the finalizers left on a member pod that is already being deleted. Found
+    # on stage 2026-11-19: a MySQL member that never scheduled (no CPU) kept
+    # kopf.zalando.org/KopfFinalizerMarker, the operator's own release was
+    # refused once its InnoDBCluster was gone, and this policy refused the
+    # runner's, so a confirmed deletion stayed Deleting with no way out.
+    # Removal only, on a marked pod that is already terminating: labels,
+    # annotations, owner edges and spec stay as they are, nothing may be added,
+    # and a finalizer of a domain the platform interprets stays out of reach.
+    - name: serviceRunnerTerminatingPodFinalizerRelease
+      expression: |-
+        variables.reqUser == {{ printf "system:serviceaccount:%s:kube-dc-service-runner" (.Values.projectPolicies.protectManagedServices.runnerNamespace | default "kube-dc-service-runner") | toJson }} && request.operation == 'UPDATE' && request.resource.group == '' && request.resource.resource == 'pods' && (!has(request.subResource) || request.subResource == '') && oldObject != null && has(oldObject.metadata.deletionTimestamp) && object.metadata.uid == oldObject.metadata.uid && 'services.kube-dc.com/managed-by' in oldObject.metadata.?labels.orValue({}) && oldObject.metadata.labels['services.kube-dc.com/managed-by'] == 'kube-dc-services' && 'services.kube-dc.com/instance-uid' in oldObject.metadata.labels && oldObject.metadata.labels['services.kube-dc.com/instance-uid'] != '' && object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) && object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) && object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]) && object.spec == oldObject.spec
+        && size(object.metadata.?finalizers.orValue([])) < size(oldObject.metadata.?finalizers.orValue([]))
+        && object.metadata.?finalizers.orValue([]).all(f, f in oldObject.metadata.?finalizers.orValue([]))
+        && oldObject.metadata.?finalizers.orValue([]).all(f,
+             f in object.metadata.?finalizers.orValue([])
+             || !["kube-dc.com/","kubernetes.io/","k8s.io/","cncf.io/"].exists(p, f.contains(p)))
     # The Oracle MySQL operator does not propagate day-2 podSpec compute
     # changes to its generated StatefulSet. The service runner patches only
     # mysql/initmysql resources on that existing, operator-owned member set.
@@ -479,7 +530,7 @@ the domains the platform itself interprets.
     # mutator is deployed, so a namespace label without the webhook behind it
     # opens nothing.
     - expression: |-
-        variables.cdiWorkerPodCreate || variables.certManagerHTTP01PodCreate || (variables.reqUser == 'system:serviceaccount:cnpg-system:cnpg-cloudnative-pg') || variables.mariadbOperatorOwnPodUpdate || variables.familyOperatorPodLabelUpdate
+        variables.cdiWorkerPodCreate || variables.certManagerHTTP01PodCreate || (variables.reqUser == 'system:serviceaccount:cnpg-system:cnpg-cloudnative-pg') || variables.mariadbOperatorOwnPodUpdate || variables.familyOperatorPodLabelUpdate || variables.serviceRunnerTerminatingPodFinalizerRelease
 {{- if .Values.manager.infraAttachment.enabled }} || (has(namespaceObject.metadata.labels)
             && 'network.kube-dc.com/infra-attachment' in namespaceObject.metadata.labels
             && namespaceObject.metadata.labels['network.kube-dc.com/infra-attachment'] == 'enabled')
@@ -519,12 +570,16 @@ the domains the platform itself interprets.
     # untrusted archives (else Velero becomes a confused deputy).
     - expression: >-
         !variables.ownerTrusted
+{{- if not $cronJobVia }}
+        || variables.jobFromCronJob
+{{- end }}
         || (variables.reqUser == 'system:serviceaccount:cnpg-system:cnpg-cloudnative-pg' && variables.ownerCnpg)
         || (variables.reqUser == 'system:serviceaccount:mariadb-system:mariadb-operator' && variables.ownerMariadb)
         || variables.mariadbOperatorOwnPodUpdate || variables.familyOperatorPodLabelUpdate
         || variables.familyOperatorPodMetadataUpdate
         || variables.serviceHubKafkaPodSetRetry
         || variables.serviceRunnerMySQLMemberResize
+        || variables.serviceRunnerTerminatingPodFinalizerRelease
         || variables.mysqlRouterTLSRefresh
 {{- range .Values.serviceFamilies.extra }}
 {{- $var := printf "ownerFamily_%s" (.name | replace "-" "_") }}
@@ -532,7 +587,7 @@ the domains the platform itself interprets.
         || (variables.reqUser == '{{ . }}' && variables.{{ $var }})
 {{- end }}
 {{- end }}
-      message: "an ownerReference to a platform-controlled parent (a controller reference to a Deployment/ReplicaSet/StatefulSet, Job/CronJob, TenantControlPlane, KdcCluster/KdcClusterDatastore or KdcDatabase; any reference to a managed engine such as a CNPG Cluster, MariaDB or a registered family's engine kinds) is reserved for platform controllers; a project identity cannot forge one to earn a privileged network role."
+      message: "an ownerReference to a platform-controlled parent (a controller reference to a Deployment/ReplicaSet/StatefulSet, Job/CronJob, TenantControlPlane, KdcCluster/KdcClusterDatastore or KdcDatabase; any reference to a managed engine such as a CNPG Cluster, MariaDB or a registered family's engine kinds) is reserved for platform controllers; a project identity cannot forge one to earn a privileged network role.{{ if not $cronJobVia }} Exception: a new Job may name a CronJob as its controller (kubectl create job <job> --from=cronjob/<cronjob>), unless the CronJob name ends in -etcd-backup or -postprocess, which are reserved for the platform's own schedules.{{ end }}"
     # The clauses below mirror the classifier's label-based branches.
     - expression: >-
         !('kamaji.clastix.io/name' in variables.labels)

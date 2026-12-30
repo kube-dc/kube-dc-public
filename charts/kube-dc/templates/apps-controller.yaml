@@ -1,0 +1,681 @@
+{{- if .Values.apps.enabled }}
+{{- /*
+The Application API's controllers (docs/prd/application-crd.md, decision 4,
+slice 2): the manager's image in its own process, with its own service
+account, leader lease and memory limit, and without cluster-admin or the
+manager's admission webhooks. A crash here cannot take the manager down, nor
+the manager's this one.
+
+It runs in its own namespace (apps.namespace), never the release namespace:
+the platform's policies exempt every ServiceAccount there by namespace
+prefix (pod security, OVN steering, exec, platform identities, leases...),
+and this account must meet each tenant policy like a tenant, with only the
+allowances made for it by name (the build-pod policy and the BuildKit
+carve-out in restrict-pod-escape and restrict-pod-baseline). Its writes do not
+reach the manager's child-marking webhook either (platform identities only).
+*/ -}}
+{{- $name := include "kube-dc.apps.serviceAccountName" . }}
+{{- $ns := include "kube-dc.apps.namespace" . }}
+{{- $metrics := .Values.manager.metrics }}
+{{- $metricsName := printf "%s-metrics" $name | trunc 63 | trimSuffix "-" }}
+{{- $memLimit := (((.Values.apps.controller.resources | default dict).limits | default dict).memory) }}
+{{- if or (not $memLimit) (not (include "kube-dc.memoryLimitPositive" $memLimit)) }}
+{{- fail "apps.controller.resources.limits.memory is required and must be positive" }}
+{{- end }}
+{{- /* Always this release's: Helm refuses to take over an existing
+namespace, so a project's can never become the account's home. The manager
+checks the component label before binding the account in any project. */}}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apps-controller
+    # The controller's pod meets the restricted profile.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apps-controller
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apps-controller
+# Cluster-wide: the Application API and READS only. No Secret, and no write
+# outside the Application API: those come per project (below), so the account
+# can never create a pod or read a Secret in a platform namespace.
+rules:
+- apiGroups: [apps.kube-dc.com]
+  resources: [applications, applicationbuilds]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [apps.kube-dc.com]
+  resources: [applications/status, applicationbuilds/status]
+  verbs: [get, update, patch]
+- apiGroups: [apps.kube-dc.com]
+  resources: [applications/finalizers, applicationbuilds/finalizers]
+  verbs: [update]
+- apiGroups: [apps]
+  resources: [deployments, replicasets]
+  verbs: [get, list, watch]
+- apiGroups: [autoscaling]
+  resources: [horizontalpodautoscalers]
+  verbs: [get, list, watch]
+- apiGroups: [""]
+  resources: [services, persistentvolumeclaims, pods, namespaces]
+  verbs: [get, list, watch]
+{{- if eq .Values.tenantWorkloadSecurity.buildIsolation "kata" }}
+- apiGroups: [node.k8s.io]
+  resources: [runtimeclasses]
+  resourceNames: [kdc-kata]
+  verbs: [get]
+{{- end }}
+# Build placement (apps.builds.placement): whether a worker node exists.
+- apiGroups: [""]
+  resources: [nodes]
+  verbs: [get, list, watch]
+- apiGroups: [batch]
+  resources: [jobs, cronjobs]
+  verbs: [get, list, watch]
+- apiGroups: [kube-dc.com]
+  resources: [projects, verifieddomains]
+  verbs: [get, list, watch]
+- apiGroups: [security.kube-dc.com]
+  resources: [managedsecrets]
+  verbs: [get, list, watch]
+- apiGroups: [services.kube-dc.com]
+  resources: [managedservices, servicebindings, serviceoperations, servicebackups, servicecopygrants]
+  verbs: [get, list, watch]
+{{- if $metrics.enabled }}
+# The metrics endpoint authenticates and authorizes each scraper.
+- apiGroups: [authentication.k8s.io]
+  resources: [tokenreviews]
+  verbs: [create]
+- apiGroups: [authorization.k8s.io]
+  resources: [subjectaccessreviews]
+  verbs: [create]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apps-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}
+subjects:
+- kind: ServiceAccount
+  name: {{ $name }}
+  namespace: {{ $ns }}
+---
+# Writes, in Project namespaces only: the Project controller binds this
+# ClusterRole to the account in every project (RoleBinding
+# kube-dc-apps-controller; internal/project/res_apps_controller_binding.go).
+# Named for the account's namespace (kube-dc.apps.projectRole).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kube-dc.apps.projectRole" . }}
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apps-controller
+rules:
+- apiGroups: [apps]
+  resources: [deployments]
+  verbs: [create, update, patch, delete]
+- apiGroups: [apps]
+  resources: [replicasets]
+  verbs: [delete]
+# An instant rollback stops the version rolled back from once the warm copy
+# alone serves (slice 4b): its scale only, never the ReplicaSet itself.
+- apiGroups: [apps]
+  resources: [replicasets/scale]
+  verbs: [update]
+# The warm previous version: its refusal checks and the drain, read
+# uncached in the project only.
+- apiGroups: [networking.k8s.io]
+  resources: [networkpolicies]
+  verbs: [get, list]
+- apiGroups: [discovery.k8s.io]
+  resources: [endpointslices]
+  verbs: [get, list]
+- apiGroups: [autoscaling]
+  resources: [horizontalpodautoscalers]
+  verbs: [create, update, patch, delete]
+- apiGroups: [""]
+  resources: [services, persistentvolumeclaims]
+  verbs: [create, update, patch, delete]
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [create, delete]
+- apiGroups: [""]
+  # Build token Secrets; referenced Secrets read uncached for restarts.
+  resources: [secrets]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [batch]
+  resources: [jobs]
+  verbs: [create, delete]
+- apiGroups: [batch]
+  resources: [cronjobs]
+  verbs: [update, patch]
+- apiGroups: ["", events.k8s.io]
+  resources: [events]
+  verbs: [create, patch]
+- apiGroups: [services.kube-dc.com]
+  resources: [managedservices, servicebindings]
+  verbs: [create, patch, delete]
+# Copies for previews (create), and the cancel annotation on a preview's
+# copy still running when the preview goes (patch).
+- apiGroups: [services.kube-dc.com]
+  resources: [serviceoperations]
+  verbs: [create, patch]
+---
+# Its own namespace: the leader Lease and leader-election events. It has no
+# Lease right anywhere else, so it cannot create or hold the manager's.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apps-controller
+rules:
+- apiGroups: [coordination.k8s.io]
+  resources: [leases]
+  verbs: [create]
+- apiGroups: [coordination.k8s.io]
+  resources: [leases]
+  resourceNames: [apps.kube-dc.com]
+  verbs: [get, update, patch]
+- apiGroups: ["", events.k8s.io]
+  resources: [events]
+  verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apps-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+- kind: ServiceAccount
+  name: {{ $name }}
+  namespace: {{ $ns }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apps-controller
+spec:
+  replicas: {{ .Values.apps.controller.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: apps-controller
+        {{- include "kube-dc.podVersionLabel" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      {{- with .Values.apps.controller.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: apps-controller
+        image: "{{ .Values.manager.image.repository }}:{{ .Values.manager.image.tag | default .Chart.AppVersion }}{{ with .Values.manager.image.digest }}@{{ . }}{{ end }}"
+        imagePullPolicy: {{ .Values.manager.image.pullPolicy }}
+        command: [/manager]
+        args:
+        - --apps-controller
+        - --leader-elect
+        - --health-probe-bind-address=:8081
+        {{- if $metrics.enabled }}
+        - --metrics-bind-address=:{{ $metrics.service.port }}
+        - --metrics-secure=true
+        {{- else }}
+        - --metrics-bind-address=0
+        {{- end }}
+        - --zap-log-level={{ .Values.manager.logLevel | default "1" }}
+        - --zap-encoder={{ .Values.manager.logFormat | default "json" }}
+        {{- with (.Values.githubApp.builds | default dict).image }}
+        - --build-image={{ . }}
+        {{- end }}
+        - --apps-settings-dir=/etc/kube-dc/github-app
+        {{- $slots := .Values.apps.builds.slots }}
+        - --apps-build-slots-project={{ $slots.project }}
+        - --apps-build-slots-organization={{ $slots.organization }}
+        - --apps-build-slots-cluster={{ $slots.cluster }}
+        env:
+        {{- if not (kindIs "bool" .Values.apps.requireUserNamespaces) }}{{ fail "apps.requireUserNamespaces requires a boolean" }}{{ end }}
+        {{- if not (kindIs "bool" .Values.apps.holdLegacyMigration) }}{{ fail "apps.holdLegacyMigration requires a boolean" }}{{ end }}
+        - name: KDC_HOLD_LEGACY_APPLICATIONS
+          value: {{ .Values.apps.holdLegacyMigration | quote }}
+        - name: KDC_APP_REQUIRE_USER_NAMESPACES
+          value: {{ .Values.apps.requireUserNamespaces | quote }}
+        {{- with .Values.apps.runtimeProfiles }}
+        - name: KDC_APP_RUNTIME_PROFILES
+          value: {{ mustToJson . | quote }}
+        {{- end }}
+        - name: GOMEMLIMIT
+          value: {{ include "kube-dc.goMemLimit" (dict "limit" $memLimit "percent" .Values.manager.goMemLimitPercent "explicit" "") | quote }}
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        {{- with .Values.apps.gitSources }}
+        {{- if not (kindIs "bool" .enabled) }}{{ fail "apps.gitSources.enabled requires a boolean" }}{{ end }}
+        {{- if .enabled }}
+        {{- if not (regexMatch "^https://[a-z0-9]([-a-z0-9.]*[a-z0-9])?:[0-9]{1,5}$" (toString .url)) }}{{ fail "apps.gitSources.url is the coordinator's https://host:port" }}{{ end }}
+        {{- if not (regexMatch "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" (toString .caConfigMap)) }}{{ fail "apps.gitSources.caConfigMap names the ConfigMap holding the coordinator's CA (the credential crosses this connection)" }}{{ end }}
+        # source.git (docs/internal/gitlab-plain-git.md): heads and build
+        # credentials from the Project GitOps coordinator.
+        - name: KDC_GIT_SOURCES_URL
+          value: {{ .url | quote }}
+        - name: KDC_GIT_SOURCES_TOKEN
+          value: /var/run/kdc-git-sources/token
+        - name: KDC_GIT_SOURCES_CA
+          value: /var/run/kdc-git-sources/ca.crt
+        {{- if include "kube-dc.apps.gitWebhook" $ }}
+        # Push webhooks, verified by the coordinator (T3c).
+        - name: KDC_GIT_WEBHOOK_ADDR
+          value: {{ printf ":%v" (include "kube-dc.apps.gitWebhookPort" $) | quote }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
+        {{- $placement := .Values.apps.builds.placement | default dict }}
+        {{- range $k, $_ := $placement }}
+        {{- if not (has $k (list "controlPlane" "nodeSelector" "tolerations")) }}
+        {{- fail (printf "apps.builds.placement: unknown key %s (controlPlane, nodeSelector, tolerations)" $k) }}
+        {{- end }}
+        {{- end }}
+        {{- $controlPlane := "avoid" }}
+        {{- if hasKey $placement "controlPlane" }}
+        {{- $controlPlane = $placement.controlPlane }}
+        {{- end }}
+        {{- if not (and (kindIs "string" $controlPlane) (has $controlPlane (list "avoid" "allow"))) }}
+        {{- fail "apps.builds.placement.controlPlane must be the string avoid or allow" }}
+        {{- end }}
+        {{- /* Label values and toleration fields are strings to the API (a
+        --set ...=true is a boolean in Helm); tolerationSeconds is a number. */}}
+        {{- if not (or (kindIs "invalid" $placement.nodeSelector) (kindIs "map" $placement.nodeSelector)) }}
+        {{- fail "apps.builds.placement.nodeSelector is a map of labels" }}
+        {{- end }}
+        {{- if not (or (kindIs "invalid" $placement.tolerations) (kindIs "slice" $placement.tolerations)) }}
+        {{- fail "apps.builds.placement.tolerations is a list" }}
+        {{- end }}
+        {{- $selector := dict }}
+        {{- range $k, $v := ($placement.nodeSelector | default dict) }}
+        {{- $_ := set $selector $k (toString $v) }}
+        {{- end }}
+        {{- $tolerations := list }}
+        {{- range ($placement.tolerations | default list) }}
+        {{- if not (kindIs "map" .) }}
+        {{- fail "apps.builds.placement.tolerations: each toleration is a map" }}
+        {{- end }}
+        {{- $t := dict }}
+        {{- range $k, $v := . }}
+        {{- if not (has $k (list "key" "operator" "value" "effect" "tolerationSeconds")) }}
+        {{- fail (printf "apps.builds.placement.tolerations: unknown field %s" $k) }}
+        {{- else if kindIs "invalid" $v }}
+        {{- /* null: unset */}}
+        {{- else if eq $k "tolerationSeconds" }}
+        {{- /* A whole number (YAML may give an int, a float or a json.Number
+        string), checked as the integer that is emitted: 0 to 9223372036
+        seconds (more overflows the duration Kubernetes computes). */}}
+        {{- $n := 0 }}
+        {{- if or (kindIs "int64" $v) (kindIs "int" $v) }}
+        {{- $n = int64 $v }}
+        {{- else if and (kindIs "float64" $v) (eq (float64 $v) (float64 (int64 $v))) (lt (float64 $v) 1e18) (gt (float64 $v) -1e18) }}
+        {{- $n = int64 $v }}
+        {{- else if and (kindIs "string" $v) (regexMatch "^-?(0|[1-9][0-9]{0,17})$" (toString $v)) }}
+        {{- $n = int64 (toString $v) }}
+        {{- else }}
+        {{- fail "apps.builds.placement.tolerations: tolerationSeconds is a whole number" }}
+        {{- end }}
+        {{- if lt $n 0 }}
+        {{- fail "apps.builds.placement.tolerations: tolerationSeconds is not negative" }}
+        {{- end }}
+        {{- if gt $n (int64 "9223372036") }}
+        {{- fail "apps.builds.placement.tolerations: tolerationSeconds is at most 9223372036" }}
+        {{- end }}
+        {{- $_ := set $t $k $n }}
+        {{- else if or (kindIs "string" $v) (kindIs "bool" $v) (kindIs "int64" $v) (kindIs "float64" $v) }}
+        {{- $_ := set $t $k (toString $v) }}
+        {{- else }}
+        {{- fail (printf "apps.builds.placement.tolerations: %s is a string" $k) }}
+        {{- end }}
+        {{- end }}
+        {{- if not (has ($t.operator | default "Equal") (list "Equal" "Exists")) }}
+        {{- fail "apps.builds.placement.tolerations: operator is Equal or Exists" }}
+        {{- end }}
+        {{- if not (has ($t.effect | default "") (list "" "NoSchedule" "PreferNoSchedule" "NoExecute")) }}
+        {{- fail "apps.builds.placement.tolerations: effect is NoSchedule, PreferNoSchedule or NoExecute" }}
+        {{- end }}
+        {{- if and (eq ($t.operator | default "Equal") "Equal") (not $t.key) }}
+        {{- fail "apps.builds.placement.tolerations: operator Equal needs a key" }}
+        {{- end }}
+        {{- if and (eq ($t.operator | default "Equal") "Exists") $t.value }}
+        {{- fail "apps.builds.placement.tolerations: operator Exists has no value" }}
+        {{- end }}
+        {{- if and (hasKey $t "tolerationSeconds") (ne ($t.effect | default "") "NoExecute") }}
+        {{- fail "apps.builds.placement.tolerations: tolerationSeconds needs effect NoExecute" }}
+        {{- end }}
+        {{- $tolerations = append $tolerations $t }}
+        {{- end }}
+        # Where build pods run (apps.builds.placement). A variable, not a
+        # flag: a manager binary from before it rejects an unknown flag and
+        # does not start, but ignores an unknown variable.
+        - name: KDC_BUILDS_DISABLED
+          value: {{ eq .Values.tenantWorkloadSecurity.buildIsolation "disabled" | quote }}
+        - name: KDC_REQUIRE_BUILD_SANDBOX
+          value: {{ eq .Values.tenantWorkloadSecurity.buildIsolation "kata" | quote }}
+        - name: APPS_BUILD_PLACEMENT
+        {{- $buildPlacement := dict "controlPlane" $controlPlane "nodeSelector" $selector "tolerations" $tolerations }}
+        {{- if eq .Values.tenantWorkloadSecurity.buildIsolation "kata" }}
+        {{- if ne $controlPlane "avoid" }}{{ fail "sandbox builds require workers" }}{{ end }}
+        {{- end }}
+          value: {{ $buildPlacement | toJson | quote }}
+        {{- with .Values.apps.builds.dockerHubMirror }}
+        - name: APPS_BUILD_DOCKER_HUB_MIRROR
+          value: {{ . | quote }}
+        {{- end }}
+        {{- if or $metrics.enabled (include "kube-dc.apps.gitWebhook" .) }}
+        ports:
+        {{- if $metrics.enabled }}
+        - name: metrics
+          containerPort: {{ $metrics.service.port }}
+        {{- end }}
+        {{- if include "kube-dc.apps.gitWebhook" . }}
+        - name: git-webhook
+          containerPort: {{ include "kube-dc.apps.gitWebhookPort" . }}
+        {{- end }}
+        {{- end }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+        {{- if and .Values.controllerMetricsTLS.enabled .Values.manager.metrics.enabled }}
+        {{- include "kube-dc.controllerMetrics.mount" . | nindent 8 }}
+        {{- end }}
+        # The GitHub App and build switch the manager mirrors here
+        # (internal/apps.MirrorGitHubApp); absent until the manager wrote it.
+        - name: github-app
+          mountPath: /etc/kube-dc/github-app
+          readOnly: true
+        {{- if .Values.apps.gitSources.enabled }}
+        - name: git-sources
+          mountPath: /var/run/kdc-git-sources
+          readOnly: true
+        {{- end }}
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8081
+          initialDelaySeconds: 15
+          periodSeconds: 20
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 8081
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        resources:
+          {{- toYaml .Values.apps.controller.resources | nindent 10 }}
+      volumes:
+        {{- if and .Values.controllerMetricsTLS.enabled .Values.manager.metrics.enabled }}
+        {{- include "kube-dc.controllerMetrics.volume" $metricsName | nindent 6 }}
+        {{- end }}
+      - name: github-app
+        secret:
+          secretName: kube-dc-apps-github
+          optional: true
+      {{- with .Values.apps.gitSources }}
+      {{- if .enabled }}
+      # A token only the coordinator accepts (its own audience), and the CA
+      # its serving certificate is checked against.
+      - name: git-sources
+        projected:
+          defaultMode: 0440
+          sources:
+          - serviceAccountToken:
+              path: token
+              audience: kube-dc-application-sources
+              expirationSeconds: 600
+          - configMap:
+              name: {{ .caConfigMap | quote }}
+              items:
+              - key: {{ .caKey | default "ca.crt" | quote }}
+                path: ca.crt
+      {{- end }}
+      {{- end }}
+      {{- with .Values.apps.controller.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.apps.controller.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- if include "kube-dc.apps.gitWebhook" . }}
+---
+# Git servers' push webhooks for source.git Applications, reached through
+# the backend HTTPRoute at /git/webhook/ (docs/internal/gitlab-plain-git.md).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kube-dc.apps.gitWebhookService" . }}
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/component: git-webhook
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+  - name: git-webhook
+    port: {{ include "kube-dc.apps.gitWebhookPort" . }}
+    targetPort: git-webhook
+---
+# The backend HTTPRoute (release namespace) may send /git/webhook/ here.
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: {{ include "kube-dc.apps.gitWebhookService" . }}
+  namespace: {{ $ns }}
+spec:
+  from:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    namespace: {{ .Release.Namespace }}
+  to:
+  - group: ""
+    kind: Service
+    name: {{ include "kube-dc.apps.gitWebhookService" . }}
+{{- end }}
+{{- if $metrics.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $metricsName }}
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/component: metrics
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+  - name: metrics
+    port: {{ $metrics.service.port }}
+    targetPort: metrics
+{{- if .Values.controllerMetricsTLS.enabled }}
+---
+{{ include "kube-dc.controllerMetrics.certificate" (dict "root" . "service" $metricsName "namespace" $ns) }}
+{{- end }}
+{{- if $metrics.serviceMonitor.enabled }}
+---
+# Next to the manager's (the release namespace), scraping apps.namespace.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $metricsName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/component: monitoring
+    {{- with $metrics.serviceMonitor.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  namespaceSelector:
+    matchNames: [{{ $ns }}]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+      app.kubernetes.io/component: metrics
+  endpoints:
+  - port: metrics
+    scheme: https
+    interval: {{ $metrics.serviceMonitor.interval }}
+    scrapeTimeout: {{ $metrics.serviceMonitor.scrapeTimeout }}
+{{- if .Values.controllerMetricsTLS.enabled }}
+{{- include "kube-dc.controllerMetrics.auth" (dict "root" . "service" $metricsName "namespace" $ns) | nindent 4 }}
+{{- else }}
+    bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    # The certificate is controller-runtime's own self-signed one.
+    tlsConfig:
+      insecureSkipVerify: true
+{{- end }}
+{{- if .Values.manager.metrics.prometheusRule.enabled }}
+---
+# Operator alerts of the Application API (docs/prd/application-operations.md,
+# AO3). Every expression selects the app controller's own job: the manager
+# imports the same package and exports these series with no samples.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $metricsName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/component: monitoring
+    {{- with .Values.manager.metrics.prometheusRule.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: kube-dc.applications
+      rules:
+        - alert: KubeDcAppBuildQueueSlow
+          expr: |-
+            histogram_quantile(0.9, sum by (le) (rate(kube_dc_app_build_queue_seconds_bucket{job="{{ $metricsName }}",namespace="{{ $ns }}"}[30m]))) > 600
+            and on() sum(increase(kube_dc_app_build_queue_seconds_count{job="{{ $metricsName }}",namespace="{{ $ns }}"}[30m])) >= 3
+          for: 15m
+          labels:
+            severity: warning
+            service: kube-dc-applications
+            owner: control-plane
+          annotations:
+            summary: Application builds wait more than 10 minutes for a slot
+            description: The 90th percentile of the time builds waited for a build slot over 30 minutes is above 10 minutes. Builds are queued behind the slot limits or capacity.
+            runbook_url: {{ printf "%s#kubedcappbuildqueueslow" "https://github.com/kube-dc/kube-dc-public/blob/main/docs/platform/applications-operations.md" }}
+        - alert: KubeDcAppBuildsWaitingLong
+          expr: |-
+            sum(kube_dc_app_builds_waiting{job="{{ $metricsName }}",namespace="{{ $ns }}"}) > 0
+            and on() sum(increase(kube_dc_app_build_queue_seconds_count{job="{{ $metricsName }}",namespace="{{ $ns }}"}[30m])) == 0
+          for: 10m
+          labels:
+            severity: warning
+            service: kube-dc-applications
+            owner: control-plane
+          annotations:
+            summary: Application builds wait and no build slot was granted for 30 minutes
+            description: Builds are waiting for a slot while none was granted for 30 minutes. The allocator or the builds holding slots are stuck.
+            runbook_url: {{ printf "%s#kubedcappbuildswaitinglong" "https://github.com/kube-dc/kube-dc-public/blob/main/docs/platform/applications-operations.md" }}
+        - alert: KubeDcAppBuildsPlatformFailures
+          expr: |-
+            sum(increase(kube_dc_app_builds_total{job="{{ $metricsName }}",namespace="{{ $ns }}",reason=~"Evicted|NoCapacity"}[1h])) >= 3
+          labels:
+            severity: warning
+            service: kube-dc-applications
+            owner: control-plane
+          annotations:
+            summary: Application builds fail for platform reasons
+            description: '{{ "{{" }} $value | humanize {{ "}}" }} builds ended Evicted or NoCapacity in the last hour: build nodes lack disk or capacity.'
+            runbook_url: {{ printf "%s#kubedcappbuildsplatformfailures" "https://github.com/kube-dc/kube-dc-public/blob/main/docs/platform/applications-operations.md" }}
+        - alert: KubeDcAppGitHubAppRejected
+          expr: |-
+            sum(increase(kube_dc_app_github_auth_failures_total{job="{{ $metricsName }}",namespace="{{ $ns }}",kind="app_jwt"}[15m])) > 0
+          labels:
+            severity: critical
+            service: kube-dc-applications
+            owner: control-plane
+          annotations:
+            summary: GitHub refuses the platform's GitHub App
+            description: GitHub answered 401 to a request signed with the GitHub App's key. No Application can resolve, build or report until the App ID, key or clock is fixed.
+            runbook_url: {{ printf "%s#kubedcappgithubapprejected" "https://github.com/kube-dc/kube-dc-public/blob/main/docs/platform/applications-operations.md" }}
+        - alert: KubeDcAppWebhooksMissed
+          expr: |-
+            sum(increase(kube_dc_app_resolves_total{job="{{ $metricsName }}",namespace="{{ $ns }}",trigger="periodic",result="new_commit"}[6h])) >= 3
+          labels:
+            severity: warning
+            service: kube-dc-applications
+            owner: control-plane
+          annotations:
+            summary: GitHub webhook deliveries are not arriving
+            description: In 6 hours periodic reads found new commits at least 3 times (counted per Application). A delivered push is normally read within seconds, so these pushes were not delivered or were delivered late; builds on push then wait up to the periodic interval.
+            runbook_url: {{ printf "%s#kubedcappwebhooksmissed" "https://github.com/kube-dc/kube-dc-public/blob/main/docs/platform/applications-operations.md" }}
+        - alert: KubeDcAppControllerDown
+          expr: |-
+            absent(up{job="{{ $metricsName }}",namespace="{{ $ns }}"} == 1)
+            or on() (max(leader_election_master_status{job="{{ $metricsName }}",namespace="{{ $ns }}",name="apps.kube-dc.com"}) or on() vector(0)) < 1
+          for: 10m
+          labels:
+            severity: critical
+            service: kube-dc-applications
+            owner: control-plane
+          annotations:
+            summary: The Application API controller is down or has no leader
+            description: No app controller is scraped, or none holds the apps.kube-dc.com lease. Running apps keep serving; builds, releases and previews wait.
+            runbook_url: {{ printf "%s#kubedcappcontrollerdown" "https://github.com/kube-dc/kube-dc-public/blob/main/docs/platform/applications-operations.md" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

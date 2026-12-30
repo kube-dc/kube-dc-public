@@ -10,6 +10,11 @@ kind: Role
 metadata:
   name: default-project-admin-role
 rules:
+{{- if .Values.projectGitOps.enabled }}
+- apiGroups: [gitops.kube-dc.com]
+  resources: [projectsyncs]
+  verbs: [get, list, watch, create, update, patch, delete, connect]
+{{- end }}
 # Core resources
 - apiGroups: [""]
   resources: [persistentvolumeclaims, services, secrets, serviceaccounts, configmaps]
@@ -101,7 +106,7 @@ rules:
   resources: [virtualmachines, virtualmachineinstances]
   verbs: ["*"]
 - apiGroups: [subresources.kubevirt.io]
-  resources: [virtualmachineinstances/guestosinfo, virtualmachineinstances/filesystemlist, virtualmachineinstances/console, virtualmachineinstances/vnc]
+  resources: [virtualmachineinstances/guestosinfo, virtualmachineinstances/filesystemlist, virtualmachineinstances/console, virtualmachineinstances/vnc, virtualmachineinstances/vnc/screenshot]
   verbs: [get]
 - apiGroups: [subresources.kubevirt.io]
   resources: [virtualmachines/start, virtualmachines/stop, virtualmachines/restart, virtualmachines/addvolume, virtualmachines/removevolume, virtualmachines/migrate, virtualmachines/memorydump, virtualmachines/pause]
@@ -116,10 +121,11 @@ rules:
 - apiGroups: [cdi.kubevirt.io]
   resources: ["*"]
   verbs: ["*"]
-# VolumeSnapshots — read golden images for the instant-clone (vm-startup Phase C+D)
+# VolumeSnapshots for project disks and read access to golden images.
+# project-golden-snapshots-kept keeps the golden image snapshots from delete.
 - apiGroups: [snapshot.storage.k8s.io]
   resources: [volumesnapshots]
-  verbs: [get, list, watch]
+  verbs: [get, list, watch, create, delete]
 # Autoscaling
 - apiGroups: [autoscaling]
   resources: [horizontalpodautoscalers]
@@ -176,10 +182,11 @@ rules:
   verbs: [create, get, list, watch, update, patch, delete]
 # Leases: leader election for tenant controllers (owner decision 2026-10-17;
 # client-go's leaderelection supports no other lock since the ConfigMap lock
-# was removed). A Lease confers nothing outside the namespace; platform Leases
-# are kube-system/kube-dc, out of reach. protect-platform-leases-in-projects
-# (vap-protect-platform-leases.yaml) refuses tenant UPDATE and DELETE of a
-# platform-marked Lease should a platform controller ever elect in a project.
+# was removed). A Lease confers nothing outside the namespace. The platform's
+# own are in kube-system/kube-dc, out of reach, and since CloudNativePG 1.30 one
+# per managed PostgreSQL service in the project: protect-platform-leases-in-
+# projects (vap-protect-platform-leases.yaml) refuses tenant writes to a
+# platform-marked Lease, and to the name of such a service's Lease.
 - apiGroups: [coordination.k8s.io]
   resources: [leases]
   verbs: [create, get, list, watch, update, patch, delete]
@@ -189,10 +196,31 @@ rules:
   # update/patch: server-side apply (Terraform, kubectl apply --server-side)
   # creates with PATCH. Nothing settable here that create does not allow.
   verbs: [create, get, list, watch, update, patch, delete]
+# Application API (docs/prd/application-crd.md, section 5.11): apps and build
+# requests. No status verb: status is the platform's.
+- apiGroups: [apps.kube-dc.com]
+  resources: [applications]
+  verbs: [create, get, list, watch, update, patch, delete]
+- apiGroups: [apps.kube-dc.com]
+  resources: [applicationbuilds]
+  # patch: set cancelled; the rest of a build cannot change.
+  verbs: [create, get, list, watch, patch, delete]
 {{- if .Values.routedNetwork.enabled }}
 - apiGroups: [kube-dc.com]
   resources: [projectrouteattachments]
   verbs: [create, get, list, watch, delete]
+{{- end }}
+{{- if include "kube-dc.vpn.enabled" . }}
+# VPN access (docs/prd/vpn-access-implementation.md section 6). This role is
+# shared by Project admins and Organization admins; the kube-dc-vpn-declared
+# policy admits writes only from Organization admins. Attachments are
+# immutable: no update.
+- apiGroups: [kube-dc.com]
+  resources: [projectvpnattachments]
+  verbs: [create, get, list, watch, delete]
+- apiGroups: [security.kube-dc.com]
+  resources: [vpnaccessgrants]
+  verbs: [create, get, list, watch, update, patch, delete]
 {{- end }}
 - apiGroups: [k8s.kube-dc.com]
   resources: [kdcclusters, kdcclusterdatastores]
@@ -232,7 +260,7 @@ rules:
 # Managed services (kube-dc-services): the tenant-facing objects, same rights
 # as KdcDatabase. Placements are the hub's; readable so status makes sense.
 - apiGroups: [services.kube-dc.com]
-  resources: [managedservices, serviceoperations, servicebindings, servicecredentialpolicies, replicationgroups]
+  resources: [managedservices, serviceoperations, serviceoperationconsents, servicebindings, servicecredentialpolicies, replicationgroups]
   verbs: [create, get, list, watch, delete, patch, update]
 # D1: a Project admin registers one of the Project's KdcClusters as a managed
 # services data plane with a ServiceDataPlaneGrant. The spec is immutable, so
@@ -240,11 +268,16 @@ rules:
 - apiGroups: [services.kube-dc.com]
   resources: [servicedataplanegrants]
   verbs: [create, get, list, watch, delete]
+# Preview DB branching (decision Q1): a ServiceCopyGrant lets the platform
+# copy a service into an app's previews. Admin only; the spec is immutable.
+- apiGroups: [services.kube-dc.com]
+  resources: [servicecopygrants]
+  verbs: [create, get, list, watch, delete]
 - apiGroups: [services.kube-dc.com]
   resources: [servicedataplanegrants/status]
   verbs: [get, list, watch]
 - apiGroups: [services.kube-dc.com]
-  resources: [managedservices/status, serviceoperations/status, servicebindings/status, servicecredentialpolicies/status, serviceplacements, serviceplacements/status, servicebackups, servicebackups/status, replicationgroups/status, topologychanges, topologychanges/status]
+  resources: [managedservices/status, serviceoperations/status, serviceoperationconsents/status, servicebindings/status, servicecredentialpolicies/status, serviceplacements, serviceplacements/status, servicebackups, servicebackups/status, servicemaintenancenotices, replicationgroups/status, topologychanges, topologychanges/status]
   verbs: [get, list, watch]
 # Service offerings (kube-dc-services service-offerings design, Tenant RBAC):
 # every Project role reads the plans offered to the Project and, reserved for
@@ -336,6 +369,11 @@ kind: Role
 metadata:
   name: default-project-developer-role
 rules:
+{{- if .Values.projectGitOps.enabled }}
+- apiGroups: [gitops.kube-dc.com]
+  resources: [projectsyncs]
+  verbs: [get, list, watch]
+{{- end }}
 # Core resources (no secrets write)
 - apiGroups: [""]
   resources: [persistentvolumeclaims, services, serviceaccounts, configmaps]
@@ -393,7 +431,7 @@ rules:
   resources: [virtualmachines, virtualmachineinstances]
   verbs: ["*"]
 - apiGroups: [subresources.kubevirt.io]
-  resources: [virtualmachineinstances/guestosinfo, virtualmachineinstances/filesystemlist, virtualmachineinstances/console, virtualmachineinstances/vnc]
+  resources: [virtualmachineinstances/guestosinfo, virtualmachineinstances/filesystemlist, virtualmachineinstances/console, virtualmachineinstances/vnc, virtualmachineinstances/vnc/screenshot]
   verbs: [get]
 - apiGroups: [subresources.kubevirt.io]
   resources: [virtualmachines/start, virtualmachines/stop, virtualmachines/restart, virtualmachines/addvolume, virtualmachines/removevolume, virtualmachines/migrate, virtualmachines/memorydump, virtualmachines/pause]
@@ -408,10 +446,11 @@ rules:
 - apiGroups: [cdi.kubevirt.io]
   resources: ["*"]
   verbs: ["*"]
-# VolumeSnapshots — read golden images for the instant-clone (vm-startup Phase C+D)
+# VolumeSnapshots for project disks and read access to golden images.
+# project-golden-snapshots-kept keeps the golden image snapshots from delete.
 - apiGroups: [snapshot.storage.k8s.io]
   resources: [volumesnapshots]
-  verbs: [get, list, watch]
+  verbs: [get, list, watch, create, delete]
 # Autoscaling
 - apiGroups: [autoscaling]
   resources: [horizontalpodautoscalers]
@@ -445,6 +484,15 @@ rules:
   # update/patch: server-side apply (Terraform, kubectl apply --server-side)
   # creates with PATCH. Nothing settable here that create does not allow.
   verbs: [create, get, list, watch, update, patch, delete]
+# Application API (docs/prd/application-crd.md, section 5.11): apps and build
+# requests. No status verb: status is the platform's.
+- apiGroups: [apps.kube-dc.com]
+  resources: [applications]
+  verbs: [create, get, list, watch, update, patch, delete]
+- apiGroups: [apps.kube-dc.com]
+  resources: [applicationbuilds]
+  # patch: set cancelled; the rest of a build cannot change.
+  verbs: [create, get, list, watch, patch, delete]
 # Cert-manager
 - apiGroups: [cert-manager.io]
   resources: [issuers, certificates]
@@ -480,14 +528,14 @@ rules:
 # Managed services (kube-dc-services): the tenant-facing objects, same rights
 # as KdcDatabase. Placements are the hub's; readable so status makes sense.
 - apiGroups: [services.kube-dc.com]
-  resources: [managedservices, serviceoperations, servicebindings, servicecredentialpolicies, replicationgroups]
+  resources: [managedservices, serviceoperations, serviceoperationconsents, servicebindings, servicecredentialpolicies, replicationgroups]
   verbs: [create, get, list, watch, delete, patch, update]
 # D1: grants are the Project admin's; other roles read them.
 - apiGroups: [services.kube-dc.com]
-  resources: [servicedataplanegrants, servicedataplanegrants/status]
+  resources: [servicedataplanegrants, servicedataplanegrants/status, servicecopygrants]
   verbs: [get, list, watch]
 - apiGroups: [services.kube-dc.com]
-  resources: [managedservices/status, serviceoperations/status, servicebindings/status, servicecredentialpolicies/status, serviceplacements, serviceplacements/status, servicebackups, servicebackups/status, replicationgroups/status, topologychanges, topologychanges/status]
+  resources: [managedservices/status, serviceoperations/status, serviceoperationconsents/status, servicebindings/status, servicecredentialpolicies/status, serviceplacements, serviceplacements/status, servicebackups, servicebackups/status, servicemaintenancenotices, replicationgroups/status, topologychanges, topologychanges/status]
   verbs: [get, list, watch]
 # Service offerings (kube-dc-services service-offerings design, Tenant RBAC):
 # every Project role reads the plans offered to the Project and, reserved for
@@ -621,7 +669,7 @@ rules:
   resources: [virtualmachines, virtualmachineinstances]
   verbs: [get, list, watch]
 - apiGroups: [subresources.kubevirt.io]
-  resources: [virtualmachineinstances/guestosinfo, virtualmachineinstances/filesystemlist, virtualmachineinstances/console, virtualmachineinstances/vnc]
+  resources: [virtualmachineinstances/guestosinfo, virtualmachineinstances/filesystemlist, virtualmachineinstances/console, virtualmachineinstances/vnc, virtualmachineinstances/vnc/screenshot]
   verbs: [get]
 # CDI - read only
 - apiGroups: [cdi.kubevirt.io]
@@ -656,6 +704,10 @@ rules:
 # Kube-DC resources - read only
 - apiGroups: [kube-dc.com]
   resources: [eips, fips]
+  verbs: [get, list, watch]
+# Application API - read only
+- apiGroups: [apps.kube-dc.com]
+  resources: [applications, applicationbuilds]
   verbs: [get, list, watch]
 - apiGroups: [k8s.kube-dc.com]
   resources: [kdcclusters, kdcclusterdatastores]
@@ -692,7 +744,7 @@ rules:
   verbs: [get, list, watch]
 # Managed services (kube-dc-services) - read only
 - apiGroups: [services.kube-dc.com]
-  resources: [replicationgroups, managedservices, managedservices/status, serviceoperations, serviceoperations/status, servicebindings, servicebindings/status, servicecredentialpolicies, servicecredentialpolicies/status, serviceplacements, serviceplacements/status, servicebackups, servicebackups/status, replicationgroups/status, topologychanges, topologychanges/status, servicedataplanegrants, servicedataplanegrants/status]
+  resources: [replicationgroups, managedservices, managedservices/status, serviceoperations, serviceoperationconsents, serviceoperations/status, serviceoperationconsents/status, servicebindings, servicebindings/status, servicecredentialpolicies, servicecredentialpolicies/status, serviceplacements, serviceplacements/status, servicebackups, servicebackups/status, servicemaintenancenotices, replicationgroups/status, topologychanges, topologychanges/status, servicedataplanegrants, servicedataplanegrants/status, servicecopygrants]
   verbs: [get, list, watch]
 # Service offerings (kube-dc-services service-offerings design, Tenant RBAC):
 # every Project role reads the plans offered to the Project and, reserved for
@@ -857,6 +909,10 @@ rules:
 - apiGroups: [kube-dc.com]
   resources: [eips, fips]
   verbs: [get, list]
+# Application API - read only
+- apiGroups: [apps.kube-dc.com]
+  resources: [applications, applicationbuilds]
+  verbs: [get, list, watch]
 - apiGroups: [k8s.kube-dc.com]
   resources: [kdcclusters, kdcclusterdatastores]
   verbs: [get, list]
@@ -893,7 +949,7 @@ rules:
 # Service metadata is readable like the legacy database metadata; no values,
 # engine writes, placement mutation or credential operations are granted.
 - apiGroups: [services.kube-dc.com]
-  resources: [replicationgroups, managedservices, managedservices/status, serviceoperations, serviceoperations/status, servicebindings, servicebindings/status, servicecredentialpolicies, servicecredentialpolicies/status, serviceplacements, serviceplacements/status, servicebackups, servicebackups/status, replicationgroups/status, topologychanges, topologychanges/status, servicedataplanegrants, servicedataplanegrants/status]
+  resources: [replicationgroups, managedservices, managedservices/status, serviceoperations, serviceoperationconsents, serviceoperations/status, serviceoperationconsents/status, servicebindings, servicebindings/status, servicecredentialpolicies, servicecredentialpolicies/status, serviceplacements, serviceplacements/status, servicebackups, servicebackups/status, servicemaintenancenotices, replicationgroups/status, topologychanges, topologychanges/status, servicedataplanegrants, servicedataplanegrants/status, servicecopygrants]
   verbs: [get, list, watch]
 # Service offerings (kube-dc-services service-offerings design, Tenant RBAC):
 # every Project role reads the plans offered to the Project and, reserved for

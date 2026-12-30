@@ -1,0 +1,1051 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: vmsshaccesses.security.kube-dc.com
+spec:
+  group: security.kube-dc.com
+  names:
+    kind: VMSSHAccess
+    listKind: VMSSHAccessList
+    plural: vmsshaccesses
+    singular: vmsshaccess
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          VMSSHAccess carries desired SSH access for a single VM. The server and
+          controller will use one object per VM UID in the backing Project namespace.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: VMSSHAccessSpec is the backend-owned access list for one
+              managed VM.
+            properties:
+              accounts:
+                items:
+                  description: |-
+                    VMSSHAccountAssignment reserves a POSIX UID for a named guest account.
+                    Retain it after removal so persistent files never change ownership.
+                  properties:
+                    accessGeneration:
+                      description: Generation and role most recently sent to this
+                        guest.
+                      type: string
+                    groupPolicyRevision:
+                      description: GroupPolicyRevision is the legacy aggregate group
+                        login binding.
+                      pattern: ^[0-9a-f]{64}$
+                      type: string
+                    loginMethodMask:
+                      description: LoginMethodMask records the previous effective
+                        methods as a bit set.
+                      format: int32
+                      maximum: 7
+                      minimum: 0
+                      type: integer
+                    loginPaths:
+                      description: LoginPaths retains the grant path currently authorizing
+                        each method.
+                      properties:
+                        browser:
+                          pattern: ^[0-9a-f]{64}$
+                          type: string
+                        certificate:
+                          pattern: ^[0-9a-f]{64}$
+                          type: string
+                        publicKey:
+                          pattern: ^[0-9a-f]{64}$
+                          type: string
+                      type: object
+                    needsTermination:
+                      description: |-
+                        NeedsTermination makes pending work durable even when the dispatch
+                        list is full or the guest is unavailable.
+                      type: boolean
+                    role:
+                      description: VMSSHRole is the privilege of a named guest account.
+                      enum:
+                      - user
+                      - administrator
+                      type: string
+                    sessionRevision:
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    subject:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    uid:
+                      format: int32
+                      maximum: 59999
+                      minimum: 20000
+                      type: integer
+                  required:
+                  - subject
+                  - uid
+                  type: object
+                maxItems: 1024
+                type: array
+                x-kubernetes-list-map-keys:
+                - subject
+                x-kubernetes-list-type: map
+              attachments:
+                items:
+                  description: |-
+                    VMSSHKeyAttachment links an opaque, never-reused key registration to the
+                    subject's current membership in this Project.
+                  properties:
+                    attachedAt:
+                      format: date-time
+                      type: string
+                    attachedBy:
+                      maxLength: 255
+                      type: string
+                    delegationRevision:
+                      description: |-
+                        DelegationRevision binds a delegated attachment to one owner approval.
+                        Owner-created attachments omit it.
+                      maxLength: 128
+                      type: string
+                    keyFingerprint:
+                      pattern: ^SHA256:[A-Za-z0-9+/]{43}$
+                      type: string
+                    keyID:
+                      maxLength: 160
+                      minLength: 1
+                      type: string
+                    keyLabel:
+                      maxLength: 80
+                      type: string
+                    membershipGeneration:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    subject:
+                      maxLength: 255
+                      minLength: 1
+                      type: string
+                  required:
+                  - keyID
+                  - membershipGeneration
+                  - subject
+                  type: object
+                maxItems: 512
+                type: array
+                x-kubernetes-list-map-keys:
+                - keyID
+                x-kubernetes-list-type: map
+              blockedSubjects:
+                items:
+                  type: string
+                maxItems: 256
+                type: array
+                x-kubernetes-list-type: set
+              grants:
+                items:
+                  description: |-
+                    VMSSHGrant grants one role and a set of methods. A direct grant is bound to
+                    the membership generation in effect when it was created.
+                  properties:
+                    expiresAt:
+                      format: date-time
+                      type: string
+                    id:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    membershipGeneration:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    methods:
+                      items:
+                        description: VMSSHMethod identifies how a managed SSH connection
+                          is authenticated.
+                        enum:
+                        - browser
+                        - publicKey
+                        - certificate
+                        type: string
+                      maxItems: 3
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: set
+                    principal:
+                      description: |-
+                        VMSSHPrincipal identifies a provider-scoped person or group by stable ID.
+                        Exactly one branch must be present. The issuer comes from Organization
+                        configuration for the organization UID in the target.
+                      properties:
+                        groupID:
+                          maxLength: 255
+                          minLength: 1
+                          type: string
+                        subject:
+                          maxLength: 255
+                          minLength: 1
+                          type: string
+                      type: object
+                      x-kubernetes-validations:
+                      - message: select exactly one subject or group
+                        rule: has(self.subject) != has(self.groupID)
+                    role:
+                      description: VMSSHRole is the privilege of a named guest account.
+                      enum:
+                      - user
+                      - administrator
+                      type: string
+                  required:
+                  - id
+                  - methods
+                  - principal
+                  - role
+                  type: object
+                  x-kubernetes-validations:
+                  - message: only a direct grant must carry a membership generation
+                    rule: has(self.principal.subject) == has(self.membershipGeneration)
+                maxItems: 256
+                type: array
+                x-kubernetes-list-map-keys:
+                - id
+                x-kubernetes-list-type: map
+              sessionTerminations:
+                items:
+                  description: VMSSHSessionTermination identifies a requested close
+                    on one VM instance.
+                  properties:
+                    id:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    requestedAt:
+                      format: date-time
+                      type: string
+                    sessionRevision:
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    subject:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    vmiUID:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                  required:
+                  - id
+                  - requestedAt
+                  - subject
+                  - vmiUID
+                  type: object
+                maxItems: 256
+                type: array
+                x-kubernetes-list-map-keys:
+                - id
+                x-kubernetes-list-type: map
+              target:
+                description: VMSSHTarget identifies a VM independently of reusable
+                  resource names.
+                properties:
+                  organizationUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  projectUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  vmUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                required:
+                - organizationUID
+                - projectUID
+                - vmUID
+                type: object
+                x-kubernetes-validations:
+                - message: the VM SSH access target is immutable
+                  rule: self == oldSelf
+            required:
+            - target
+            type: object
+          status:
+            description: |-
+              VMSSHAccessStatus reflects what the platform has observed. Write access is
+              reserved for platform reconcilers.
+            properties:
+              additiveEnrollment:
+                description: |-
+                  VMSSHAdditiveEnrollment binds the launcher and login rehearsal to the
+                  approved operation for this existing VM. The manager writes it once.
+                properties:
+                  actorSubject:
+                    type: string
+                  hostKeyFingerprint:
+                    pattern: ^SHA256:[A-Za-z0-9+/]{43}$
+                    type: string
+                  operationID:
+                    type: string
+                  operationUID:
+                    type: string
+                required:
+                - actorSubject
+                - hostKeyFingerprint
+                - operationID
+                - operationUID
+                type: object
+              adoption:
+                description: |-
+                  VMSSHAdoptionStatus is the manager's durable record of work completed on the
+                  VM, including the instance that acknowledged removal of the guest key.
+                properties:
+                  guestCleanupVMIUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  guestReadback:
+                    description: |-
+                      VMSSHAdoptionReadback pins the approved guest file and one short-lived
+                      challenge. Its nonce is a public signing challenge, not a guest credential.
+                    properties:
+                      afterDigest:
+                        pattern: ^[0-9a-f]{64}$
+                        type: string
+                      beforeDigest:
+                        pattern: ^[0-9a-f]{64}$
+                        type: string
+                      issuedAt:
+                        format: date-time
+                        type: string
+                      nonce:
+                        pattern: ^[A-Za-z0-9_-]{43}$
+                        type: string
+                      source:
+                        maxLength: 4096
+                        minLength: 1
+                        type: string
+                      vmRevision:
+                        maxLength: 128
+                        minLength: 1
+                        type: string
+                    required:
+                    - afterDigest
+                    - beforeDigest
+                    - issuedAt
+                    - nonce
+                    - source
+                    - vmRevision
+                    type: object
+                    x-kubernetes-validations:
+                    - message: the reviewed guest file must change
+                      rule: self.beforeDigest != self.afterDigest
+                    - message: the reviewed guest file is immutable and the challenge
+                        cannot move backwards
+                      rule: self.source == oldSelf.source && self.beforeDigest ==
+                        oldSelf.beforeDigest && self.afterDigest == oldSelf.afterDigest
+                        && self.issuedAt >= oldSelf.issuedAt
+                  intent:
+                    description: |-
+                      VMSSHAdoptionIntent binds an existing VM's cutover to the exact preflight
+                      evidence and SSH injection list reviewed by the manager.
+                    properties:
+                      accessGeneration:
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      accessUID:
+                        maxLength: 128
+                        minLength: 1
+                        type: string
+                      actorSubject:
+                        pattern: ^[a-zA-Z0-9_-]{1,128}$
+                        type: string
+                      clientKeyFingerprint:
+                        pattern: ^SHA256:[A-Za-z0-9+/]{43}$
+                        type: string
+                      hostKeyFingerprint:
+                        pattern: ^SHA256:[A-Za-z0-9+/]{43}$
+                        type: string
+                      injectionAfterDigest:
+                        pattern: ^[0-9a-f]{64}$
+                        type: string
+                      injectionBeforeDigest:
+                        pattern: ^[0-9a-f]{64}$
+                        type: string
+                      observedAt:
+                        format: date-time
+                        type: string
+                      operationID:
+                        pattern: ^[a-zA-Z0-9_-]{1,128}$
+                        type: string
+                      projectKeyFingerprint:
+                        pattern: ^SHA256:[A-Za-z0-9+/]{43}$
+                        type: string
+                      projectKeyRevision:
+                        maxLength: 128
+                        minLength: 1
+                        type: string
+                      projectKeyUID:
+                        maxLength: 128
+                        minLength: 1
+                        type: string
+                      sourceVMIUID:
+                        maxLength: 128
+                        minLength: 1
+                        type: string
+                      vmConfigurationDigest:
+                        pattern: ^[0-9a-f]{64}$
+                        type: string
+                      vmRevision:
+                        maxLength: 128
+                        minLength: 1
+                        type: string
+                    required:
+                    - accessGeneration
+                    - accessUID
+                    - actorSubject
+                    - clientKeyFingerprint
+                    - hostKeyFingerprint
+                    - injectionAfterDigest
+                    - injectionBeforeDigest
+                    - observedAt
+                    - operationID
+                    - projectKeyFingerprint
+                    - projectKeyRevision
+                    - projectKeyUID
+                    - sourceVMIUID
+                    - vmConfigurationDigest
+                    - vmRevision
+                    type: object
+                    x-kubernetes-validations:
+                    - message: adoption intent is immutable
+                      rule: self == oldSelf
+                  phase:
+                    enum:
+                    - retirementPlanned
+                    - injectionRemoved
+                    - guestKeyRemoved
+                    - complete
+                    - recoveryRequired
+                    type: string
+                  phaseObservedAt:
+                    format: date-time
+                    type: string
+                required:
+                - intent
+                - phase
+                - phaseObservedAt
+                type: object
+                x-kubernetes-validations:
+                - message: adoption phase cannot move backwards
+                  rule: self.phase == oldSelf.phase || (oldSelf.phase == 'retirementPlanned'
+                    && self.phase == 'injectionRemoved') || (oldSelf.phase == 'injectionRemoved'
+                    && self.phase == 'guestKeyRemoved') || (oldSelf.phase == 'guestKeyRemoved'
+                    && self.phase == 'complete') || (oldSelf.phase != 'complete' &&
+                    self.phase == 'recoveryRequired')
+                - message: verified guest cleanup identity is immutable
+                  rule: '!has(oldSelf.guestCleanupVMIUID) || (has(self.guestCleanupVMIUID)
+                    && self.guestCleanupVMIUID == oldSelf.guestCleanupVMIUID)'
+                - message: guest key removal requires the verified instance UID
+                  rule: '!(self.phase in [''guestKeyRemoved'', ''complete'']) || has(self.guestCleanupVMIUID)'
+                - message: an adoption phase cannot predate its verified intent
+                  rule: self.phaseObservedAt >= self.intent.observedAt
+                - message: a guest readback can be issued after template injection
+                    has been removed
+                  rule: '!has(self.guestReadback) || self.phase != ''retirementPlanned'''
+                - message: the guest readback cannot be cleared or changed outside
+                    its pending phase
+                  rule: '!has(oldSelf.guestReadback) || (has(self.guestReadback) &&
+                    ((oldSelf.phase == ''injectionRemoved'' && self.phase == ''injectionRemoved'')
+                    || self.guestReadback == oldSelf.guestReadback))'
+                - message: recording guest cleanup requires the issued readback challenge
+                  rule: oldSelf.phase != 'injectionRemoved' || self.phase != 'guestKeyRemoved'
+                    || (has(oldSelf.guestReadback) && has(self.guestReadback) && self.guestReadback
+                    == oldSelf.guestReadback)
+              adoptionInspection:
+                description: |-
+                  AdoptionInspection records read-only work issued by the manager and
+                  verified against the enrolled instance by the guest service.
+                properties:
+                  challenge:
+                    description: |-
+                      VMSSHAdoptionInspectionChallenge is a short-lived manager authorization for
+                      a read-only inspection of one file on the source instance.
+                    properties:
+                      issuedAt:
+                        format: date-time
+                        type: string
+                      nonce:
+                        pattern: ^[A-Za-z0-9_-]{43}$
+                        type: string
+                      projectPublicKey:
+                        maxLength: 8192
+                        minLength: 1
+                        type: string
+                      source:
+                        maxLength: 4096
+                        minLength: 1
+                        type: string
+                      vmRevision:
+                        maxLength: 128
+                        minLength: 1
+                        type: string
+                    required:
+                    - issuedAt
+                    - nonce
+                    - projectPublicKey
+                    - source
+                    - vmRevision
+                    type: object
+                  receipt:
+                    description: |-
+                      VMSSHAdoptionInspectionReceipt is the enrolled guest's signed response to
+                      one inspection challenge. The backend records the access revision it verified.
+                    properties:
+                      accessRevision:
+                        maxLength: 128
+                        minLength: 1
+                        type: string
+                      afterDigest:
+                        pattern: ^[0-9a-f]{64}$
+                        type: string
+                      beforeDigest:
+                        pattern: ^[0-9a-f]{64}$
+                        type: string
+                      clientPublicKey:
+                        pattern: ^[A-Za-z0-9+/]{68}$
+                        type: string
+                      signature:
+                        pattern: ^[A-Za-z0-9+/]{86}==$
+                        type: string
+                    required:
+                    - accessRevision
+                    - afterDigest
+                    - beforeDigest
+                    - clientPublicKey
+                    - signature
+                    type: object
+                required:
+                - challenge
+                type: object
+                x-kubernetes-validations:
+                - message: the reviewed guest file must change
+                  rule: '!has(self.receipt) || self.receipt.beforeDigest != self.receipt.afterDigest'
+              bootstrapServiceAccount:
+                description: |-
+                  VMIUID identifies the running instance named by the challenge or claim.
+                  BootstrapServiceAccount is set by the provisioning authority for a
+                  qualified launcher. It cannot be changed by the public API.
+                type: string
+              bootstrapServiceAccountUID:
+                type: string
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              enrollment:
+                description: |-
+                  VMSSHEnrollment is the durable challenge or accepted guest identity for one
+                  running instance. Only a digest of the one-use challenge is stored.
+                properties:
+                  challengeDigest:
+                    pattern: ^[0-9a-f]{64}$
+                    type: string
+                  challengeExpiresAt:
+                    format: date-time
+                    type: string
+                  clientKeyFingerprint:
+                    pattern: ^SHA256:[A-Za-z0-9+/]{43}$
+                    type: string
+                  expectedHostKeyFingerprint:
+                    pattern: ^SHA256:[A-Za-z0-9+/]{43}$
+                    type: string
+                  hostKeyFingerprint:
+                    type: string
+                  hostPublicKey:
+                    maxLength: 8192
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: record either a pending challenge or paired guest fingerprints
+                  rule: has(self.challengeDigest) == has(self.challengeExpiresAt)
+                    && has(self.hostKeyFingerprint) == has(self.clientKeyFingerprint)
+                    && has(self.challengeDigest) != has(self.hostKeyFingerprint)
+              guestAgent:
+                description: |-
+                  GuestAgent is the guest agent the VM reports. Nothing writes it before
+                  guest updates are switched on.
+                properties:
+                  family:
+                    description: |-
+                      Family identifies the native release target for operator inventory.
+                      Guest reports are never authorization for a bootstrap operation.
+                    maxLength: 64
+                    pattern: ^[a-z0-9][a-z0-9.-]{0,63}$
+                    type: string
+                  firstReportedAt:
+                    description: FirstReportedAt is when the platform first recorded
+                      this guest.
+                    format: date-time
+                    type: string
+                  kind:
+                    description: Kind is the installed package kind.
+                    enum:
+                    - deb
+                    - rpm
+                    - rpm-el9
+                    - rpm-leap16
+                    type: string
+                  observedGeneration:
+                    description: |-
+                      ObservedGeneration and ObservedVMIUID bind a policy acknowledgement
+                      to this access specification and running guest before bootstrap.
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  observedVMIUID:
+                    maxLength: 128
+                    type: string
+                  packageSHA256:
+                    description: PackageSHA256 is the digest of the installed package
+                      file, when known.
+                    pattern: ^[0-9a-f]{64}$
+                    type: string
+                  packageVersion:
+                    description: |-
+                      PackageVersion is the installed package's version (Debian version, or
+                      RPM VERSION-RELEASE).
+                    maxLength: 96
+                    type: string
+                  selfUpdate:
+                    description: |-
+                      SelfUpdate is a guest-reported capability, never an authorization.
+                      A guest that only reports its version must not reserve an update slot.
+                    type: boolean
+                  update:
+                    description: Update is the state of the current guest agent update,
+                      if any.
+                    properties:
+                      attemptID:
+                        description: |-
+                          AttemptID correlates repeated guest results with a single persisted
+                          offer. A retry of the same package gets a new identifier.
+                        pattern: ^[0-9a-f]{32}$
+                        type: string
+                      attemptedAt:
+                        description: |-
+                          AttemptedAt is set by the platform at offer commit. It stays
+                          unchanged through installation until the attempt ends.
+                        format: date-time
+                        type: string
+                      class:
+                        description: |-
+                          Class names the reason for a failed or deferred update. Transient
+                          classes (busy, download, unanswered, deferred) are retried; terminal
+                          classes are retried only for another target or after an administrator
+                          approves that exact failed attempt in the rollout policy (RetryOf).
+                        enum:
+                        - busy
+                        - download
+                        - unanswered
+                        - deferred
+                        - verify
+                        - install-refused
+                        - needs-dependency
+                        - rolledBack
+                        - rollbackUnavailable
+                        - no-bootstrap
+                        type: string
+                      detail:
+                        description: Detail is the guest's short explanation.
+                        maxLength: 256
+                        type: string
+                      downgrade:
+                        description: Downgrade records that a digest pin requested
+                          an older package.
+                        type: boolean
+                      failedDigest:
+                        description: FailedDigest is the package a terminal failure
+                          happened with.
+                        pattern: ^[0-9a-f]{64}$
+                        type: string
+                      heldSince:
+                        description: |-
+                          HeldSince is when a tenant hold first deferred a pending update. A hold
+                          defers a routine update for at most 30 days.
+                        format: date-time
+                        type: string
+                      phase:
+                        description: Phase is where the update stands.
+                        enum:
+                        - due
+                        - offered
+                        - deferred
+                        - held
+                        - installing
+                        - succeeded
+                        - failed
+                        type: string
+                      retryCount:
+                        description: |-
+                          RetryCount is the backoff step for transient failures and reinstalls
+                          after a restore. Success retains the step for the same digest. The
+                          sixth step reaches the six-hour ceiling.
+                        format: int32
+                        maximum: 6
+                        minimum: 0
+                        type: integer
+                      retryOf:
+                        description: |-
+                          RetryOf names the terminal attempt cleared by the administrator.
+                          A lost offer must carry this identity again on the next retry.
+                        pattern: ^[0-9a-f]{32}$
+                        type: string
+                      runsAfter:
+                        description: RunsAfter is the earliest time the platform offers
+                          this update.
+                        format: date-time
+                        type: string
+                      security:
+                        description: |-
+                          Security is set when the installed version is below the target
+                          family's security floor; the update then overrides a hold after a
+                          24-hour notice.
+                        type: boolean
+                      securityNoticeAt:
+                        description: |-
+                          SecurityNoticeAt is when the platform issued the first security
+                          notice for an outstanding security update, including replacement fixes.
+                        format: date-time
+                        type: string
+                      sessionDeferredAt:
+                        description: |-
+                          SessionDeferredAt is the first managed session reported for this
+                          outstanding update. Repeat polls and replacement packages cannot
+                          extend the limit of one day or one hour for a security update.
+                        format: date-time
+                        type: string
+                      target:
+                        description: Target is the SHA-256 of the package the guest
+                          should run.
+                        pattern: ^[0-9a-f]{64}$
+                        type: string
+                      targetKind:
+                        description: TargetKind ties late inventory reports to the
+                          original package format.
+                        enum:
+                        - deb
+                        - rpm
+                        - rpm-el9
+                        - rpm-leap16
+                        type: string
+                      targetSizeBytes:
+                        description: |-
+                          TargetSizeBytes records the package size in bytes at offer commit
+                          so later deliveries use the same size.
+                        format: int64
+                        maximum: 67108864
+                        minimum: 1
+                        type: integer
+                      targetVersion:
+                        description: TargetVersion is the version of the target package.
+                        maxLength: 96
+                        type: string
+                    type: object
+                  version:
+                    description: |-
+                      Version is the version the agent binary reports. It is empty for a
+                      guest that fetches state without reporting one (unreported).
+                    maxLength: 96
+                    type: string
+                type: object
+              guestAgentHop:
+                description: |-
+                  GuestAgentHop is the qemu-guest-agent installation of a self-updating
+                  guest agent, for guests that predate self-update.
+                properties:
+                  attemptedAt:
+                    description: AttemptedAt is when the manager last started the
+                      hop.
+                    format: date-time
+                    type: string
+                  class:
+                    description: Class names the reason for a failed hop.
+                    maxLength: 64
+                    pattern: ^[a-z][a-zA-Z-]*$
+                    type: string
+                  detail:
+                    description: Detail is a short explanation.
+                    maxLength: 256
+                    type: string
+                  phase:
+                    description: Phase is where the hop stands. cleared ends a previous
+                      result.
+                    enum:
+                    - pending
+                    - running
+                    - succeeded
+                    - failed
+                    - qgaUnavailable
+                    - cleared
+                    type: string
+                  schedule:
+                    description: |-
+                      Schedule records the same digest, hold, retry and attempt fences as
+                      self-update. Only the manager owns this separate journal.
+                    properties:
+                      attemptID:
+                        description: |-
+                          AttemptID correlates repeated guest results with a single persisted
+                          offer. A retry of the same package gets a new identifier.
+                        pattern: ^[0-9a-f]{32}$
+                        type: string
+                      attemptedAt:
+                        description: |-
+                          AttemptedAt is set by the platform at offer commit. It stays
+                          unchanged through installation until the attempt ends.
+                        format: date-time
+                        type: string
+                      class:
+                        description: |-
+                          Class names the reason for a failed or deferred update. Transient
+                          classes (busy, download, unanswered, deferred) are retried; terminal
+                          classes are retried only for another target or after an administrator
+                          approves that exact failed attempt in the rollout policy (RetryOf).
+                        enum:
+                        - busy
+                        - download
+                        - unanswered
+                        - deferred
+                        - verify
+                        - install-refused
+                        - needs-dependency
+                        - rolledBack
+                        - rollbackUnavailable
+                        - no-bootstrap
+                        type: string
+                      detail:
+                        description: Detail is the guest's short explanation.
+                        maxLength: 256
+                        type: string
+                      downgrade:
+                        description: Downgrade records that a digest pin requested
+                          an older package.
+                        type: boolean
+                      failedDigest:
+                        description: FailedDigest is the package a terminal failure
+                          happened with.
+                        pattern: ^[0-9a-f]{64}$
+                        type: string
+                      heldSince:
+                        description: |-
+                          HeldSince is when a tenant hold first deferred a pending update. A hold
+                          defers a routine update for at most 30 days.
+                        format: date-time
+                        type: string
+                      phase:
+                        description: Phase is where the update stands.
+                        enum:
+                        - due
+                        - offered
+                        - deferred
+                        - held
+                        - installing
+                        - succeeded
+                        - failed
+                        type: string
+                      retryCount:
+                        description: |-
+                          RetryCount is the backoff step for transient failures and reinstalls
+                          after a restore. Success retains the step for the same digest. The
+                          sixth step reaches the six-hour ceiling.
+                        format: int32
+                        maximum: 6
+                        minimum: 0
+                        type: integer
+                      retryOf:
+                        description: |-
+                          RetryOf names the terminal attempt cleared by the administrator.
+                          A lost offer must carry this identity again on the next retry.
+                        pattern: ^[0-9a-f]{32}$
+                        type: string
+                      runsAfter:
+                        description: RunsAfter is the earliest time the platform offers
+                          this update.
+                        format: date-time
+                        type: string
+                      security:
+                        description: |-
+                          Security is set when the installed version is below the target
+                          family's security floor; the update then overrides a hold after a
+                          24-hour notice.
+                        type: boolean
+                      securityNoticeAt:
+                        description: |-
+                          SecurityNoticeAt is when the platform issued the first security
+                          notice for an outstanding security update, including replacement fixes.
+                        format: date-time
+                        type: string
+                      sessionDeferredAt:
+                        description: |-
+                          SessionDeferredAt is the first managed session reported for this
+                          outstanding update. Repeat polls and replacement packages cannot
+                          extend the limit of one day or one hour for a security update.
+                        format: date-time
+                        type: string
+                      target:
+                        description: Target is the SHA-256 of the package the guest
+                          should run.
+                        pattern: ^[0-9a-f]{64}$
+                        type: string
+                      targetKind:
+                        description: TargetKind ties late inventory reports to the
+                          original package format.
+                        enum:
+                        - deb
+                        - rpm
+                        - rpm-el9
+                        - rpm-leap16
+                        type: string
+                      targetSizeBytes:
+                        description: |-
+                          TargetSizeBytes records the package size in bytes at offer commit
+                          so later deliveries use the same size.
+                        format: int64
+                        maximum: 67108864
+                        minimum: 1
+                        type: integer
+                      targetVersion:
+                        description: TargetVersion is the version of the target package.
+                        maxLength: 96
+                        type: string
+                    type: object
+                  vmiUID:
+                    description: VMIUID identifies the instance where the attempt
+                      started.
+                    maxLength: 128
+                    type: string
+                type: object
+              mode:
+                description: Mode records the result of guest qualification and legacy
+                  key cutover.
+                enum:
+                - legacy
+                - managed
+                - enrolling
+                - migration-pending
+                - recovery-required
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              terminatedSessions:
+                items:
+                  type: string
+                maxItems: 256
+                type: array
+                x-kubernetes-list-type: set
+              vmiUID:
+                type: string
+            type: object
+            x-kubernetes-validations:
+            - message: the approved additive enrollment is immutable
+              rule: '!has(oldSelf.additiveEnrollment) || (has(self.additiveEnrollment)
+                && self.additiveEnrollment == oldSelf.additiveEnrollment)'
+            - message: the adoption journal cannot be cleared
+              rule: '!has(oldSelf.adoption) || has(self.adoption)'
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: the access record name must be the VM UID
+          rule: self.metadata.name == self.spec.target.vmUID
+        - message: the first guest readback can be issued only while guest cleanup
+            is pending
+          rule: '!(has(self.status) && has(self.status.adoption) && has(self.status.adoption.guestReadback))
+            || (has(oldSelf.status) && has(oldSelf.status.adoption) && has(oldSelf.status.adoption.guestReadback))
+            || self.status.adoption.phase == ''injectionRemoved'''
+    served: true
+    storage: true
+    subresources:
+      status: {}

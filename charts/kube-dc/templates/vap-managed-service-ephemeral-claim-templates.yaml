@@ -1,0 +1,127 @@
+{{- /*
+Claim templates a tenant writes may not carry the platform's marker labels.
+
+The controller manager creates a PersistentVolumeClaim for every generic
+ephemeral volume of a pod (volumes[].ephemeral.volumeClaimTemplate) and a
+ResourceClaim for every claim a pod takes from a ResourceClaimTemplate, and
+copies the template's labels onto it. The claim is then created by a platform
+identity with whatever labels the tenant wrote: services.kube-dc.com/managed-by
+and instance-uid on it would read as the platform's ownership, and
+managed-service-reserved-names admits a controller-created claim under a
+reserved name on exactly those labels.
+
+This is the second of two independent layers. The first is the manager's
+mutating webhook (mark-managed-children*, failurePolicy Fail): it strips the
+reserved labels from a controller-created claim that has no marked owner, so a
+forged template does not reach the claim while that webhook runs. This policy
+refuses the template itself and does not depend on the webhook.
+
+A StatefulSet's volumeClaimTemplates and the pod template's own labels are
+already refused by protect-managed-service-pod-templates-in-projects. This
+policy adds the two templates that one does not read, on a Pod and on every
+kind that holds a pod template, and is separate from it on purpose: that
+policy is failurePolicy Fail, this one is Ignore, so a mistake here cannot
+stop a workload.
+
+Tenant identities only, by the same matchConditions as that policy. CREATE and
+UPDATE; an object that already carries such a label is refused on its next
+tenant update until the label is removed. That includes an identity inside the
+Project that is not exempt and updates a workload the platform marked: no
+family uses ephemeral claim templates today, so nothing meets it. The object
+is read as dyn: the kinds keep their pod spec under different paths, and one
+expression serves them all.
+
+Cost. failurePolicy Ignore admits what an expression cannot finish, so no
+expression may grow with what a tenant sends. An object with more than 512
+volumes, or a claim template with more than 64 labels, is refused without
+being read further: no real workload has either. Below those bounds the work
+is at most 512 templates times 64 label keys, each looked up in a map, so it
+does not grow with the number of marker keys either (a registered family adds
+its selector keys to that list).
+*/ -}}
+{{- $p := .Values.projectPolicies.protectManagedServices }}
+{{- if $p.enabled }}
+{{- /* The marker keys, from the one helper every policy uses, as a CEL map. */ -}}
+{{- $keys := include "kube-dc.reservedLabelKeysCEL" . | trimAll "\"" | replace "'" "\"" | fromJsonArray }}
+{{- if or (not $keys) (not (kindIs "string" (first $keys))) }}
+{{- fail "vap-managed-service-ephemeral-claim-templates: kube-dc.reservedLabelKeysCEL did not render a list of label keys" }}
+{{- end }}
+{{- $entries := list }}
+{{- range $keys }}
+{{- $entries = append $entries (printf "'%s': true" .) }}
+{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-managed-service-ephemeral-claim-templates-in-projects
+spec:
+  failurePolicy: Ignore
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: kube-dc.com/project, operator: Exists}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "replicationcontrollers", "podtemplates"]
+        scope: Namespaced
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+        scope: Namespaced
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs", "cronjobs"]
+        scope: Namespaced
+      - apiGroups: ["resource.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["resourceclaimtemplates"]
+        scope: Namespaced
+  matchConditions:
+    {{- include "kube-dc.managedServicesPolicy.matchConditions" (dict "namespaces" (include "kube-dc.managedServices.exemptNamespaces" $ | fromJsonArray) "controlPlane" true "nodes" true) | nindent 4 }}
+  variables:
+    - name: markers
+      expression: "{ {{- join ", " $entries -}} }"
+    - name: root
+      expression: "dyn(object)"
+    # A Pod keeps its volumes under spec, the workload kinds under
+    # spec.template.spec, a CronJob under spec.jobTemplate.spec.template.spec,
+    # a PodTemplate under template.spec. A path a kind does not have reads [].
+    # Joining lists and reading a size cost the same for any length.
+    - name: volumes
+      expression: |-
+        variables.root.?spec.?volumes.orValue([]) +
+        variables.root.?spec.?template.?spec.?volumes.orValue([]) +
+        variables.root.?spec.?jobTemplate.?spec.?template.?spec.?volumes.orValue([]) +
+        variables.root.?template.?spec.?volumes.orValue([])
+    # The label maps to judge: one for each ephemeral volume's claim template,
+    # and the claim metadata of a ResourceClaimTemplate. Nothing is read from
+    # an object over the volume bound.
+    - name: claimLabels
+      expression: |-
+        (variables.volumes.size() > 512 ? [] :
+          variables.volumes.filter(v, v.?ephemeral.?volumeClaimTemplate.hasValue()).map(v, v.ephemeral.volumeClaimTemplate.?metadata.?labels.orValue({}))) +
+        (request.kind.group == 'resource.k8s.io' ? [variables.root.?spec.?metadata.?labels.orValue({})] : [])
+  validations:
+    - expression: "variables.volumes.size() <= 512"
+      message: an object with more than 512 volumes is not read by this policy and is refused
+      reason: Forbidden
+    - expression: "!variables.claimLabels.exists(l, l.size() > 64)"
+      message: a claim template with more than 64 labels is not read by this policy and is refused
+      reason: Forbidden
+    - expression: "!variables.claimLabels.exists(l, l.size() <= 64 && l.exists(k, k in variables.markers))"
+      message: a claim template (the volumeClaimTemplate of an ephemeral volume, the claim metadata of a ResourceClaimTemplate) may not carry the platform's marker labels
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-managed-service-ephemeral-claim-templates-in-projects
+spec:
+  policyName: protect-managed-service-ephemeral-claim-templates-in-projects
+  validationActions: ["Deny"]
+{{- end }}

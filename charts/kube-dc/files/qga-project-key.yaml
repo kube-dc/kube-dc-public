@@ -1,0 +1,11 @@
+# Shared by the image baker and the catalog's first-boot agent installer.
+# QGA resolves the home from passwd and atomically replaces authorized_keys.
+# Both mount endpoints are in root-owned /home. Only QGA sees the bind.
+/etc/systemd/system/qemu-guest-agent.service.d/20-kube-dc-project-key.conf: |
+  [Service]
+  BindPaths=/home/kdc-project-@USER@:/home/@USER@
+  ExecStartPre=/usr/bin/test /home/@USER@ -ef /home/kdc-project-@USER@
+/etc/ssh/sshd_config.d/10-kube-dc-project-key.conf: |
+  Match User @USER@
+      AuthorizedKeysFile .ssh/authorized_keys .ssh/authorized_keys2 /home/kdc-project-@USER@/.ssh/authorized_keys
+  Match all

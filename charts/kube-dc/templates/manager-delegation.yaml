@@ -1,0 +1,122 @@
+{{- if ne .Values.manager.rbac.mode "legacy" }}
+{{- $name := printf "%s-project-delegation" (include "kube-dc.manager.fullname" .) }}
+{{- $sa := include "kube-dc.manager.serviceAccountName" . }}
+{{- $account := printf "system:serviceaccount:%s:%s" .Release.Namespace $sa }}
+{{- $templates := include (print $.Template.BasePath "/default-project-admin-role.yaml") . }}
+{{- $seen := dict }}
+{{- $rules := dict }}
+{{- range $doc := regexSplit "(?m)^---[[:blank:]]*$" $templates -1 }}
+{{- $o := fromYaml $doc }}
+{{- if $o }}
+{{- if or (ne $o.kind "Role") (not (has $o.metadata.name (list "default-project-admin-role" "default-project-developer-role" "default-project-manager-role" "default-project-user-role"))) }}
+{{- fail "unexpected project delegation template" }}
+{{- end }}
+{{- $_ := set $seen $o.metadata.name true }}
+{{- range $rule := $o.rules }}
+{{- if or $rule.nonResourceURLs (and (has "rbac.authorization.k8s.io" $rule.apiGroups) (has "*" $rule.verbs)) (has "bind" $rule.verbs) (has "escalate" $rule.verbs) (has "impersonate" $rule.verbs) (and (has "*" $rule.resources) (ne (toJson $rule.apiGroups) "[\"cdi.kubevirt.io\"]")) (has "*" $rule.apiGroups) }}
+{{- fail "privileged rule in project delegation template" }}
+{{- end }}
+{{- $_ := set $rules (toJson $rule) true }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if ne (len $seen) 4 }}{{ fail "incomplete project delegation" }}{{ end }}
+# This role is never bound cluster-wide. Kubernetes checks the manager's
+# effective local permissions again when it writes a project Role or binding.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+rules:
+  # Extra rights checked when the manager delegates the application and
+  # ARC controller roles. Keep these out of the cluster-wide grant.
+{{- if .Values.apps.enabled }}
+  - apiGroups: ["apps"]
+    resources: ["replicasets/scale"]
+    verbs: ["update"]
+{{- end }}
+  - apiGroups: [""]
+    resources: ["pods/status"]
+    verbs: ["get"]
+  - apiGroups: ["actions.github.com"]
+    resources: ["ephemeralrunnersets", "ephemeralrunnersets/status"]
+    verbs: ["get", "patch", "update"]
+{{- range $rule := keys $rules | sortAlpha }}
+  - {{ $rule }}
+{{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["rolebindings"]
+  matchConditions:
+    - name: delegation
+      expression: "object.roleRef.kind == 'ClusterRole' && object.roleRef.name == '{{ $name }}'"
+  validations:
+    - expression: |-
+        request.userInfo.username == '{{ $account }}' &&
+        object.metadata.name == '{{ $name }}' &&
+        namespaceObject.metadata.?labels.orValue({})[?'kube-dc.com/project'].orValue('absent') == '' &&
+        namespaceObject.metadata.?annotations.orValue({})[?'kube-dc.com/created-for-project-uid'].orValue('') != '' &&
+        namespaceObject.metadata.annotations['kube-dc.com/created-for-project-uid'] ==
+          object.metadata.?annotations.orValue({})[?'kube-dc.com/project-uid'].orValue('') &&
+        object.subjects.size() == 1 && object.subjects[0].kind == 'ServiceAccount' &&
+        object.subjects[0].namespace == '{{ .Release.Namespace }}' &&
+        object.subjects[0].name == '{{ $sa }}'
+      message: "Project delegation requires the current project and its installation's manager."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+spec:
+  policyName: {{ $name }}
+  validationActions: {{ if eq $.Values.manager.rbac.mode "scoped" }}[Deny, Audit]{{ else }}[Warn, Audit]{{ end }}
+{{- range $case := list "identity" "credentials" }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-{{ $case }}
+spec:
+  failurePolicy: Fail
+  matchConditions:
+    - name: manager
+      expression: "request.userInfo.username in ['{{ $account }}', 'owner-guard-probe@kube-dc.internal']"
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+{{- if eq $case "identity" }}
+        resources: ["namespaces"]
+        operations: ["UPDATE"]
+  validations:
+    - expression: |-
+        oldObject.metadata.?annotations.orValue({})[?'kube-dc.com/created-for-project-uid'].orValue('') ==
+          object.metadata.?annotations.orValue({})[?'kube-dc.com/created-for-project-uid'].orValue('')
+      message: "Only an operator may repair an existing project namespace identity."
+{{- else }}
+        resources: ["secrets"]
+        operations: ["CREATE", "UPDATE"]
+  validations:
+    - expression: "!(object.?type.orValue('') in ['kubernetes.io/service-account-token','bootstrap.kubernetes.io/token'])"
+      message: "The manager may not provision persistent API credentials."
+{{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-{{ $case }}
+spec:
+  policyName: {{ $name }}-{{ $case }}
+  validationActions: {{ if eq $.Values.manager.rbac.mode "scoped" }}[Deny, Audit]{{ else }}[Warn, Audit]{{ end }}
+{{- end }}
+{{- end }}

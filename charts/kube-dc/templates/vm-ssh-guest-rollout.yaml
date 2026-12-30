@@ -1,0 +1,35 @@
+{{- if and (include "kube-dc.vmSSH.enabled" .) (has (include "kube-dc.vmSSH.guestUpdateMode" .) (list "canary" "on")) }}
+# Keep a pause across chart changes. Only the Admin request writes data.scope.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vm-ssh-guest-rollout
+  namespace: vm-ssh-image-candidates
+  annotations:
+    helm.sh/resource-policy: keep
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-vm-ssh-guest-rollout
+  namespace: vm-ssh-image-candidates
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["vm-ssh-guest-rollout"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-vm-ssh-guest-rollout
+  namespace: vm-ssh-image-candidates
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kube-dc.backend.fullname" . }}-vm-ssh-guest-rollout
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kube-dc.backend.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

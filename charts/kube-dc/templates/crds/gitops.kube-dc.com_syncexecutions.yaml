@@ -1,0 +1,156 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: syncexecutions.gitops.kube-dc.com
+spec:
+  group: gitops.kube-dc.com
+  names:
+    kind: SyncExecution
+    listKind: SyncExecutionList
+    plural: syncexecutions
+    singular: syncexecution
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              applyUID:
+                type: string
+              approval:
+                type: string
+              binding:
+                description: Binding pins every identity across name reuse.
+                properties:
+                  namespace:
+                    type: string
+                  namespaceUID:
+                    type: string
+                  organizationUID:
+                    type: string
+                  projectUID:
+                    type: string
+                  sync:
+                    type: string
+                  syncUID:
+                    type: string
+                required:
+                - namespace
+                - namespaceUID
+                - organizationUID
+                - projectUID
+                - sync
+                - syncUID
+                type: object
+              digest:
+                type: string
+              epoch:
+                format: int64
+                type: integer
+              expires:
+                format: date-time
+                type: string
+              grantGeneration:
+                format: int64
+                type: integer
+              grantUID:
+                type: string
+              objects:
+                items:
+                  properties:
+                    apiVersion:
+                      type: string
+                    hash:
+                      description: Hash covers desired input, never a copy of the
+                        object.
+                      type: string
+                    kind:
+                      type: string
+                    name:
+                      type: string
+                    state:
+                      type: string
+                    uid:
+                      type: string
+                  required:
+                  - apiVersion
+                  - kind
+                  - name
+                  type: object
+                maxItems: 200
+                type: array
+              pending:
+                description: Pending is promoted atomically with the live permit after
+                  every dry-run.
+                items:
+                  properties:
+                    apiVersion:
+                      type: string
+                    hash:
+                      description: Hash covers desired input, never a copy of the
+                        object.
+                      type: string
+                    kind:
+                      type: string
+                    name:
+                      type: string
+                    state:
+                      type: string
+                    uid:
+                      type: string
+                  required:
+                  - apiVersion
+                  - kind
+                  - name
+                  type: object
+                maxItems: 200
+                type: array
+              permit:
+                type: string
+              revision:
+                type: string
+              sourceUID:
+                type: string
+              syncGeneration:
+                format: int64
+                type: integer
+              tree:
+                type: string
+              writer:
+                type: string
+            required:
+            - binding
+            - epoch
+            - grantGeneration
+            - grantUID
+            - permit
+            - syncGeneration
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

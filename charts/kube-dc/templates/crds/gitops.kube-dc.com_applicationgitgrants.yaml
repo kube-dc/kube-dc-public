@@ -1,0 +1,189 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: applicationgitgrants.gitops.kube-dc.com
+spec:
+  group: gitops.kube-dc.com
+  names:
+    kind: ApplicationGitGrant
+    listKind: ApplicationGitGrantList
+    plural: applicationgitgrants
+    singular: applicationgitgrant
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          ApplicationGitGrant is a private record in the GitOps control namespace,
+          written only by the coordinator.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              ApplicationGitGrantSpec records that an Application may read one Git
+              repository with a credential the GitOps coordinator holds in OpenBao. It is
+              a separate kind from GitGrant so Application sources never count against
+              Project GitOps budgets or change a GitGrant's binding hash
+              (docs/internal/gitlab-plain-git.md).
+            properties:
+              binding:
+                description: |-
+                  Binding pins the Organization, Project and namespace. Sync and SyncUID
+                  name the Application and its UID.
+                properties:
+                  namespace:
+                    type: string
+                  namespaceUID:
+                    type: string
+                  organizationUID:
+                    type: string
+                  projectUID:
+                    type: string
+                  sync:
+                    type: string
+                  syncUID:
+                    type: string
+                required:
+                - namespace
+                - namespaceUID
+                - organizationUID
+                - projectUID
+                - sync
+                - syncUID
+                type: object
+              credentialID:
+                description: CredentialID identifies a secret generation, never a
+                  token or a user-supplied path.
+                pattern: ^[A-Za-z0-9_-]{43}$
+                type: string
+              expiresAt:
+                description: |-
+                  ExpiresAt is when a GitLab deploy token stops working. Nothing can
+                  renew it without a new sign-in, so the user reconnects before then.
+                format: date-time
+                type: string
+              kind:
+                description: |-
+                  Kind is how the credential was supplied: a deploy key the coordinator
+                  generated, a token the user pasted, anonymous HTTPS, or a GitLab
+                  project deploy token the coordinator created after a one-time OAuth
+                  sign-in (the OAuth token is revoked, never stored).
+                enum:
+                - deploy-key
+                - token
+                - anonymous
+                - gitlab
+                type: string
+              organization:
+                description: Organization selects the verified OpenBao namespace.
+                maxLength: 63
+                type: string
+              pending:
+                description: |-
+                  Pending marks a generated deploy key that is stored but not yet
+                  verified: the user still has to add it to the repository. A pending
+                  grant is never used for builds and expires after a day.
+                type: boolean
+              publicKey:
+                description: |-
+                  PublicKey is the OpenSSH public half of a generated deploy key, shown
+                  to the user to add as a read-only key. Empty for HTTPS credentials.
+                maxLength: 1024
+                type: string
+              revoked:
+                description: |-
+                  Revoked grants are never used. A revoked grant that is not pending is
+                  being removed, together with its credential.
+                type: boolean
+              source:
+                description: |-
+                  Source is the repository and branch. Method is https or ssh; Path is
+                  always "root" (the build context is the Application's own setting).
+                properties:
+                  branch:
+                    maxLength: 200
+                    pattern: ^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: use an exact branch name
+                      rule: '!self.startsWith(''refs/'') && !self.contains(''..'')
+                        && !self.endsWith(''.'') && !self.endsWith(''.lock'') && !self.contains(''.lock/'')
+                        && !self.matches(''^[0-9a-fA-F]{40}$'')'
+                  method:
+                    description: Method selects GitLab OAuth, HTTPS credentials or
+                      an SSH deploy key.
+                    enum:
+                    - gitlab
+                    - https
+                    - ssh
+                    type: string
+                  path:
+                    maxLength: 200
+                    pattern: ^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$
+                    type: string
+                  repository:
+                    description: Repository is the host-relative repository path without
+                      a .git suffix.
+                    maxLength: 255
+                    pattern: ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$
+                    type: string
+                  server:
+                    description: Server is the approved DNS hostname, without scheme,
+                      user, path or port.
+                    maxLength: 253
+                    pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                    type: string
+                required:
+                - branch
+                - path
+                - repository
+                type: object
+                x-kubernetes-validations:
+                - message: specify both server and method or neither
+                  rule: has(self.server) == has(self.method)
+                - message: use owner/repository for the GitHub App
+                  rule: has(self.method) || self.repository.matches('^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}$')
+              statuses:
+                description: |-
+                  Statuses marks that a commit status token is stored with the
+                  credential (never the token itself): builds are reported to GitLab.
+                type: boolean
+              webhook:
+                description: |-
+                  Webhook marks that a push webhook secret is stored with the credential
+                  (never the secret itself). A new connection starts without one.
+                type: boolean
+            required:
+            - binding
+            - credentialID
+            - kind
+            - organization
+            - revoked
+            - source
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

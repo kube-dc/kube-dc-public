@@ -1,0 +1,48 @@
+{{- if .Values.apps.enabled }}
+# Who may say that a webhook delivery asked an Application to resolve
+# (annotation apps.kube-dc.com/resolve-delivery, docs/prd/application-operations.md,
+# AO2): only the manager, which receives GitHub's deliveries. The app
+# controller counts such a resolve as trigger="webhook", and the alert
+# KubeDcAppWebhooksMissed relies on that count, so a tenant must not be able
+# to forge it. Anyone may remove it (the resolve then counts as "request").
+# It matches only a write that sets or changes that annotation; every other
+# Application write is not looked at.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: kube-dc-app-resolve-delivery
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps.kube-dc.com"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["applications"]
+  matchConditions:
+    - name: sets-the-delivery
+      expression: |-
+        'apps.kube-dc.com/resolve-delivery' in object.metadata.?annotations.orValue({}) &&
+        (oldObject == null ||
+         !('apps.kube-dc.com/resolve-delivery' in oldObject.metadata.?annotations.orValue({})) ||
+         oldObject.metadata.annotations['apps.kube-dc.com/resolve-delivery'] != object.metadata.annotations['apps.kube-dc.com/resolve-delivery'])
+  validations:
+    - expression: |-
+        request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ include "kube-dc.manager.serviceAccountName" . }}'
+        {{- if include "kube-dc.apps.gitWebhook" . }}
+        || request.userInfo.username == 'system:serviceaccount:{{ include "kube-dc.apps.namespace" . }}:{{ include "kube-dc.apps.serviceAccountName" . }}'
+        {{- end }}
+      {{- if include "kube-dc.apps.gitWebhook" . }}
+      message: Only the Kube-DC manager (and the apps controller's Git webhook receiver) sets apps.kube-dc.com/resolve-delivery (the webhook delivery that asked for a resolve).
+      {{- else }}
+      message: Only the Kube-DC manager sets apps.kube-dc.com/resolve-delivery (the webhook delivery that asked for a resolve).
+      {{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: kube-dc-app-resolve-delivery
+spec:
+  policyName: kube-dc-app-resolve-delivery
+  validationActions: [Deny]
+{{- end }}

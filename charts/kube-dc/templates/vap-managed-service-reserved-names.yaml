@@ -1,0 +1,255 @@
+{{- /*
+Reserved names of managed service instances (kube-dc-services reads this policy
+by name and by the label services.kube-dc.com/reserved-names-contract).
+
+Some service families name every object of an instance after a root derived
+from the ManagedService UID. In a Project namespace only the platform may
+CREATE a namespaced object whose name contains such a root, whatever the
+resource. A tenant then has nothing under those names when the services runner
+makes its first apply, so the runner needs no ownership wait for these families.
+
+- The patterns are unanchored regular expressions from
+  projectPolicies.protectManagedServices.reservedNames.patterns. A name is in
+  scope when it contains a match of any of them. Each is rendered as a CEL raw
+  string (r'...'), where a backslash is literal and only a single quote or a
+  line break could end the literal: the render fails on those, on a pattern
+  that is not a valid regular expression, on one that matches the empty
+  string (it would put every name in scope), and on one that matches an
+  ordinary name (default, web-0, kube-root-ca.crt, app).
+- A name longer than 253 characters is in scope without being read. Matching
+  costs in proportion to the name's length, RBAC names have no length limit,
+  and failurePolicy Ignore admits what cannot be evaluated: a name of a
+  million characters that ends in a root would otherwise pass by cost. Every
+  kind the families use limits its names to 253 characters. The length test
+  stands before the patterns in the one matchCondition, so the patterns are
+  never run on such a name.
+- CREATE only, no subresources, no Events. The name of a generated object
+  (metadata.generateName) is judged as generated.
+- Who may create: a platform identity (kube-dc.managedReferences.
+  platformIdentityCEL), and the ServiceAccounts of reservedNames.
+  operatorNamespaces. The operators are named here as well, so that an
+  installation whose values do not list or register an operator's namespace
+  does not have that operator refused. Operators stay exempt by identity: their
+  children do not reliably carry the ownership labels when they are created.
+- For some kinds the identity is not enough, because a platform component
+  creates the object under a NAME a tenant can choose. Such an object must
+  carry the ownership labels (services.kube-dc.com/managed-by=kube-dc-services
+  and a non-empty services.kube-dc.com/instance-uid):
+    - A Secret, from every platform identity except the operators and the
+      cluster-admin groups (system:masters, platform:admin). The manager names
+      a Secret after DatabaseCredentialPolicy.spec.sync.targetSecretName and
+      ServiceDatabaseRole.spec.targetSecretName, db-manager after
+      KdcDatabase.spec.backup.encryption.wrappedDEKSecretName, the services
+      runner after ServiceBinding.spec.delivery.secretName, cert-manager after
+      a Certificate's spec.secretName or an Issuer's private key reference.
+      Every Secret a family owns carries the labels. A copy written without
+      them is refused here (the manager's are written so). A component that
+      labels its copy is not stopped by this rule and has to be closed at its
+      source, as the runner's ServiceBinding Secret is in kube-dc-services.
+      One Secret is admitted without them: the temporary private key of a
+      Certificate whose own name holds a root, from a ServiceAccount of
+      reservedNames.certManagerNamespace. The label
+      cert-manager.io/next-private-key alone is not proof (a tenant can write
+      it into spec.secretTemplate.labels), the controller reference to that
+      Certificate is. The API server cuts a generated name at 58 characters
+      before the random suffix, so a Certificate name of 58 characters or more
+      would not start its temporary key's name and the key would be refused;
+      family Certificate names are about 40 characters.
+    - A PersistentVolumeClaim or ResourceClaim, from the controller manager
+      (kube-system ServiceAccounts or system:kube-controller-manager): the
+      claim is named <volumeClaimTemplate>-<StatefulSet>-<ordinal>,
+      <pod>-<volume> or <pod>-<claim>-<suffix>. The labels reach a claim from
+      its template. Two independent layers keep a tenant's template from
+      supplying them: the manager's mutating webhook (mark-managed-children*,
+      failurePolicy Fail) strips the reserved labels from a controller-created
+      claim that has no marked owner, and admission policies refuse them in
+      the templates a tenant writes
+      (protect-managed-service-pod-templates-in-projects for a StatefulSet's
+      volumeClaimTemplates, protect-managed-service-ephemeral-claim-templates-
+      in-projects for ephemeral volumes and ResourceClaimTemplates).
+    - A Certificate, from a ServiceAccount of reservedNames.
+      certManagerNamespace: cert-manager names one after an Ingress or
+      Gateway annotation. An empty value turns this rule and the temporary
+      key exception off; Secrets stay judged by the rule above.
+  Everything else these controllers create is named after its parent's NAME
+  (Pods, ReplicaSets, ControllerRevisions, Jobs of CronJobs, Endpoints,
+  EndpointSlices, CertificateRequests), and the parent's own creation is
+  judged here, so those need no label rule. One case is left: a generated
+  name is cut to 58 characters before its random suffix, so a parent whose
+  name is longer than that and ends just short of a root can get a Pod or
+  EndpointSlice whose random suffix completes the root. It is admitted. Such
+  a name is 63 characters long with the root ending in its last five, which
+  no family object is, so it cannot take a name a family uses.
+- A write that carries the annotation services.kube-dc.com/reserved-name-probe
+  is refused from every identity. The runner, a platform identity itself,
+  sends such a dry-run create to prove that the policy is bound and enforced.
+  This check stands before the label rules, so the runner's probe is answered
+  with this message whatever labels it carries.
+- failurePolicy Ignore: a policy that cannot be evaluated never blocks a
+  Project write, so every step of every expression is guarded, and no
+  expression grows with what a tenant sends. The binding is Deny on purpose
+  and does not follow protectManagedServices.validationActions: the runner
+  trusts a refusal only.
+- Multi-line CEL is a |- block, not >- (see vap-rabbitmq-selectors.yaml).
+*/ -}}
+{{- $p := .Values.projectPolicies.protectManagedServices }}
+{{- $r := $p.reservedNames | default dict }}
+{{- $where := "projectPolicies.protectManagedServices.reservedNames" }}
+{{- /* A quoted "false" is a non-empty string, which a template reads as on. */ -}}
+{{- if not (kindIs "bool" $p.enabled) }}
+{{- fail (printf "projectPolicies.protectManagedServices.enabled must be true or false, got %s %v" (kindOf $p.enabled) $p.enabled) }}
+{{- end }}
+{{- if not (kindIs "bool" $r.enabled) }}
+{{- fail (printf "%s.enabled must be true or false, got %s %v" $where (kindOf $r.enabled) $r.enabled) }}
+{{- end }}
+{{- if and $p.enabled $r.enabled }}
+{{- $label := "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" }}
+{{- /* The claim rule reads the controller manager as the ServiceAccounts of
+kube-system. Where those are not exempt, the controller manager is a tenant to
+this policy and every claim of an instance would be refused. */ -}}
+{{- if not (has "kube-system" (include "kube-dc.managedServices.exemptNamespaces" $ | fromJsonArray)) }}
+{{- fail (printf "%s is enabled and kube-system is not in projectPolicies.protectManagedServices.exemptServiceAccountNamespaces: the controller manager's claims under reserved names would be refused" $where) }}
+{{- end }}
+{{- $patterns := $r.patterns | default list }}
+{{- if not (kindIs "slice" $patterns) }}
+{{- fail (printf "%s.patterns must be a list of regular expressions" $where) }}
+{{- end }}
+{{- if not $patterns }}
+{{- fail (printf "%s.patterns is empty: list at least one pattern, or set reservedNames.enabled=false" $where) }}
+{{- end }}
+{{- $matches := list }}
+{{- $ownerMatches := list }}
+{{- range $i, $pattern := $patterns }}
+{{- if not (kindIs "string" $pattern) }}
+{{- fail (printf "%s.patterns[%d] must be a string, got %s" $where $i (kindOf $pattern)) }}
+{{- end }}
+{{- if eq $pattern "" }}
+{{- fail (printf "%s.patterns[%d] is empty" $where $i) }}
+{{- end }}
+{{- if or (contains "'" $pattern) (contains "\n" $pattern) (contains "\r" $pattern) }}
+{{- fail (printf "%s.patterns[%d] (%q) contains a single quote or a line break, which would end the CEL string literal it is rendered into" $where $i $pattern) }}
+{{- end }}
+{{- /* mustRegexMatch stops the render on a pattern that does not compile. */ -}}
+{{- if mustRegexMatch $pattern "" }}
+{{- fail (printf "%s.patterns[%d] (%q) matches the empty string: every name in every Project namespace would be reserved" $where $i $pattern) }}
+{{- end }}
+{{- range $ordinary := list "default" "web-0" "kube-root-ca.crt" "app" }}
+{{- if regexMatch $pattern $ordinary }}
+{{- fail (printf "%s.patterns[%d] (%q) matches the ordinary name %q: a pattern must hold a root only the platform derives" $where $i $pattern $ordinary) }}
+{{- end }}
+{{- end }}
+{{- $matches = append $matches (printf "object.metadata.name.matches(r'%s')" $pattern) }}
+{{- $ownerMatches = append $ownerMatches (printf "o.name.matches(r'%s')" $pattern) }}
+{{- end }}
+{{- $operators := $r.operatorNamespaces | default list }}
+{{- if not (kindIs "slice" $operators) }}
+{{- fail (printf "%s.operatorNamespaces must be a list of namespace names" $where) }}
+{{- end }}
+{{- $operatorPrefixes := list }}
+{{- range $i, $ns := $operators }}
+{{- if or (not (kindIs "string" $ns)) (not (regexMatch $label (toString $ns))) }}
+{{- fail (printf "%s.operatorNamespaces[%d] (%v) is not a namespace name (a DNS label)" $where $i $ns) }}
+{{- end }}
+{{- $operatorPrefixes = append $operatorPrefixes (printf "'system:serviceaccount:%s:'" $ns) }}
+{{- end }}
+{{- $certManager := $r.certManagerNamespace | default "" }}
+{{- if and $certManager (or (not (kindIs "string" $certManager)) (not (regexMatch $label (toString $certManager)))) }}
+{{- fail (printf "%s.certManagerNamespace (%v) is not a namespace name (a DNS label); leave it empty to turn the cert-manager rules off" $where $certManager) }}
+{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: managed-service-reserved-names
+  labels:
+    services.kube-dc.com/reserved-names-contract: v1
+spec:
+  failurePolicy: Ignore
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: kube-dc.com/project, operator: Exists}
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: ["CREATE"]
+        resources: ["*"]
+        scope: Namespaced
+    excludeResourceRules:
+      - apiGroups: ["", "events.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE"]
+        resources: ["events"]
+        scope: Namespaced
+  matchConditions:
+    - name: reserved-name
+      expression: |-
+        has(object.metadata) && has(object.metadata.name) && (object.metadata.name.size() > 253 ||
+          {{- join " ||\n" $matches | nindent 10 }})
+  variables:
+    - name: user
+      expression: "has(request.userInfo.username) ? request.userInfo.username : ''"
+    - name: labels
+      expression: "has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: marked
+      expression: |-
+        'services.kube-dc.com/managed-by' in variables.labels && variables.labels['services.kube-dc.com/managed-by'] == 'kube-dc-services' &&
+        'services.kube-dc.com/instance-uid' in variables.labels && variables.labels['services.kube-dc.com/instance-uid'] != ''
+    - name: coreKind
+      expression: "request.kind.group == '' ? request.kind.kind : ''"
+    - name: operator
+      {{- if $operatorPrefixes }}
+      expression: "[{{ join ", " $operatorPrefixes }}].exists(p, variables.user.startsWith(p))"
+      {{- else }}
+      expression: "false"
+      {{- end }}
+    - name: clusterAdmin
+      expression: "has(request.userInfo.groups) && request.userInfo.groups.exists(g, g == 'system:masters' || g == 'platform:admin')"
+    - name: controllerClaim
+      expression: |-
+        (variables.user.startsWith('system:serviceaccount:kube-system:') || variables.user == 'system:kube-controller-manager') &&
+        (variables.coreKind == 'PersistentVolumeClaim' || (request.kind.group == 'resource.k8s.io' && request.kind.kind == 'ResourceClaim'))
+    - name: platformSecret
+      expression: "variables.coreKind == 'Secret' && !variables.operator && !variables.clusterAdmin"
+{{- if $certManager }}
+    - name: certManager
+      expression: "variables.user.startsWith('system:serviceaccount:{{ $certManager }}:')"
+    - name: nextPrivateKey
+      expression: |-
+        variables.certManager && variables.coreKind == 'Secret' &&
+        'cert-manager.io/next-private-key' in variables.labels && variables.labels['cert-manager.io/next-private-key'] == 'true' &&
+        has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(o,
+          o.?controller.orValue(false) && has(o.apiVersion) && o.apiVersion.startsWith('cert-manager.io/') &&
+          has(o.kind) && o.kind == 'Certificate' && has(o.name) && o.name.size() <= 253 && object.metadata.name.startsWith(o.name + '-') && (
+            {{- join " ||\n" $ownerMatches | nindent 12 }}))
+{{- end }}
+  validations:
+    - expression: |-
+        {{ include "kube-dc.managedReferences.platformIdentityCEL" $ }}
+        {{- if $operatorPrefixes }} ||
+        [{{ join ", " $operatorPrefixes }}].exists(p, variables.user.startsWith(p))
+        {{- end }}
+      message: this name contains the root of a managed service instance, or is longer than 253 characters and is not read; such names are reserved for the platform
+      reason: Forbidden
+    - expression: "!(has(object.metadata.annotations) && 'services.kube-dc.com/reserved-name-probe' in object.metadata.annotations)"
+      message: a write that carries services.kube-dc.com/reserved-name-probe is the enforcement probe for reserved names and is always refused
+      reason: Forbidden
+    - expression: "!variables.controllerClaim || variables.marked"
+      message: a claim under the name of a managed service instance must come from a template the platform wrote, with its ownership labels
+      reason: Forbidden
+    - expression: "!variables.platformSecret || variables.marked{{ if $certManager }} || variables.nextPrivateKey{{ end }}"
+      message: a Secret under the name of a managed service instance must carry the platform's ownership labels; a platform component does not create one under a name a tenant chose
+      reason: Forbidden
+{{- if $certManager }}
+    - expression: "!(variables.certManager && request.kind.group == 'cert-manager.io' && request.kind.kind == 'Certificate') || variables.marked"
+      message: a Certificate under the name of a managed service instance must come from an object the platform wrote, with its ownership labels
+      reason: Forbidden
+{{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: managed-service-reserved-names
+spec:
+  policyName: managed-service-reserved-names
+  validationActions: ["Deny"]
+{{- end }}

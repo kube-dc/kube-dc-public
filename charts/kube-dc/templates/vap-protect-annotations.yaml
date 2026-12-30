@@ -31,18 +31,28 @@ spec:
   # manager's lifecycle webhook writes it into a provider's own spec.suspension
   # update, and rebuilds it from the previous object on every write that
   # touches it, so callers cannot forge it (manager-webhook.yaml).
+  # On OrganizationGroups, the display name and description are the console's
+  # labels for people: an Organization admin edits them, and nothing decides
+  # access from them. Every other key there stays protected.
+  # On Projects, kube-dc.com/access-tunnel is the Organization admin's switch:
+  # "off" stops `kube-dc tunnel` into the Project. The Project's own roles
+  # cannot write the Project object at all.
   variables:
     - name: newAnnotations
       expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
     - name: oldAnnotations
       expression: "has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
     - name: exempt
-      expression: "request.resource.resource == 'organizations' ? 'platform.kube-dc.com/lifecycle-v1' : ''"
+      expression: >-
+        request.resource.resource == 'organizations' ? ['platform.kube-dc.com/lifecycle-v1'] :
+        request.resource.resource == 'organizationgroups' ? ['kube-dc.com/display-name', 'kube-dc.com/description'] :
+        request.resource.resource == 'projects' ? ['kube-dc.com/access-tunnel'] :
+        ['']
   validations:
     - expression: |-
-        variables.newAnnotations.all(k, k == variables.exempt ||
+        variables.newAnnotations.all(k, k in variables.exempt ||
           (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.newAnnotations[k])) &&
-        variables.oldAnnotations.all(k, k == variables.exempt || k in variables.newAnnotations)
+        variables.oldAnnotations.all(k, k in variables.exempt || k in variables.newAnnotations)
       message: "Modifying annotations on this resource is not allowed. Only system controllers can change annotations."
 
 ---

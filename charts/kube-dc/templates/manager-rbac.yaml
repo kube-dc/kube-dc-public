@@ -1,9 +1,249 @@
+{{- $mode := .Values.manager.rbac.mode -}}
+{{- if not (has $mode (list "legacy" "preview" "scoped")) }}{{ fail "use legacy, preview or scoped manager RBAC" }}{{ end -}}
+{{- $role := printf "%s-scoped" (include "kube-dc.manager.fullname" .) -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ include "kube-dc.manager.serviceAccountName" . }}
   labels:
     {{- include "kube-dc.manager.labels" . | nindent 4 }}
+{{- if ne $mode "legacy" }}
+---
+# Preview is deliberately unbound. Qualify against audit and reconciliation
+# before switching the account. The separate name avoids mutating roleRef.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $role }}
+rules:
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: [{{ printf "%s-project-delegation" (include "kube-dc.manager.fullname" .) | quote }}]
+    verbs: ["bind"]
+  {{- if and .Values.projectGitOps.enabled .Values.projectGitOps.selfService }}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: [project-gitops-member], verbs: [bind]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: [project-gitops-enrollment], verbs: [update]}
+  {{- end }}
+  # Only the fixed, dry-run owner-guard identity. Never impersonate a
+  # service account, arbitrary user or arbitrary group.
+  - apiGroups: [""]
+    resources: ["users"]
+    resourceNames: ["owner-guard-probe@kube-dc.internal"]
+    verbs: ["impersonate"]
+  - apiGroups: [""]
+    resources: ["groups"]
+    resourceNames: ["system:authenticated"]
+    verbs: ["impersonate"]
+  # Organization roles are written before any Project exists. Kubernetes
+  # checks the contents as well as the Role and RoleBinding write verbs.
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["get", "list", "watch", "create", "patch"]
+  - apiGroups: ["platform.kube-dc.com"]
+    resources: ["platformevents"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["platform.kube-dc.com"]
+    resources: ["auditevents"]
+    verbs: ["list"]
+  - apiGroups: ["platform.kube-dc.com"]
+    resources: ["organizationusages"]
+    verbs: ["get"]
+  - apiGroups: ["kube-dc.com"]
+    resources: ["machineidentities", "eventwebhooks", "mcpapps", "verifieddomains", "vpngateways"]
+    verbs: ["create", "delete"]
+  # Address allocation, exposure, IP conflict and VPN controllers.
+  - apiGroups: ["kube-dc.com"]
+    resources: ["addressarenas", "addressreservations", "hostnameclaims"]
+    verbs: ["get", "list", "watch", "create", "update", "delete"]
+  - apiGroups: ["kube-dc.com"]
+    resources: ["hostnamezones", "podipconflicts"]
+    verbs: ["get", "list", "watch", "create", "update"]
+  - apiGroups: ["kube-dc.com"]
+    resources: ["addressarenas/status", "addressreservations/status", "hostnameclaims/status", "podipconflicts/status"]
+    verbs: ["update"]
+  - apiGroups: ["kube-dc.com"]
+    resources: ["issuancebudgets"]
+    verbs: ["get", "list", "watch"]
+  # VPN devices and grants are written by the backend, not this account.
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vpnpeersets/status"]
+    verbs: ["patch"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["gateways"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["grpcroutes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["externaldns.k8s.io"]
+    resources: ["dnsendpoints"]
+    verbs: ["get", "list", "watch", "create", "update", "delete"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["clusterissuers"]
+    verbs: ["get", "list", "watch"]
+  # ManagedCertificateReconciler sets the Issuing condition for renewals.
+  # IssuanceBudgetSigner needs a separate authority for both approval and
+  # CertificateRequest results. A status write can supply issued content.
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificates/status"]
+    verbs: ["update"]
+  # Suspend/resume, VM SSH, snapshot import and cleanup.
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["update"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshotcontents/status"]
+    verbs: ["update"]
+  - apiGroups: ["cdi.kubevirt.io"]
+    resources: ["volumeclonesources"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["cdi.kubevirt.io"]
+    resources: ["datavolumes"]
+    verbs: ["delete"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vmsshaccessgrants", "vmsshaccesskeyattachments", "vmsshprovisions"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vmsshaccesses", "vmsshprojectimagecatalogs"]
+    verbs: ["get", "list", "watch", "create", "update"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vmsshadoptionoperations"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vmsshprojectimagecatalogs"]
+    verbs: ["delete"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vmsshaccesses/status", "vmsshadoptionoperations/status", "vmsshprojectimagecatalogs/status", "vmsshprovisions/status"]
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["create"]
+  # RGW capabilities, OIDC roots and policy/binding maintenance still
+  # require separate authority. See manager_coverage.py --check-contract.
+  - apiGroups: ["ceph.rook.io"]
+    resources: ["cephobjectstoreusers"]
+    verbs: ["get"]
+  # Credential journal reconciliation and project finalization.
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["servicedatabaseconnections", "servicedatabaseroles"]
+    verbs: ["get", "list", "watch", "update", "delete"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["servicedatabaseconnections/status", "servicedatabaseroles/status"]
+    verbs: ["update"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["objectbucketkeyrotations", "serviceplanetrusts"]
+    verbs: ["delete"]
+  - apiGroups: ["services.kube-dc.com"]
+    resources: ["credentialpublications", "archivecredentialpublications"]
+    verbs: ["delete"]
+  - apiGroups: ["services.kube-dc.com"]
+    resources: ["managedservices"]
+    verbs: ["patch", "delete"]
+  - apiGroups: ["services.kube-dc.com"]
+    resources: ["servicebindings", "servicecredentialpolicies", "servicecopygrants", "servicedataplanegrants"]
+    verbs: ["get", "list", "watch"]
+  # Managed child admission and database readers inspect provider objects.
+  - {apiGroups: ["apps"], resources: ["controllerrevisions"], verbs: ["get", "list", "watch"]}
+  - {apiGroups: [""], resources: ["replicationcontrollers"], verbs: ["get", "list", "watch"]}
+  - {apiGroups: ["postgresql.cnpg.io"], resources: ["poolers", "databases", "backups", "scheduledbackups", "failoverquorums"], verbs: ["get", "list"]}
+  - {apiGroups: ["k8s.mariadb.com"], resources: ["grants", "users", "databases", "backups", "physicalbackups"], verbs: ["get", "list"]}
+  - {apiGroups: ["clickhouse-keeper.altinity.com"], resources: ["clickhousekeeperinstallations"], verbs: ["get", "list"]}
+  - {apiGroups: ["kafka.strimzi.io"], resources: ["kafkas", "kafkausers", "kafkanodepools"], verbs: ["get", "list"]}
+  - {apiGroups: ["core.strimzi.io"], resources: ["strimzipodsets"], verbs: ["get", "list"]}
+  - {apiGroups: ["actions.github.com"], resources: ["autoscalingrunnersets", "ephemeralrunnersets", "ephemeralrunners"], verbs: ["get", "list"]}
+  - {apiGroups: ["monitoring.coreos.com"], resources: ["podmonitors", "servicemonitors", "prometheusrules"], verbs: ["get", "list"]}
+  - {apiGroups: ["metrics.k8s.io"], resources: ["pods"], verbs: ["get", "list"]}
+  - {apiGroups: ["kustomize.toolkit.fluxcd.io"], resources: ["kustomizations"], verbs: ["get", "list"]}
+  - {"apiGroups": [""], "resources": ["configmaps", "endpoints", "limitranges", "namespaces", "pods", "resourcequotas", "secrets", "serviceaccounts", "services"], "verbs": ["create", "delete", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": [""], "resources": ["events"], "verbs": ["create", "patch"]}
+  - {"apiGroups": [""], "resources": ["services/status"], "verbs": ["get", "update"]}
+  - {"apiGroups": ["admissionregistration.k8s.io"], "resources": ["validatingadmissionpolicies", "mutatingwebhookconfigurations", "validatingwebhookconfigurations"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["admissionregistration.k8s.io"], "resources": ["validatingadmissionpolicybindings"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["apps"], "resources": ["deployments"], "verbs": ["create", "delete", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["authentication.gardener.cloud"], "resources": ["openidconnects"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["billing.kube-dc.com"], "resources": ["organizationbillingpolicies"], "verbs": ["delete", "get", "list", "watch"]}
+  - {"apiGroups": ["billing.kube-dc.com"], "resources": ["organizationbillingpolicies/status"], "verbs": ["get", "patch"]}
+  - {"apiGroups": ["cdi.kubevirt.io"], "resources": ["dataimportcrons", "datasources", "datavolumes"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["cert-manager.io"], "resources": ["certificaterequests"], "verbs": ["get", "list", "watch", "create"]}
+  - {"apiGroups": ["cert-manager.io"], "resources": ["certificates", "issuers"], "verbs": ["create", "delete", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["clickhouse.altinity.com"], "resources": ["clickhouseinstallations"], "verbs": ["get", "list"]}
+  - {"apiGroups": ["db.kube-dc.com"], "resources": ["kdcdatabases"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["discovery.k8s.io"], "resources": ["endpointslices"], "verbs": ["create", "delete", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["external-secrets.io"], "resources": ["externalsecrets"], "verbs": ["create", "delete", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["external-secrets.io"], "resources": ["secretstores"], "verbs": ["create", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["gateway.envoyproxy.io"], "resources": ["backends", "securitypolicies"], "verbs": ["get", "list", "watch", "create", "update", "delete"]}
+  - {"apiGroups": ["gateway.networking.k8s.io"], "resources": ["httproutes", "tlsroutes", "listenersets", "referencegrants"], "verbs": ["create", "delete", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["hnc.x-k8s.io"], "resources": ["hierarchicalresourcequotas"], "verbs": ["create", "delete", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["hnc.x-k8s.io"], "resources": ["hierarchicalresourcequotas/status"], "verbs": ["get"]}
+  - {"apiGroups": ["hnc.x-k8s.io"], "resources": ["hierarchyconfigurations"], "verbs": ["create", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["k8s.cni.cncf.io"], "resources": ["network-attachment-definitions"], "verbs": ["create", "delete", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["k8s.kube-dc.com"], "resources": ["kdcclusters"], "verbs": ["get", "list", "watch", "update", "delete"]}
+  - {"apiGroups": ["k8s.kube-dc.com"], "resources": ["kdcclusters/status"], "verbs": ["get"]}
+  - {"apiGroups": ["k8s.mariadb.com"], "resources": ["mariadbs"], "verbs": ["get", "list"]}
+  - {"apiGroups": ["kube-dc.com"], "resources": ["eips", "fabricsegmentallocations", "fips", "organizationgroups", "organizations", "projectnetworks", "projectrouteattachments", "projectroutinggateways", "projects", "routednetworkallocations", "routingfabrics", "vlanreservations"], "verbs": ["create", "delete", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["kube-dc.com"], "resources": ["eips/finalizers", "eventwebhooks/finalizers", "fabricsegmentallocations/finalizers", "fips/finalizers", "machineidentities/finalizers", "mcpapps/finalizers", "organizationgroups/finalizers", "organizations/finalizers", "projectnetworks/finalizers", "projectrouteattachments/finalizers", "projects/finalizers", "projectvpnattachments/finalizers", "routednetworkallocations/finalizers", "routingfabrics/finalizers", "vpngateways/finalizers"], "verbs": ["update"]}
+  - {"apiGroups": ["kube-dc.com"], "resources": ["eips/status", "eventwebhooks/status", "fabricsegmentallocations/status", "fabricsegments/status", "fips/status", "goldenimageselections/status", "machineidentities/status", "mcpapps/status", "organizationgroups/status", "organizations/status", "projectnetworks/status", "projectrouteattachments/status", "projectroutinggateways/status", "projects/status", "projectvpnattachments/status", "routednetworkallocations/status", "routingfabrics/status", "verifieddomains/status", "vlanreservations/status", "vpngateways/status"], "verbs": ["get", "patch", "update"]}
+  - {"apiGroups": ["kube-dc.com"], "resources": ["eventwebhooks", "fabricsegments", "machineidentities", "mcpapps", "projectvpnattachments", "verifieddomains", "vpngateways"], "verbs": ["get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["kube-dc.com"], "resources": ["goldenimageselections"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["kube-dc.com"], "resources": ["verifieddomains/finalizers"], "verbs": ["patch", "update"]}
+  - {"apiGroups": ["kubeovn.io"], "resources": ["ippools", "iptables-eips", "ovn-dnat-rules", "provider-networks"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["kubeovn.io"], "resources": ["ips", "ovn-eips", "ovn-fips", "ovn-snat-rules", "security-groups", "subnets", "switch-lb-rules", "vips", "vlans", "vpc-dnses", "vpcs"], "verbs": ["create", "delete", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["kubevirt.io"], "resources": ["virtualmachineinstances"], "verbs": ["get", "list", "watch", "delete"]}
+  - {"apiGroups": ["kubevirt.io"], "resources": ["kubevirts"], "resourceNames": ["kubevirt"], "verbs": ["get"]}
+  - {"apiGroups": ["mysql.oracle.com"], "resources": ["innodbclusters"], "verbs": ["get", "list"]}
+  - {"apiGroups": ["objectbucket.io"], "resources": ["objectbucketclaims"], "verbs": ["create", "delete", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["objectbucket.io"], "resources": ["objectbuckets"], "verbs": ["get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["opensearch.org"], "resources": ["opensearchclusters"], "verbs": ["get", "list"]}
+  - {"apiGroups": ["policy"], "resources": ["poddisruptionbudgets"], "verbs": ["create", "delete", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["postgresql.cnpg.io"], "resources": ["clusters"], "verbs": ["get", "list"]}
+  - {"apiGroups": ["rabbitmq.com"], "resources": ["rabbitmqclusters"], "verbs": ["get", "list"]}
+  - {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["rolebindings", "roles"], "verbs": ["create", "delete", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["security.kube-dc.com"], "resources": ["databasecredentialpolicies", "kmskeys", "managedcertificates", "managedsecrets", "objectbucketkeyrotations", "serviceplanetrusts"], "verbs": ["get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["security.kube-dc.com"], "resources": ["databasecredentialpolicies/finalizers", "kmskeys/finalizers", "managedcertificates/finalizers", "managedsecrets/finalizers", "objectbucketkeyrotations/finalizers", "serviceplanetrusts/finalizers"], "verbs": ["update"]}
+  - {"apiGroups": ["security.kube-dc.com"], "resources": ["databasecredentialpolicies/status", "kmskeys/status", "managedcertificates/status", "managedsecrets/status", "objectbucketkeyrotations/status", "serviceplanetrusts/status"], "verbs": ["get", "patch", "update"]}
+  - {"apiGroups": ["security.kube-dc.com"], "resources": ["vpndevices"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["security.kube-dc.com"], "resources": ["vpnpeersets"], "verbs": ["create", "update", "delete", "get", "list", "watch"]}
+  - {"apiGroups": ["services.kube-dc.com"], "resources": ["archivecredentialpublications", "credentialpublications", "managedserviceplans", "managedservices", "servicebackups", "servicedataplanes", "servicedeployments", "serviceoperations", "serviceplacements"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["services.kube-dc.com"], "resources": ["serviceofferings"], "verbs": ["delete", "get", "list"]}
+  - {"apiGroups": ["snapshot.storage.k8s.io"], "resources": ["volumesnapshotclasses"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["snapshot.storage.k8s.io"], "resources": ["volumesnapshotcontents", "volumesnapshots"], "verbs": ["create", "delete", "get", "list", "patch", "update", "watch"]}
+  - {"apiGroups": ["storage.k8s.io"], "resources": ["storageclasses"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["valkey.buf.red"], "resources": ["failovers"], "verbs": ["get", "list"]}
+  - {"apiGroups": [""], "resources": ["nodes", "persistentvolumeclaims"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": [""], "resources": ["events"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["coordination.k8s.io"], "resources": ["leases"], "verbs": ["get", "list", "watch", "create", "update", "patch"]}
+  - {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["clusterroles", "clusterrolebindings"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["authorization.k8s.io"], "resources": ["subjectaccessreviews"], "verbs": ["create"]}
+  - {"apiGroups": ["authentication.k8s.io"], "resources": ["tokenreviews"], "verbs": ["create"]}
+  - {"apiGroups": ["apiextensions.k8s.io"], "resources": ["customresourcedefinitions"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["apps"], "resources": ["replicasets", "statefulsets", "daemonsets"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["batch"], "resources": ["jobs", "cronjobs"], "verbs": ["get", "list", "watch"]}
+  - {"apiGroups": ["networking.k8s.io"], "resources": ["networkpolicies"], "verbs": ["get", "list", "watch", "create", "update", "patch", "delete"]}
+  - {"apiGroups": ["kubevirt.io"], "resources": ["virtualmachines"], "verbs": ["get", "list", "watch", "create", "update"]}
+  - {"apiGroups": ["apps.kube-dc.com"], "resources": ["applications", "applicationbuilds"], "verbs": ["get", "list", "watch"]}
+{{- end }}
+{{- if eq $mode "scoped" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+  name: {{ $role }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $role }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kube-dc.manager.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- else }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -19,3 +259,4 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "kube-dc.manager.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
+{{- end }}

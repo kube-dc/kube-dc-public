@@ -1,0 +1,65 @@
+{{- if and (include "kube-dc.vmSSH.enabled" .) (ne (include "kube-dc.vmSSH.guestUpdateMode" .) "off") }}
+{{- $backend := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.backend.serviceAccountName" .) }}
+{{- $manager := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.manager.serviceAccountName" .) }}
+{{- $authorities := list $manager "system:serviceaccount:kube-dc:vm-ssh-site-images" }}
+{{- $namespaces := list .Release.Namespace "kube-dc" }}
+{{- if .Values.backend.vmSSH.guestUpdates.fluxSelection }}
+  {{- $namespaces = append $namespaces "flux-system" }}
+  {{- $authorities = append $authorities "system:serviceaccount:flux-system:kustomize-controller" }}
+{{- end }}
+{{- if has $backend $authorities }}{{ fail "guestUpdates requires a backend identity distinct from image publishers" }}{{ end }}
+# The backend creates workloads for tenants. It cannot run them with
+# the service accounts that select packages for existing VMs.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-image-publishers
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, replicasets, daemonsets, statefulsets]
+        scope: Namespaced
+      - apiGroups: ["batch"]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs, cronjobs]
+        scope: Namespaced
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers, replicationcontrollers, serviceaccounts/token, secrets]
+        scope: Namespaced
+  matchConditions:
+    - name: backend
+      expression: >-
+        request.userInfo.username == {{ $backend | quote }} &&
+        request.namespace in {{ $namespaces | uniq | mustToJson }}
+  variables:
+    - name: account
+      # A literal block: Flux rewrites the manifest and adds blank lines to a
+      # folded one with deeper lines, and the digest of the policy then differs.
+      expression: |-
+        request.resource.resource == 'serviceaccounts' ? request.name :
+        request.resource.resource == 'secrets' ?
+          object.metadata.?annotations.orValue({})[?'kubernetes.io/service-account.name'].orValue('') :
+        request.resource.resource == 'pods' ? object.spec.?serviceAccountName.orValue('default') :
+        request.resource.resource == 'cronjobs' ? object.spec.jobTemplate.spec.template.spec.?serviceAccountName.orValue('default') :
+        object.spec.template.spec.?serviceAccountName.orValue('default')
+  validations:
+    - expression: >-
+        !('system:serviceaccount:' + request.namespace + ':' + variables.account in {{ $authorities | mustToJson }})
+      reason: Forbidden
+      message: The backend cannot run workloads or request credentials as managed SSH image publishers.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-image-publishers
+spec:
+  policyName: protect-vm-ssh-image-publishers
+  validationActions: [Deny]
+{{- end }}

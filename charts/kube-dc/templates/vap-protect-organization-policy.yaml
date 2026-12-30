@@ -6,6 +6,7 @@
 #   - setting/changing/clearing spec.quota requires the custom verb "allocate"
 #   - setting/changing/clearing spec.suspension requires the custom verb "suspend"
 #   - setting/changing/clearing spec.externalCommerce requires "allocate"
+#   - setting/changing/clearing spec.exposure requires "allocate"
 # on organizations, checked through RBAC for the exact object. Both are enforced
 # on CREATE as well as UPDATE, so a caller allowed to create Organizations cannot
 # create one that is already sized.
@@ -46,6 +47,10 @@ spec:
       expression: |-
         variables.isCreate ? has(object.spec.externalCommerce) : (has(object.spec.externalCommerce) != has(oldObject.spec.externalCommerce) ||
          (has(object.spec.externalCommerce) && object.spec.externalCommerce != oldObject.spec.externalCommerce))
+    - name: exposureChanged
+      expression: |-
+        variables.isCreate ? has(object.spec.exposure) : (has(object.spec.exposure) != has(oldObject.spec.exposure) ||
+         (has(object.spec.exposure) && object.spec.exposure != oldObject.spec.exposure))
     - name: target
       expression: |-
         authorizer.group('kube-dc.com').resource('organizations')
@@ -56,6 +61,9 @@ spec:
       reason: Forbidden
     - expression: "!variables.commerceChanged || variables.target.check('allocate').allowed()"
       message: "Changing spec.externalCommerce requires the 'allocate' permission on this organization."
+      reason: Forbidden
+    - expression: "!variables.exposureChanged || variables.target.check('allocate').allowed()"
+      message: "Changing spec.exposure requires the 'allocate' permission on this organization."
       reason: Forbidden
     - expression: "!variables.suspensionChanged || variables.target.check('suspend').allowed()"
       message: "Changing spec.suspension requires the 'suspend' permission on this organization."

@@ -38,13 +38,17 @@
         (!has(variables.podSpec.securityContext) || !has(variables.podSpec.securityContext.seccompProfile) ||
           variables.podSpec.securityContext.seccompProfile.type != 'Unconfined') &&
         variables.containers.all(c, !has(c.securityContext) || !has(c.securityContext.seccompProfile) ||
-          c.securityContext.seccompProfile.type != 'Unconfined')
+          c.securityContext.seccompProfile.type != 'Unconfined' ||
+          (variables.runnerBuildkit && c.name == 'buildkit' && c.image.startsWith(variables.runnerBuildkitImage)) ||
+          (variables.appsBuildkit && c.name == 'buildkit' && c.image == variables.appsBuildkitImage))
       message: "An Unconfined seccomp profile is not allowed in project namespaces."
     - expression: |-
         (!has(variables.podSpec.securityContext) || !has(variables.podSpec.securityContext.appArmorProfile) ||
           variables.podSpec.securityContext.appArmorProfile.type != 'Unconfined') &&
         variables.containers.all(c, !has(c.securityContext) || !has(c.securityContext.appArmorProfile) ||
-          c.securityContext.appArmorProfile.type != 'Unconfined')
+          c.securityContext.appArmorProfile.type != 'Unconfined' ||
+          (variables.runnerBuildkit && c.name == 'buildkit' && c.image.startsWith(variables.runnerBuildkitImage)) ||
+          (variables.appsBuildkit && c.name == 'buildkit' && c.image == variables.appsBuildkitImage))
       message: "An Unconfined AppArmor profile is not allowed in project namespaces."
     # As the Pod Security Standards: Unmasked only in a user-namespaced pod.
     - expression: |-
@@ -58,8 +62,50 @@
     - expression: |-
         !has(variables.podMeta.annotations) || variables.podMeta.annotations.all(k,
           !k.startsWith('container.apparmor.security.beta.kubernetes.io/') ||
-          variables.podMeta.annotations[k] != 'unconfined')
+          variables.podMeta.annotations[k] != 'unconfined' ||
+          (variables.runnerBuildkit && k == 'container.apparmor.security.beta.kubernetes.io/buildkit' &&
+            variables.containers.all(c, c.name != 'buildkit' || c.image.startsWith(variables.runnerBuildkitImage))))
       message: "An unconfined AppArmor profile is not allowed in project namespaces."
+{{- end }}
+{{- /* The managed GitHub runners' rootless BuildKit sidecar needs Unconfined
+seccomp and AppArmor (podSecurityBaseline.runnerBuildkit). Only a container
+named buildkit running that image, in a pod the ARC controller creates for a
+runner scale set, is let through; every other check still applies. */}}
+{{- define "kube-dc.podBaseline.runnerBuildkit" }}
+{{- $rb := .runnerBuildkit | default dict }}
+    - name: runnerBuildkit
+      expression: |-
+{{- if and $rb.controllerServiceAccount $rb.image }}
+        has(request.userInfo) && has(request.userInfo.username) &&
+        request.userInfo.username == '{{ $rb.controllerServiceAccount }}' &&
+        has(variables.podMeta.labels) && 'actions.github.com/scale-set-name' in variables.podMeta.labels
+{{- else }}
+        false
+{{- end }}
+    - name: runnerBuildkitImage
+      expression: "'{{ $rb.image | default "" }}'"
+{{- end }}
+{{- /* The Application API controller's build pods (apps.enabled): its
+rootless BuildKit container needs Unconfined seccomp and AppArmor (the
+structured fields, not the legacy annotation). Only a container named buildkit
+running exactly githubApp.builds.image, in a build pod the controller's own
+account creates (label apps.kube-dc.com/build, controller-owned by an
+ApplicationBuild), is let through; every other check still applies to that
+account, which no namespace exemption covers. */}}
+{{- define "kube-dc.podBaseline.appsBuildkit" }}
+    - name: appsBuildkit
+      expression: |-
+{{- if .appsUsername }}
+        has(request.userInfo) && has(request.userInfo.username) &&
+        request.userInfo.username == '{{ .appsUsername }}' &&
+        has(variables.podMeta.labels) && 'apps.kube-dc.com/build' in variables.podMeta.labels &&
+        variables.podMeta.?ownerReferences.orValue([]).exists(o, o.?controller.orValue(false) &&
+          o.kind == 'ApplicationBuild' && o.apiVersion.startsWith('apps.kube-dc.com/'))
+{{- else }}
+        false
+{{- end }}
+    - name: appsBuildkitImage
+      expression: "'{{ .appsBuildkitImage | default "" }}'"
 {{- end }}
 {{- define "kube-dc.podBaseline.containers" }}
     - name: containers
@@ -111,6 +157,8 @@ spec:
       expression: object.spec
     - name: podMeta
       expression: object.metadata
+{{- include "kube-dc.podBaseline.runnerBuildkit" . }}
+{{- include "kube-dc.podBaseline.appsBuildkit" . }}
 {{- include "kube-dc.podBaseline.containers" . }}
   validations:
 {{- include "kube-dc.podBaseline.validations" . }}
@@ -173,6 +221,14 @@ spec:
     - name: podMeta
       expression: |-
         has(variables.template.metadata) ? variables.template.metadata : {}
+    - name: runnerBuildkit
+      expression: "false"
+    - name: runnerBuildkitImage
+      expression: "''"
+    - name: appsBuildkit
+      expression: "false"
+    - name: appsBuildkitImage
+      expression: "''"
 {{- include "kube-dc.podBaseline.containers" . }}
   validations:
 {{- include "kube-dc.podBaseline.validations" . }}
@@ -189,7 +245,9 @@ spec:
       matchLabels:
         kube-dc.com/project: ""
 {{- end }}
+{{- $appsUsername := "" }}
+{{- if .Values.apps.enabled }}{{ $appsUsername = include "kube-dc.apps.username" . }}{{ end }}
 {{- $baseline := list "AUDIT_WRITE" "CHOWN" "DAC_OVERRIDE" "FOWNER" "FSETID" "KILL" "MKNOD" "NET_BIND_SERVICE" "SETFCAP" "SETGID" "SETPCAP" "SETUID" "SYS_CHROOT" }}
-{{- include "kube-dc.podBaseline.policies" (dict "name" "restrict-pod-escape" "caps" (concat $baseline (list "NET_ADMIN" "NET_RAW")) "actions" (.Values.podSecurityBaseline.escapeActions | default (list "Deny" "Audit"))) }}
+{{- include "kube-dc.podBaseline.policies" (dict "name" "restrict-pod-escape" "caps" (concat $baseline (list "NET_ADMIN" "NET_RAW")) "actions" (.Values.podSecurityBaseline.escapeActions | default (list "Deny" "Audit")) "runnerBuildkit" .Values.podSecurityBaseline.runnerBuildkit "appsUsername" $appsUsername "appsBuildkitImage" $.Values.githubApp.builds.image) }}
 ---
-{{- include "kube-dc.podBaseline.policies" (dict "name" "restrict-pod-baseline" "caps" $baseline "actions" (.Values.podSecurityBaseline.actions | default (list "Warn" "Audit"))) }}
+{{- include "kube-dc.podBaseline.policies" (dict "name" "restrict-pod-baseline" "caps" $baseline "actions" (.Values.podSecurityBaseline.actions | default (list "Warn" "Audit")) "runnerBuildkit" .Values.podSecurityBaseline.runnerBuildkit "appsUsername" $appsUsername "appsBuildkitImage" $.Values.githubApp.builds.image) }}

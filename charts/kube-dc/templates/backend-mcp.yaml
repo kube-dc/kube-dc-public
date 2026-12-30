@@ -95,11 +95,25 @@ spec:
                   name: master-config
                   key: url
             # The domain expose-route hostnames are published under (whoami).
+            {{- if ((.Values.manager.verifiedDomains | default dict).enforce) }}
+            # Custom route hostnames need a verified domain (pre-check; the
+            # manager enforces it).
+            - name: KUBE_DC_VERIFIED_DOMAINS_ENFORCE
+              value: "true"
+            {{- end }}
             - name: MCP_BASE_DOMAIN
               valueFrom:
                 secretKeyRef:
                   name: master-config
                   key: base_domain
+                  optional: true
+            # Console links in tool results (a secret's page for values the
+            # user types in).
+            - name: MCP_CONSOLE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: master-config
+                  key: console_url
                   optional: true
             - name: MCP_REQUESTER_SECRETS_DIR
               value: /etc/kube-dc-mcp-requesters
@@ -107,6 +121,36 @@ spec:
             # called with the caller's exchanged token.
             - name: MCP_BACKEND_URL
               value: {{ printf "http://%s:%v" (include "kube-dc.backend.fullname" .) .Values.backend.service.port | quote }}
+            {{- with ((.Values.backend.gateway).hostname) }}
+            - name: MCP_VM_SSH_BACKEND_URL
+              value: {{ printf "https://%s" . | quote }}
+            {{- end }}
+            {{- $worker := .Values.backend.worker | default dict }}
+            {{- if eq (include "kube-dc.github.workerEndpoints" .) "true" }}
+            - name: MCP_GITHUB_CONNECT_URL
+              value: {{ printf "http://%s-worker:%v/internal/github/connect" (include "kube-dc.backend.fullname" .) ($worker.healthPort | default 8080) | quote }}
+            {{- end }}
+            {{- if and (.Values.githubApp | default dict).enabled ((.Values.githubApp | default dict).builds | default dict).enabled }}
+            - name: MCP_BUILD_ON_PUSH
+              value: "true"
+            {{- end }}
+            {{- if (.Values.apps | default dict).enabled }}
+            # The Application API runs here (apps.enabled): apps are Applications.
+            - name: APPS_ENABLED
+              value: "true"
+            # Read by backend and MCP images from before APPS_ENABLED, so an older
+            # image under this chart makes new apps Applications too.
+            - name: APPS_CREATE_APPLICATIONS
+              value: "true"
+            {{- if and (dig "gitSources" "enabled" false .Values.apps) .Values.projectGitOps.enabled .Values.backend.consoleApi.enabled }}
+            # source.git (apps.gitSources): deploy_app connects repositories
+            # through the backend's console route to the coordinator.
+            - name: APPS_GIT_SOURCES
+              value: "true"
+            - name: UI_GITOPS_NAMESPACE
+              value: {{ .Values.projectGitOps.controlNamespace | quote }}
+            {{- end }}
+            {{- end }}
             - name: KUBE_DC_BACKEND_VERSION
               value: {{ .Values.backend.image.tag | default .Chart.AppVersion | quote }}
             # Every tool call is an audit event (service mcp), in the same

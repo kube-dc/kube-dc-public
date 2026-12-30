@@ -1,0 +1,22 @@
+{{- /* The GitHub App's webhook receiver in the manager (docs/platform/github-app.md):
+signed pull-request events remove the previews of a closed pull request. Reached
+through the backend HTTPRoute at /github/webhook. */ -}}
+{{- $ghw := (.Values.githubApp | default dict).webhook | default dict }}
+{{- if eq (include "kube-dc.github.webhookReceiver" .) "true" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "%s-github-webhook" (include "kube-dc.manager.fullname" .) | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+    app.kubernetes.io/component: github-webhook
+spec:
+  selector:
+    {{- include "kube-dc.manager.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: github-webhook
+      port: {{ $ghw.port | default 9445 }}
+      protocol: TCP
+      targetPort: github-webhook
+{{- end }}

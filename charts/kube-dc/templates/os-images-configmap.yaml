@@ -9,11 +9,23 @@ entry's effective `OS_IMAGE_URL` is derived at template time:
     per-cluster S3 mirror gets wired in without forking the chart.
 
   - Otherwise the entry's `upstreamURL` is used directly.
+  - Prepared-only families carry boot and sizing metadata for snapshot clones.
 
 The ConfigMap also surfaces `OS_IMAGE_UPSTREAM`, `OS_IMAGE_MIRROR_PATH`
 and `OS_IMAGE_SHA256` to every entry so the fleet's mirror-refresh
 CronJob (kube-dc-fleet/platform/cdi-os-mirror) has the full provenance
 trio without needing to read the chart values separately.
+
+The mirror imports a file only after a checksum check. What it checks
+against is the entry's `OS_IMAGE_SHA256` (must be 64 lowercase hex
+characters, or the render fails), the vendor checksum file at
+`OS_IMAGE_CHECKSUM_URL` (HTTPS, or the render fails), or the checksums
+the entry's discovery type reads. `requireChecksum`, a key of its own
+beside images.yaml, carries `osImages.requireChecksum` to the mirror. It
+is rendered only when the value is set: an upgrade with `--reuse-values`
+keeps the values of the previous chart, with no such key and a catalog
+whose entries may have no checksum, and the mirror reads a missing key
+as "not required".
 
 Entries with `containerdiskRepo`/`containerdiskTag` additionally render
 `OS_CONTAINERDISK_REPO`/`OS_CONTAINERDISK_TAG`: the refresh CronJob
@@ -23,6 +35,46 @@ cdi-os-catalog (docs/prd/vm-startup-implementation-plan.md M1-T03).
 
 See docs/prd/cdi-acceleration.md.
 */ -}}
+{{- /*
+Keep inline user data under 2048 bytes including console credentials.
+On unbaked catalog images, install the same drop-ins before the package
+can start the agent. Never switch storage after QGA may have written a
+Project key to the original file. Rotation would leave the old key active.
+*/ -}}
+{{- define "kube-dc.prepareProjectKey" -}}
+{{- $user := .user -}}
+{{- if or (eq $user "root") (not (regexMatch "^[a-z_][a-z0-9_-]{0,31}$" $user)) -}}
+  {{- fail "Project key isolation needs a non-root cloud user" -}}
+{{- end -}}
+{{- $files := required "missing Project key drop-ins" (.root.Files.Get "files/qga-project-key.yaml") | replace "@USER@" $user | fromYaml -}}
+{{- if hasKey $files "Error" }}{{ fail $files.Error }}{{ end -}}
+{{- $unit := ternary "ssh" "sshd" (has $user (list "ubuntu" "debian")) -}}
+{{- $ssh := "/etc/ssh/sshd_config.d/10-kube-dc-project-key.conf" -}}
+{{- $agent := "/etc/systemd/system/qemu-guest-agent.service.d/20-kube-dc-project-key.conf" -}}
+- |
+  (
+  set -eu
+  command -v qemu-ga && exit 0
+  [ "$(getent passwd {{ $user }}|cut -d: -f6)" = /home/{{ $user }} ] || exit 0
+  ssh={{ $ssh }}
+  agent={{ $agent }}
+  home=/home/kdc-project-{{ $user }}
+  [ ! -e "$ssh" ] && [ ! -e "$agent" ] || exit 0
+  mkdir -p "${ssh%/*}" "${agent%/*}" /run/sshd
+  cat >"$ssh" <<'EOF'
+{{ required "missing sshd policy" (index $files $ssh) | trimSuffix "\n" | indent 2 }}
+  EOF
+  sshd -T -C user={{ $user }} | grep -Fq "$home/.ssh/authorized_keys" || { rm "$ssh"; exit 0; }
+  mkdir -m755 "$home"
+  install -d -m700 -o {{ $user }} "$home/.ssh"
+  cat >"$agent" <<'EOF'
+{{ required "missing agent policy" (index $files $agent) | trimSuffix "\n" | indent 2 }}
+  EOF
+  systemctl daemon-reload
+  if systemctl is-active -q {{ $unit }}; then systemctl reload {{ $unit }}; fi
+  )
+  [ $? = 0 ] || exit 1
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -31,11 +83,37 @@ metadata:
   labels:
     app.kubernetes.io/component: os-images
 data:
+{{- if hasKey $.Values.osImages "requireChecksum" }}
+  requireChecksum: {{ ne (toString $.Values.osImages.requireChecksum) "false" | quote }}
+{{- end }}
   images.yaml: |
     images:
 {{- range $.Values.osImages.catalog }}
+  {{- if and .sha256 (not (regexMatch "^[0-9a-f]{64}$" (toString .sha256))) }}
+    {{- fail (printf "osImages.catalog entry %q: sha256 must be 64 lowercase hex characters, got %q" .osName (toString .sha256)) }}
+  {{- end }}
+  {{- if and .checksumURL (not (hasPrefix "https://" (toString .checksumURL))) }}
+    {{- fail (printf "osImages.catalog entry %q: checksumURL must be an https:// URL, got %q" .osName (toString .checksumURL)) }}
+  {{- end }}
       - OS_NAME: {{ .osName | quote }}
         CLOUD_USER: {{ .cloudUser | quote }}
+  {{- if .managedSSHCPU }}
+        MANAGED_SSH_CPU: {{ .managedSSHCPU | quote }}
+  {{- end }}
+  {{- if .preparedOnly }}
+        OS_IMAGE_PREPARED_ONLY: true
+        OS_IMAGE_URL: ""
+    {{- if .mirrorPath }}
+        OS_IMAGE_UPSTREAM: {{ .upstreamURL | default "" | quote }}
+        OS_IMAGE_MIRROR_PATH: {{ .mirrorPath | quote }}
+      {{- if .sha256 }}
+        OS_IMAGE_SHA256: {{ .sha256 | quote }}
+      {{- end }}
+      {{- if .checksumURL }}
+        OS_IMAGE_CHECKSUM_URL: {{ .checksumURL | quote }}
+      {{- end }}
+    {{- end }}
+  {{- else }}
         OS_IMAGE_URL: {{ include "kube-dc.osImageURL" (dict "entry" . "root" $) | quote }}
         OS_IMAGE_UPSTREAM: {{ .upstreamURL | quote }}
   {{- if .mirrorPath }}
@@ -44,11 +122,15 @@ data:
   {{- if .sha256 }}
         OS_IMAGE_SHA256: {{ .sha256 | quote }}
   {{- end }}
+  {{- if .checksumURL }}
+        OS_IMAGE_CHECKSUM_URL: {{ .checksumURL | quote }}
+  {{- end }}
   {{- if .containerdiskRepo }}
         OS_CONTAINERDISK_REPO: {{ .containerdiskRepo | quote }}
   {{- end }}
   {{- if .containerdiskTag }}
         OS_CONTAINERDISK_TAG: {{ .containerdiskTag | quote }}
+  {{- end }}
   {{- end }}
         MIN_MEMORY: {{ .minMemory | quote }}
         MIN_VCPU: {{ .minVCPU | quote }}
@@ -70,9 +152,13 @@ data:
   {{- end }}
   {{- if .cloudInit }}
         CLOUD_INIT: |
+    {{- if contains "# kube-dc:prepare-project-key" .cloudInit }}
+{{ .cloudInit | replace "  # kube-dc:prepare-project-key" (include "kube-dc.prepareProjectKey" (dict "user" .cloudUser "root" $) | indent 2) | indent 10 }}
+    {{- else }}
 {{ .cloudInit | indent 10 }}
+    {{- end }}
   {{- end }}
-  {{- if .discovery }}
+  {{- if and .discovery (or .mirrorPath (not .preparedOnly)) }}
         OS_IMAGE_DISCOVERY:
 {{ .discovery | toYaml | indent 10 }}
   {{- end }}

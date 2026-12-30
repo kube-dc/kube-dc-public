@@ -97,6 +97,8 @@ spec:
             kube_statefulset_status_replicas_ready{statefulset=~".*-etcd-etcd"}
               < kube_statefulset_replicas{statefulset=~".*-etcd-etcd"}
           for: 15m
+          # A gap in the metrics must not resolve the alert and send it again.
+          keep_firing_for: 15m
           labels:
             severity: critical
             service: kube-dc-managed-k8s

@@ -1,0 +1,313 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: vpnpeersets.security.kube-dc.com
+spec:
+  group: security.kube-dc.com
+  names:
+    kind: VPNPeerSet
+    listKind: VPNPeerSetList
+    plural: vpnpeersets
+    singular: vpnpeerset
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.gateway.name
+      name: Gateway
+      type: string
+    - jsonPath: .spec.revision
+      name: Revision
+      type: integer
+    - jsonPath: .status.appliedRevision
+      name: Applied
+      type: integer
+    - jsonPath: .status.configuredPeers
+      name: Peers
+      type: integer
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          VPNPeerSet is the peer list of one gateway, in the platform VPN namespace
+          and named by the gateway's UID. Holds public keys and addresses, no
+          secrets. Written only by the access service; status by the gateway agent.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: VPNPeerSetSpec is the effective answer to who may send what,
+              right now.
+            properties:
+              gateway:
+                description: Gateway identifies the VPNGateway this set belongs to.
+                properties:
+                  name:
+                    description: Name is the gateway's name.
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  namespace:
+                    description: Namespace is the gateway's Organization namespace.
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  uid:
+                    description: UID is the gateway's UID.
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                - namespace
+                - uid
+                type: object
+              peers:
+                description: Peers the gateway accepts.
+                items:
+                  description: VPNPeer is one device the gateway accepts and what
+                    it may reach.
+                  properties:
+                    certificateSerial:
+                      description: CertificateSerial of an OpenVPN device, as on the
+                        device.
+                      maxLength: 40
+                      pattern: ^[0-9a-f]{1,40}$
+                      type: string
+                    device:
+                      description: Device is the VPNDevice UID.
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    engine:
+                      description: Engine is the tunnel protocol of the device.
+                      enum:
+                      - wireguard
+                      - openvpn
+                      type: string
+                    expiresAt:
+                      description: ExpiresAt is when the gateway removes the peer
+                        on its own.
+                      format: date-time
+                      type: string
+                    owner:
+                      description: |-
+                        Owner is the subject of the device's owner in the Organization's
+                        realm, for an OpenVPN device: a gateway that asks for a sign-in at
+                        connect accepts only this person's sign-in.
+                      maxLength: 255
+                      type: string
+                    projects:
+                      description: |-
+                        Projects are the UIDs of the Projects this peer may reach whole. A
+                        gateway serves at most 16 Projects; with 1024 peers that bound keeps
+                        the peer set well under the API server's object size limit.
+                      items:
+                        maxLength: 36
+                        type: string
+                      maxItems: 16
+                      type: array
+                      x-kubernetes-list-type: set
+                    targetLists:
+                      description: |-
+                        TargetLists are indexes into the peer set's targetLists: what this
+                        peer reaches in Projects it does not reach whole. A gateway that
+                        predates target lists ignores them, so the peer reaches less, never
+                        more.
+                      items:
+                        format: int32
+                        maximum: 63
+                        minimum: 0
+                        type: integer
+                      maxItems: 64
+                      type: array
+                      x-kubernetes-list-type: set
+                    tunnelAddress:
+                      description: TunnelAddress is the device's address inside the
+                        tunnel.
+                      maxLength: 15
+                      type: string
+                      x-kubernetes-validations:
+                      - message: tunnelAddress must be an IPv4 address
+                        rule: isIP(self) && ip(self).family() == 4
+                    wireguardPublicKey:
+                      description: WireGuardPublicKey of a WireGuard device.
+                      pattern: ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$
+                      type: string
+                  required:
+                  - device
+                  - engine
+                  - expiresAt
+                  - tunnelAddress
+                  type: object
+                  x-kubernetes-validations:
+                  - message: a WireGuard peer needs wireguardPublicKey; an OpenVPN
+                      peer needs certificateSerial
+                    rule: (self.engine == 'wireguard') == has(self.wireguardPublicKey)
+                      && (self.engine == 'openvpn') == has(self.certificateSerial)
+                  - message: a peer reaches at least one Project or target list
+                    rule: (has(self.projects) && size(self.projects) > 0) || (has(self.targetLists)
+                      && size(self.targetLists) > 0)
+                maxItems: 1024
+                type: array
+              projects:
+                description: Projects attached to the gateway, at most 16.
+                items:
+                  description: VPNPeerSetProject is one attached Project as the gateway
+                    routes it.
+                  properties:
+                    cidr:
+                      description: CIDR is the Project's address block.
+                      maxLength: 18
+                      type: string
+                    dnsZone:
+                      description: DNSZone is the name suffix the gateway answers
+                        for this Project.
+                      maxLength: 253
+                      type: string
+                    link:
+                      description: Link is the gateway interface name of this Project's
+                        leg.
+                      maxLength: 15
+                      minLength: 1
+                      type: string
+                    namespace:
+                      description: Namespace is the Project namespace, whose Services
+                        the gateway watches.
+                      maxLength: 63
+                      minLength: 1
+                      type: string
+                    router:
+                      description: Router is the Project-side router address on the
+                        leg.
+                      maxLength: 15
+                      type: string
+                    uid:
+                      description: UID is the Project's UID.
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                  required:
+                  - cidr
+                  - link
+                  - namespace
+                  - router
+                  - uid
+                  type: object
+                maxItems: 16
+                type: array
+              revision:
+                description: Revision increases with every change.
+                format: int64
+                minimum: 0
+                type: integer
+              targetLists:
+                description: |-
+                  TargetLists are the distinct target lists the peers name, at most 64
+                  (the narrowed grants of all attached Projects together).
+                items:
+                  description: |-
+                    VPNPeerSetTargetList is one distinct list of narrowed destinations in a
+                    Project, shared by every peer whose grants name it.
+                  properties:
+                    cidrs:
+                      description: |-
+                        CIDRs are IPv4 blocks inside the Project block: the grant's address
+                        blocks and the addresses of its VirtualMachines, as the access service
+                        resolved them. The gateway ignores any block outside the Project's.
+                      items:
+                        maxLength: 18
+                        type: string
+                      maxItems: 64
+                      type: array
+                      x-kubernetes-list-type: set
+                    key:
+                      description: |-
+                        Key identifies the list by its Project and its targets as the grants
+                        declare them (a hash), so the access service can tell the same list
+                        again after a VirtualMachine address changes what it holds. The
+                        gateway ignores it.
+                      maxLength: 16
+                      pattern: ^[0-9a-f]*$
+                      type: string
+                    project:
+                      description: |-
+                        Project is the UID of the Project the list lies in. The list counts
+                        only while the peer set lists that Project.
+                      maxLength: 36
+                      minLength: 1
+                      type: string
+                    services:
+                      description: |-
+                        Services are Service names in the Project; the gateway resolves them
+                        from its own watch of the Project's Services.
+                      items:
+                        maxLength: 63
+                        type: string
+                      maxItems: 32
+                      type: array
+                      x-kubernetes-list-type: set
+                  required:
+                  - project
+                  type: object
+                maxItems: 64
+                type: array
+            required:
+            - gateway
+            - revision
+            type: object
+          status:
+            description: VPNPeerSetStatus is written by the gateway agent.
+            properties:
+              appliedAt:
+                description: AppliedAt is when AppliedRevision was applied.
+                format: date-time
+                type: string
+              appliedRevision:
+                description: AppliedRevision is the last spec revision the gateway
+                  applied.
+                format: int64
+                minimum: 0
+                type: integer
+              configuredPeers:
+                description: ConfiguredPeers is the number of peers the gateway holds.
+                format: int32
+                minimum: 0
+                type: integer
+              wireguardMTU:
+                description: |-
+                  WireGuardMTU is the tunnel MTU of the gateway's WireGuard interface,
+                  set when the gateway serves WireGuard. A WireGuard profile carries
+                  it: a client with a larger MTU sends packets the gateway's network
+                  does not carry, and its largest packets are lost.
+                  No upper bound: the agent writes the whole status in one patch, and a
+                  value refused here would stop appliedRevision from advancing.
+                format: int32
+                minimum: 576
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

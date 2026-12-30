@@ -1,0 +1,33 @@
+{{- /* Platform settings -> Integrations (docs/prd/integrations-settings.md
+§3.4): the backend reads the NetworkPolicies of the loki-audit namespace to
+tell whether they admit the hosted MCP pods. Read-only, that namespace only. */}}
+{{- $int := .Values.integrations | default dict }}
+{{- if $int.lokiNamespace }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-integrations-checks
+  namespace: {{ $int.lokiNamespace }}
+  labels:
+    {{- include "kube-dc.backend.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-integrations-checks
+  namespace: {{ $int.lokiNamespace }}
+  labels:
+    {{- include "kube-dc.backend.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kube-dc.backend.fullname" . }}-integrations-checks
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kube-dc.backend.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

@@ -1,0 +1,198 @@
+{{- if and .Values.manager.webhook.enabled .Values.manager.registry.enabled .Values.manager.registry.bucketAdmission }}
+{{- $platform := include "kube-dc.managedReferences.platformIdentityCEL" $ }}
+{{- $owner := "services.kube-dc.com/registry-bucket-owner" }}
+{{- $marker := "services.kube-dc.com/managed-by" }}
+{{- $runner := "system:serviceaccount:kube-dc-service-runner:kube-dc-service-runner" }}
+# =============================================================================
+# The managed container registry's bucket boundary
+# (kube-dc-services registry-delivery-plan.md "Production on S3", item 3).
+# Nothing here can stop an operation when a component fails (owner,
+# 2026-11-09; docs/prd/admission-webhooks-must-not-block-the-platform.md):
+#
+#   - protect-registry-bucket-claims (ValidatingAdmissionPolicy, evaluated in
+#     the API server, so it has no webhook to be unavailable): the services
+#     runner creates/deletes only a registry's own marked claim <root>-images
+#     and changes only the owner annotation on a tenant's claim; only the
+#     runner (or a cluster admin) sets that annotation, tenants may remove
+#     it; tenants may not create, change or delete a marked claim; the runner
+#     never writes a claim's status (Rook does). The matchConditions route
+#     only the runner's requests, an annotation that changes, and tenant
+#     writes that carry or touch the marker; they must stay a SUPERSET of
+#     what the validations refuse. object is null on DELETE and oldObject on
+#     CREATE: the matchConditions guard them by the operation, the variables
+#     by a null check, so no request can make an expression error.
+#   - registry-bucket-pods (webhook, internal/webhook/core/
+#     registry_bucket_webhook.go): a registry pod (marked, family registry)
+#     may reference only its own instance's Secrets/ConfigMaps and the
+#     credential Secret/ConfigMap of an ObjectBucketClaim bound to its
+#     instance. It needs live reads, so it stays a webhook, object-selected
+#     on registry pods and failing OPEN: an unreachable manager or a webhook
+#     error admits the pod (failurePolicy Ignore), and so does a failed read
+#     inside the handler (with a warning, a log line and a counter), rather
+#     than stopping it. The handler still refuses a pod that names a Secret or
+#     ConfigMap that is not its own (including one that does not exist yet).
+#     It is defence in depth behind the runner, which renders the pod, and
+#     the marker policy, which keeps tenants off it.
+# =============================================================================
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-registry-bucket-claims
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: kube-dc.com/project, operator: Exists}
+    resourceRules:
+      - apiGroups: ["objectbucket.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["objectbucketclaims", "objectbucketclaims/status"]
+  matchConditions:
+    - name: runner-owner-annotation-or-tenant-marker
+      expression: |-
+        (has(request.userInfo.username) && request.userInfo.username == '{{ $runner }}') ||
+        ((!has(request.subResource) || request.subResource == '') && (
+        (request.operation == 'CREATE' && has(object.metadata.annotations) && '{{ $owner }}' in object.metadata.annotations) ||
+        (request.operation == 'CREATE' && !{{ $platform }} && has(object.metadata.labels) && '{{ $marker }}' in object.metadata.labels) ||
+        (request.operation == 'UPDATE' && (
+          (has(object.metadata.annotations) && '{{ $owner }}' in object.metadata.annotations) != (has(oldObject.metadata.annotations) && '{{ $owner }}' in oldObject.metadata.annotations) ||
+          (has(object.metadata.annotations) && '{{ $owner }}' in object.metadata.annotations && object.metadata.annotations['{{ $owner }}'] != oldObject.metadata.annotations['{{ $owner }}']))) ||
+        (request.operation == 'UPDATE' && !{{ $platform }} && ((has(object.metadata.labels) && '{{ $marker }}' in object.metadata.labels) || (has(oldObject.metadata.labels) && '{{ $marker }}' in oldObject.metadata.labels))) ||
+        (request.operation == 'DELETE' && !{{ $platform }} && has(oldObject.metadata.labels) && '{{ $marker }}' in oldObject.metadata.labels)))
+  variables:
+    - name: runner
+      expression: has(request.userInfo.username) && request.userInfo.username == '{{ $runner }}'
+    - name: tenant
+      expression: |-
+        !{{ $platform }}
+    - name: admin
+      expression: has(request.userInfo.groups) && request.userInfo.groups.exists(g, g == 'system:masters' || g == 'platform:admin')
+    - name: status
+      expression: has(request.subResource) && request.subResource == 'status'
+    - name: create
+      expression: request.operation == 'CREATE' && !variables.status
+    - name: update
+      expression: request.operation == 'UPDATE' && !variables.status
+    - name: delete
+      expression: request.operation == 'DELETE'
+    - name: newOwner
+      expression: object != null && has(object.metadata.annotations) && '{{ $owner }}' in object.metadata.annotations
+    - name: oldOwner
+      expression: oldObject != null && has(oldObject.metadata.annotations) && '{{ $owner }}' in oldObject.metadata.annotations
+    - name: newOwnerValue
+      expression: "variables.newOwner ? object.metadata.annotations['{{ $owner }}'] : ''"
+    - name: oldOwnerValue
+      expression: "variables.oldOwner ? oldObject.metadata.annotations['{{ $owner }}'] : ''"
+    - name: ownerChanged
+      expression: variables.newOwner && (!variables.oldOwner || variables.oldOwnerValue != variables.newOwnerValue)
+    - name: newMarked
+      expression: object != null && has(object.metadata.labels) && '{{ $marker }}' in object.metadata.labels
+    - name: oldMarked
+      expression: oldObject != null && has(oldObject.metadata.labels) && '{{ $marker }}' in oldObject.metadata.labels
+    # A registry's own claim: marked by the services, with an instance UID,
+    # family registry.
+    - name: newRegistryClaim
+      expression: |-
+        variables.newMarked && object.metadata.labels['{{ $marker }}'] == 'kube-dc-services' &&
+          'services.kube-dc.com/instance-uid' in object.metadata.labels && object.metadata.labels['services.kube-dc.com/instance-uid'] != '' &&
+          'services.kube-dc.com/family' in object.metadata.labels && object.metadata.labels['services.kube-dc.com/family'] == 'registry'
+    - name: oldRegistryClaim
+      expression: |-
+        variables.oldMarked && oldObject.metadata.labels['{{ $marker }}'] == 'kube-dc-services' &&
+          'services.kube-dc.com/instance-uid' in oldObject.metadata.labels && oldObject.metadata.labels['services.kube-dc.com/instance-uid'] != '' &&
+          'services.kube-dc.com/family' in oldObject.metadata.labels && oldObject.metadata.labels['services.kube-dc.com/family'] == 'registry'
+    # The runner's update of a tenant's claim changes nothing but the owner
+    # annotation (status, managedFields, resourceVersion, generation aside).
+    - name: onlyOwnerChanged
+      expression: |-
+        variables.update &&
+          has(object.spec) == has(oldObject.spec) && (!has(object.spec) || object.spec == oldObject.spec) &&
+          has(object.metadata.labels) == has(oldObject.metadata.labels) && (!has(object.metadata.labels) || object.metadata.labels == oldObject.metadata.labels) &&
+          has(object.metadata.finalizers) == has(oldObject.metadata.finalizers) && (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers) &&
+          has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences) && (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences == oldObject.metadata.ownerReferences) &&
+          (!has(oldObject.metadata.annotations) || oldObject.metadata.annotations.all(k, k == '{{ $owner }}' ||
+            (has(object.metadata.annotations) && k in object.metadata.annotations && object.metadata.annotations[k] == oldObject.metadata.annotations[k]))) &&
+          (!has(object.metadata.annotations) || object.metadata.annotations.all(k, k == '{{ $owner }}' ||
+            (has(oldObject.metadata.annotations) && k in oldObject.metadata.annotations)))
+    # The runner acting on a tenant's (unmarked) claim: the one case whose
+    # own rules replace the general ones below.
+    - name: runnerOnTenantClaim
+      expression: variables.update && variables.runner && !variables.oldMarked
+  validations:
+    - expression: '!(variables.status && variables.runner)'
+      message: "A bucket claim's status is the bucket provisioner's; the services runner never writes it."
+    # CREATE
+    - expression: |-
+        !(variables.create && variables.runner &&
+          (!variables.newRegistryClaim || !object.metadata.name.endsWith('-images') || object.metadata.name == '-images'))
+      message: "The services runner creates only a registry's own bucket claim: named <root>-images, labelled {{ $marker }}=kube-dc-services, services.kube-dc.com/instance-uid=<instance UID> and services.kube-dc.com/family=registry."
+    - expression: '!(variables.create && variables.runner && variables.newOwner)'
+      message: "A registry's own bucket claim is bound by its labels, not by {{ $owner }}."
+    - expression: '!(variables.create && !variables.runner && variables.tenant && variables.newMarked)'
+      message: "A bucket claim carrying {{ $marker }} is the platform's to create."
+    - expression: '!(variables.create && !variables.runner && variables.newOwner && !variables.admin)'
+      message: "{{ $owner }} claims the bucket for a registry; only the services runner sets it."
+    # DELETE
+    - expression: '!(variables.delete && variables.runner && !variables.oldRegistryClaim)'
+      message: "The services runner deletes only a registry's own bucket claim; an existing bucket is released, never deleted."
+    - expression: '!(variables.delete && !variables.runner && variables.tenant && variables.oldMarked)'
+      message: "This bucket claim is platform-managed ({{ $marker }})."
+    # UPDATE, the runner on a tenant's claim
+    - expression: '!(variables.runnerOnTenantClaim && !variables.onlyOwnerChanged)'
+      message: "This bucket claim is the tenant's: the services runner may change only {{ $owner }} on it."
+    - expression: "!(variables.runnerOnTenantClaim && variables.newOwner && variables.newOwnerValue == '')"
+      message: "{{ $owner }} must name a registry instance UID."
+    - expression: '!(variables.runnerOnTenantClaim && variables.oldOwner && variables.newOwner && variables.oldOwnerValue != variables.newOwnerValue)'
+      message: "This bucket claim is claimed by another registry; it is released before another registry claims it."
+    # UPDATE, everyone else
+    - expression: '!(variables.update && !variables.runnerOnTenantClaim && variables.tenant && (variables.oldMarked || variables.newMarked))'
+      message: "This bucket claim is platform-managed ({{ $marker }})."
+    - expression: '!(variables.update && !variables.runner && variables.ownerChanged && !variables.admin)'
+      message: "{{ $owner }} claims the bucket for a registry; only the services runner sets it (removing it releases the bucket)."
+    - expression: '!(variables.update && variables.runner && variables.oldMarked && variables.ownerChanged)'
+      message: "{{ $owner }} is set only on a tenant's bucket claim."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-registry-bucket-claims
+spec:
+  policyName: protect-registry-bucket-claims
+  validationActions: ["Deny"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: kube-dc-registry-buckets
+  annotations:
+    cert-manager.io/inject-ca-from: {{ .Release.Namespace }}/{{ include "kube-dc.manager.fullname" . }}-webhook-serving-cert
+webhooks:
+  - name: registry-bucket-pods.kube-dc.com
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    # Fail open: this check must never stop a pod when the manager is
+    # unreachable or errs (see above).
+    failurePolicy: Ignore
+    timeoutSeconds: 5
+    matchPolicy: Equivalent
+    namespaceSelector:
+      matchExpressions:
+        - {key: kube-dc.com/project, operator: Exists}
+    objectSelector:
+      matchExpressions:
+        - {key: services.kube-dc.com/managed-by, operator: Exists}
+        - {key: services.kube-dc.com/family, operator: In, values: ["registry"]}
+    clientConfig:
+      service:
+        name: {{ include "kube-dc.manager.fullname" . }}-webhook
+        namespace: {{ .Release.Namespace }}
+        path: /validate-registry-buckets
+    rules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+        scope: Namespaced
+{{- end }}

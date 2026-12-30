@@ -1,0 +1,207 @@
+{{- if include "kube-dc.vmSSH.enabled" . }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-vm-ssh
+rules:
+  {{- $updates := include "kube-dc.vmSSH.guestUpdateMode" . }}
+  {{- if ne $updates "off" }}
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    resourceNames: ["vmsshaccesses.security.kube-dc.com"]
+    verbs: ["get"]
+  {{- end }}
+  {{- if has $updates (list "canary" "on") }}
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingadmissionpolicies", "validatingadmissionpolicybindings"]
+    resourceNames: ["protect-vm-ssh-image-selection", "protect-vm-ssh-image-publishers"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create"]
+  {{- end }}
+  # The sidecar reads its topology (Organizations, Projects, Namespaces, VMs,
+  # VMIs) from a watch; see internal/vmssh/topology_cache.go.
+  - apiGroups: ["kube-dc.com"]
+    resources: ["organizations", "projects"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["kube-dc.com"]
+    resources: ["fips"]
+    verbs: ["list"]
+  - apiGroups: ["kubeovn.io"]
+    resources: ["ips", "subnets"]
+    verbs: ["get"]
+  - apiGroups: ["kubevirt.io"]
+    resources: ["virtualmachines", "virtualmachineinstances"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  {{- if .Values.backend.vmSSH.launcherAudience }}
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+  {{- end }}
+  # watch: the guest hub wakes held guest requests and invalidates cached guest
+  # state when an access record changes.
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vmsshaccesses"]
+    verbs: ["get", "create", "update", "list", "watch"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vmsshaccesses/status"]
+    verbs: ["update"]
+  {{- if .Values.backend.vmSSH.adoptionProjects }}
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["mutatingwebhookconfigurations"]
+    resourceNames: [{{ printf "%s-mutating" (include "kube-dc.manager.fullname" .) | quote }}]
+    verbs: ["get"]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingadmissionpolicies", "validatingadmissionpolicybindings"]
+    resourceNames: ["protect-vm-ssh-adoption-operation", "protect-vm-ssh-provision", "protect-vm-ssh-legacy-namespace-attestation", "protect-vm-ssh-access", "protect-vm-ssh-membership", "protect-vm-ssh-provision-identity", "protect-vm-ssh-mode", "protect-vm-ssh-data-disk-requests", "protect-vm-ssh-launcher-vmis", "protect-vm-ssh-launcher-pods", "protect-vm-ssh-token-requests", "protect-vm-ssh-held-start", "protect-vm-ssh-reserved-resources", "prohibit-vm-ssh-static-tokens", "prohibit-vm-ssh-role-bindings"]
+    verbs: ["get"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    verbs: ["get"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vmsshadoptionoperations"]
+    verbs: ["get", "create"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vmsshadoptionoperations/status"]
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims", "persistentvolumes"]
+    verbs: ["get"]
+  # The migration preview reads which guest agent commands the VM allows, to
+  # name the AlmaLinux prerequisite before a migration starts
+  # (internal/vmssh/additive_guest_agent.go).
+  - apiGroups: ["subresources.kubevirt.io"]
+    resources: ["virtualmachineinstances/guestosinfo"]
+    verbs: ["get"]
+  {{- end }}
+  {{- $catalog := ne (include "kube-dc.vmSSH.catalogMode" .) "off" }}
+  {{- if (include "kube-dc.vmSSH.enrollmentOrigin" $) }}
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vmsshprovisions"]
+    verbs: ["get"{{ if or .Values.backend.vmSSH.ephemeralCreateImages $catalog }}, "create"{{ end }}]
+  {{- end }}
+  {{- if $catalog }}
+  # Project image catalog acceptance writer (contract §5): direct GETs only,
+  # and status updates that admission confines to one appended acceptance.
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vmsshprojectimagecatalogs"]
+    verbs: ["get"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vmsshprojectimagecatalogs/status"]
+    verbs: ["update"]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingadmissionpolicies", "validatingadmissionpolicybindings"]
+    # Exactly the objects the acceptance verifier reads (contract §7.2).
+    resourceNames: ["protect-vm-ssh-provision", "protect-vm-ssh-provision-dynamic-root", "protect-vm-ssh-project-image-catalog", "protect-vm-ssh-root-catalog-marker", "protect-vm-ssh-root-blocks"]
+    verbs: ["get"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-vm-ssh
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "kube-dc.backend.fullname" . }}-vm-ssh
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kube-dc.backend.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-vm-ssh-membership
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vmsshmemberships"]
+    verbs: ["get", "list", "watch"{{ if .Values.backend.vmSSH.directorySecretName }}, "create", "update"{{ end }}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-vm-ssh-membership
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kube-dc.backend.fullname" . }}-vm-ssh-membership
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kube-dc.backend.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- if ne (include "kube-dc.vmSSH.catalogMode" .) "off" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-vm-ssh-root-blocks
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["vm-ssh-root-blocks"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-vm-ssh-root-blocks
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kube-dc.backend.fullname" . }}-vm-ssh-root-blocks
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kube-dc.backend.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kube-dc.manager.fullname" . }}-vm-ssh-membership
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vmsshmemberships"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+{{- if and (eq .Values.manager.rbac.mode "scoped") (.Values.backend.vmSSH | default dict).launcherAudience }}
+  # vm_ssh_launcher.go verifies the audience with this account alone.
+  # The subresource is created on a named ServiceAccount in this namespace.
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: [{{ printf "vm-ssh-probe-%s" (include "kube-dc.manager.fullname" .) | trunc 63 | trimSuffix "-" | quote }}]
+    verbs: ["create"]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kube-dc.manager.fullname" . }}-vm-ssh-membership
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kube-dc.manager.fullname" . }}-vm-ssh-membership
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kube-dc.manager.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

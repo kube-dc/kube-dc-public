@@ -99,10 +99,10 @@ spec:
               releaseDigest:
                 description: |-
                   ReleaseDigest, when set, is the sha256 of the artifact the named snapshot was
-                  built from ("sha256:..."). The controller records a mismatch rather than
-                  silently serving an image whose provenance does not match what Git claims —
-                  the failure mode that mutable /latest/ URLs produced, where identical Git could
-                  mean different bytes on two clusters.
+                  built from ("sha256:..."). It never stops seeding. For a Block selection whose
+                  snapshot carries matching release metadata, Projects get a versioned release
+                  mirror; otherwise the named snapshot is seeded as a regular golden and the
+                  manager logs why the digest was not used.
                 type: string
               snapshotName:
                 description: |-

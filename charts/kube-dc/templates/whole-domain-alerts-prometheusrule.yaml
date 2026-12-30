@@ -1,0 +1,46 @@
+{{- if .Values.platformComponentAlerts.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kube-dc-whole-domain
+  namespace: {{ .Release.Namespace }}
+  labels:
+    release: {{ .Values.platformComponentAlerts.prometheusReleaseLabel | default "monitoring" }}
+spec:
+  groups:
+    - name: kube-dc.whole-domain
+      rules:
+        - alert: KubeDCWholeDomainListenerNotProgrammed
+          expr: |
+            (kube_dc_manager_whole_domain_listener_programmed == 0)
+            and on (verifieddomain, listener) label_replace(kube_dc_manager_whole_domain_certificate_valid == 1, "listener", "$1", "certificate", "(.*)")
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: A whole-domain listener has a valid certificate and is waiting for Gateway programming
+        - alert: KubeDCWholeDomainHandoffDelayed
+          expr: time() - kube_dc_manager_whole_domain_waiting_since_timestamp_seconds{blocked_by="platform"} > 1800
+          labels:
+            severity: warning
+          annotations:
+            summary: A whole-domain Service move or release has waited on the platform for 30 minutes
+        - alert: KubeDCWholeDomainRenewalLate
+          expr: |
+            (kube_dc_manager_whole_domain_renewal_late == 1)
+            and on (verifieddomain) (kube_dc_manager_whole_domain_challenge_record_matches == 1)
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: A delegated wildcard or apex certificate is nearing expiry with a working challenge record
+        - alert: KubeDCWholeDomainTLSOverlap
+          expr: |
+            (kube_dc_manager_whole_domain_overlap == 1)
+            unless on (verifieddomain) kube_dc_manager_whole_domain_waiting_since_timestamp_seconds
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: A whole-domain TLS listener overlaps another listener outside a Service move or release
+{{- end }}

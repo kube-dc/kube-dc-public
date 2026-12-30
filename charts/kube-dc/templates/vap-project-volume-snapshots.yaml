@@ -1,0 +1,79 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: project-volume-snapshots
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: kube-dc.com/project, operator: Exists}
+    resourceRules:
+      - apiGroups: [snapshot.storage.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [volumesnapshots]
+        scope: Namespaced
+  matchConditions:
+    - name: project-identity
+      expression: {{ printf "!(%s)" (include "kube-dc.managedReferences.cloneIdentityCEL" .) | quote }}
+  validations:
+    - expression: |-
+        has(object.spec.source.persistentVolumeClaimName) &&
+        !has(object.spec.source.volumeSnapshotContentName)
+      message: Create the snapshot from a PersistentVolumeClaim in this project.
+    - expression: |-
+        (!has(object.metadata.name) || !object.metadata.name.startsWith('golden-')) &&
+        (!has(object.metadata.generateName) || !object.metadata.generateName.startsWith('golden-')) &&
+        (!has(object.metadata.labels) ||
+          (!('kube-dc.com/golden-os' in object.metadata.labels) &&
+            object.metadata.labels[?'kube-dc.com/managed-by'].orValue('') != 'kube-dc-project-controller'))
+      message: Golden snapshot names and labels are reserved for the platform.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: project-volume-snapshots
+spec:
+  policyName: project-volume-snapshots
+  validationActions: [Deny]
+---
+{{- /* Project admins and developers may delete their own snapshots; the
+golden image snapshots the Project controller seeds into every Project stay
+with the platform (kube-dc#580). Namespace teardown and the controller are
+platform identities and are not matched. */}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: project-golden-snapshots-kept
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: kube-dc.com/project, operator: Exists}
+    resourceRules:
+      - apiGroups: [snapshot.storage.k8s.io]
+        apiVersions: [v1]
+        operations: [DELETE]
+        resources: [volumesnapshots]
+        scope: Namespaced
+  matchConditions:
+    - name: tenant-identity
+      expression: {{ printf "!(%s)" (include "kube-dc.managedReferences.platformIdentityCEL" .) | quote }}
+  validations:
+    - expression: |-
+        !oldObject.metadata.name.startsWith('golden-') &&
+        (!has(oldObject.metadata.labels) ||
+          (!('kube-dc.com/golden-os' in oldObject.metadata.labels) &&
+            oldObject.metadata.labels[?'kube-dc.com/managed-by'].orValue('') != 'kube-dc-project-controller'))
+      reason: Forbidden
+      message: Golden image snapshots belong to the platform.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: project-golden-snapshots-kept
+spec:
+  policyName: project-golden-snapshots-kept
+  validationActions: [Deny]

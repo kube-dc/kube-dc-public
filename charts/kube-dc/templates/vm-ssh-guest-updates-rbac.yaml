@@ -1,0 +1,31 @@
+{{- $mode := include "kube-dc.vmSSH.guestUpdateMode" . }}
+{{- if and (include "kube-dc.vmSSH.enabled" .) (ne $mode "off") }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-vm-ssh-guest-updates
+  namespace: vm-ssh-image-candidates
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    {{- if eq $mode "report" }}
+    resourceNames: ["vm-ssh-managed-images"]
+    {{- else }}
+    resourceNames: ["vm-ssh-managed-images", "kube-dc-trusted-ca"]
+    {{- end }}
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kube-dc.backend.fullname" . }}-vm-ssh-guest-updates
+  namespace: vm-ssh-image-candidates
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kube-dc.backend.fullname" . }}-vm-ssh-guest-updates
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kube-dc.backend.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

@@ -1,3 +1,10 @@
+# Secure controller-runtime metrics with certificates issued for each metrics Service.
+# Supply the scrape credential Secret in the ServiceMonitor namespace.
+controllerMetricsTLS:
+  enabled: false
+  clusterIssuer: kube-dc-internal-ca-issuer
+  credentialSecret: kube-dc-platform-metrics-auth
+
 kubeApiExternalUrl: "" # Required, example: "kube-api.example.com:6443"
 
 # How infra-side platform controllers in dual-homed project namespaces reach
@@ -127,6 +134,28 @@ gpu:
 # own.
 s3Endpoint: ""  # example: "https://s3.example.com"
 
+# Address the platform's own components use for the Ceph RGW admin API
+# (`/admin/...`: S3 key management, quota and usage reads, bucket key
+# rotation). Threaded into kube-dc-manager and kube-dc-backend as the
+# S3_ADMIN_ENDPOINT env.
+#
+# Empty (default): admin calls go to `s3Endpoint`, so the public S3 route
+# has to keep serving `/admin`.
+#
+# Set it to an address only the cluster reaches, such as the RGW Service
+# (`http://<service>.<namespace>.svc:<port>`), and no platform component
+# needs `/admin` at the public address any more: the operator can then
+# block that path on the public S3 route. Tenants never receive this
+# address; endpoints in API responses, bucket ConfigMaps, presigned URLs
+# and backup settings keep `s3Endpoint`.
+#
+# Use `https://`, or plain `http://` to a Service name of the form
+# `<service>.<namespace>.svc` (optionally followed by `.cluster.local`),
+# with no path. The manager and the backend refuse any other value: their
+# admin calls then fail with a configuration error and do not fall back to
+# `s3Endpoint`.
+s3AdminEndpoint: ""  # example: "http://rook-ceph-rgw-my-store.rook-ceph.svc:80"
+
 # Object storage (Rook Ceph RGW).
 #
 # Ceph RGW admin capabilities are not scoped to the user holding them: a
@@ -236,6 +265,12 @@ platformTrustBundle:
 podSecurityBaseline:
   escapeActions: [Deny, Audit]
   actions: [Warn, Audit]
+  # Managed GitHub runners (kube-dc-services): their rootless BuildKit sidecar
+  # needs Unconfined seccomp and AppArmor. Set both to let exactly that
+  # container through, in pods the ARC controller creates; off when empty.
+  #   controllerServiceAccount: system:serviceaccount:arc-systems:kube-dc-arc-gha-rs-controller
+  #   image: docker.io/shalb/kube-dc-github-buildkit@sha256:
+  runnerBuildkit: {}
 
 # Tenants cannot choose where a pod or VM plugs into OVN
 # (templates/vap-ovn-steering.yaml): only KubeVirt creates virt-launcher pods,
@@ -243,6 +278,51 @@ podSecurityBaseline:
 # sidecar hooks. On UPDATE only an added or changed key is refused.
 ovnSteeringGuard:
   actions: [Deny, Audit]
+  # Opt in only when the chart-managed validator is installed.
+  projectVMStaticIPv4: false
+
+# A Pod or VM in a Project may name only network attachments of its own
+# namespace (templates/vap-project-network-attachments.yaml). Without it a
+# Project could join another Project's subnet by naming that Project's
+# NetworkAttachmentDefinition. On UPDATE only an added or changed value is
+# refused. [Audit] records what would be refused without refusing it.
+projectNetworkAttachmentGuard:
+  actions: [Deny, Audit]
+
+# Require explicit container security contexts in reviewed projects only.
+# Keep VPN, builder and managed workloads in warning mode until qualified.
+tenantWorkloadSecurity:
+  # Select newly installed project namespaces by their platform-owned label.
+  # Existing clouds can instead use the per-project rollout lists below.
+  allProjects: false
+  # Stop automatic API token mounts on the default account in reviewed
+  # project namespaces independently of the other workload restrictions.
+  defaultAccountProjects: []
+  # Applies even to projects still migrating other security settings.
+  networkProjects: []
+  # Deny the other restrictions while auditing missing RuntimeDefault.
+  seccompWarnProjects: []
+  # Optional for the verified controller-created rootless BuildKit path only.
+  allowControllerBuilds: false
+  # disabled blocks both build controllers. kata requires kdc-kata, a
+  # qualified worker and admission. legacy is only for phased upgrades.
+  buildIsolation: legacy
+  runnerController: system:serviceaccount:arc-systems:kube-dc-arc-gha-rs-controller
+  warnProjects: []
+  enforceProjects: []
+
+# Opt in exact dual-network project namespaces after confirming the Kube-OVN
+# build and Kyverno policies.kyverno.io/v1 support. Existing pods keep their
+# current bindings until recreated. Verify both logical ports after rollout.
+tenantPortSecurity:
+  allProjects: false
+  projects: []
+  # Explicitly migrate project resolvers, one project at a time. Requires a
+  # project-scoped Corefile, standard Kube-OVN template and manager webhook.
+  # Only the named kube-system resolver deployments depend on this webhook.
+  dnsAllProjects: false
+  dnsProjects: []
+  dnsImage: "coredns/coredns:1.15.0@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26"
 
 # Supplemental OBC guard for legacy platform backup suffixes. Custom tenant
 # names remain supported. New platform backup claims use unpredictable generated
@@ -251,16 +331,12 @@ bucketNameGuard:
   actions: [Deny, Audit]
 
 manager:
-  # One replica is sufficient for the default feature set. Enabling
-  # projectNetwork requires at least two: its attachment admission path fails
-  # closed, so a single manager would turn every rollout/drain into an outage
-  # for VLAN-attached workloads. The chart enforces the relationship.
-  #
-  # Two by default since v0.6.21: the managed-services gates (references,
-  # token, child marker, connect) fail closed on pod, claim, Secret and token
-  # creation in every project namespace, so the webhook server has to survive
-  # a rollout or a drain. Leader election keeps one active controller; every
-  # replica serves the webhooks. The PodDisruptionBudget keeps one available.
+  rbac:
+    # preview adds an unbound role and Warn/Audit delegation policies. scoped is a qualification target.
+    mode: legacy
+  # Two replicas keep fail-closed admission available during rollouts
+  # and drains. Project networking and managed services both depend on
+  # these webhooks. One replica leads and both serve admission requests.
   replicaCount: 2
   # The backend's Keycloak admin client id, when the backend is given it
   # through extraEnv rather than backend.keycloakAdminClient.secretName. The
@@ -287,6 +363,9 @@ manager:
   # Empty = 60 (the Kubernetes default). Set it when the API server runs with a
   # longer timeout, so the namespace reuse cool-down floor follows it.
   apiServerRequestTimeoutSeconds: ""
+  # Custom hostnames an organization may hold when its
+  # spec.exposure.customHostnameLimit is unset (technical names do not count).
+  exposureCustomHostnamesDefault: 64
   # OVN options:gateway_mtu on every Project router's gateway ports, e.g. "1300"
   # where pods run MTU 1300. Packets from outside larger than this get ICMP
   # "fragmentation needed" at the gateway instead of being lost in the overlay.
@@ -411,6 +490,13 @@ manager:
   # json (one JSON object per line, for Loki `| json`) or console (human-readable).
   logFormat: json
   keycloakDebug: false
+  # Operator-supplied comma-separated OVN host and database Service IPs.
+  ovnDatabaseIPv4: ""
+  ovnTransport:
+    # First provision both client and server Secrets and qualify the OVN controller.
+    enabled: false
+    servers: ""
+    proxyImage: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
   ovnDbIps: "" # Required, example: "tcp:192.168.0.1:6641"
 
   # Authenticated controller-runtime metrics. The endpoint uses delegated
@@ -439,6 +525,10 @@ manager:
         # - namespace: monitoring
         #   name: prometheus-k8s
 
+  # Enable only after qualifying switch-local cloud FIPs on the default subnet.
+  cloudFIPHairpin: false
+  # The release-tested controller must preserve managed hairpin LBs during GC.
+  cloudFIPHairpinControllerTag: ""
   # Enable only after FIP traffic and lifecycle qualification on this installation.
   fipSourcePolicy:
     enabled: false
@@ -457,6 +547,11 @@ manager:
   # cert-manager installed; the security CRDs will still apply, but
   # defaulting + validation will be bypassed.
   webhook:
+    # Tools for removing Helm-owned entries retired by the target chart.
+    cleanupImage: shalb/kubectl-jq:v1.35.9@sha256:725cf211eb49cb524923dbede54e3f32e1530a903a24e0ba53a3305aaf0cd77d
+    # Exact names of extra entries injected by a Helm post-renderer into
+    # the chart's admission configurations. Keep them during hook cleanup.
+    preserveEntries: []
     enabled: true
     # Hand-off of the three broad fail-closed gates (docs/prd/
     # admission-webhooks-must-not-block-the-platform.md, step 2b):
@@ -621,6 +716,58 @@ manager:
   # ever adopted afterwards. The canary namespace stays either way.
   nonControllerOwnerEdges: attested
 
+  # Verified organization domains (docs/internal/custom-domains.md, option B).
+  # The VerifiedDomain CRD and its controller are always installed: an org
+  # admin adds a domain and publishes the TXT record the manager shows. With
+  # enforce, a Service may claim a custom route hostname (outside the platform
+  # domain) only when a verified domain of its organization covers it.
+  # Hostnames already held when enforcement first runs are recorded once
+  # (ConfigMap kube-dc-grandfathered-hostnames in the Gateway namespace) and
+  # keep working; a refused claim leaves the route already published as it is.
+  # This is the installation default: a superadmin can turn enforcement on or
+  # off in the admin console (Settings > Custom domains, ConfigMap
+  # custom-domains-config), which takes precedence. Set false explicitly
+  # for installations that do not require organization domain verification.
+  verifiedDomains:
+    enforce: true
+
+  # Platform wildcard listeners for technical names. Each entry names a
+  # domain, a ListenerSet, a sectionName and a purpose of apps or agents.
+  # Set default: true on at most one entry. An empty list keeps base-domain
+  # names with their own certificates and listeners.
+  exposureDomains: []
+
+  # Whole-domain listener settings for verified organization domains.
+  wholeDomain:
+    enabled: false
+    delegationZone: ""
+    delegatedIssuer: ""
+    # Authenticated cert-manager controller for this dedicated ACME account.
+    certManagerServiceAccount: system:serviceaccount:cert-manager:cert-manager
+    trustBundle: ""
+
+  # Managed container registry identity (kube-dc-services family `registry`):
+  # the registry profile on project namespaces, the kube-dc-registry audience
+  # client and scope in every organization realm, the kdc_registry group
+  # attribute, the platform pull Secrets kdc-registry-<registry> and builds on
+  # push into a managed registry. Additive; nothing happens for a project
+  # until a registry ManagedService lists it. false turns it all off.
+  registry:
+    enabled: true
+    # The registry bucket boundary (templates/registry-bucket-webhook.yaml):
+    # the services runner may create a registry's own ObjectBucketClaim
+    # <root>-images and set or clear only
+    # services.kube-dc.com/registry-bucket-owner on a tenant's claim; a
+    # registry pod may read only its own Secrets/ConfigMaps and those of a
+    # bucket claim bound to its instance. Neither half can stop an operation
+    # when something fails: the claim rules are a ValidatingAdmissionPolicy
+    # (evaluated in the API server), the pod check fails open (an unreachable
+    # manager admits the pod; a manager of this release also admits a pod it
+    # could not verify). Either rollout order is safe: this release's
+    # manager still judges claims behind an older chart. Enabled for installations offering
+    # S3-backed registries (registry-production).
+    bucketAdmission: true
+
   # Tenant Networking v2 — infra-attachment pod webhook
   # (docs/prd/tenant-networking-v2.md). Gives pods in opted-in project
   # namespaces (labelled network.kube-dc.com/infra-attachment=enabled) a second
@@ -759,16 +906,53 @@ manager:
     # password: <KEYCLOAK_PASSWORD>
     # masterRealm: <KEYCLOAK_MASTER_REALM_NAME>
     # consoleUrl: <KUBE_DC_CONSOLE_URL>
+    #
+    # adminUrl (optional): an address inside the cluster that the manager uses
+    # for its own Keycloak admin calls, for example
+    # https://keycloak.keycloak.svc. Set it when the public Keycloak address
+    # must stop serving the master realm's admin paths; set
+    # backend.keycloakAdminClient.url with it.
+    #  - Not set, null or "" (the default): the manager sends these calls to
+    #    `url`, as it always has, and the master-config Secret has no
+    #    admin_url key.
+    #  - What it may be: https://, then a lowercase DNS name or an IPv4
+    #    address, then optionally a port (1-65535) and a plain path (parts
+    #    of letters, digits and . _ ~ - that each start with a letter or
+    #    digit), with at most one slash at the end.
+    #    No user name or password, no query, no fragment, no %, no IPv6
+    #    literal, no upper case in the host, no space anywhere. The manager,
+    #    this chart and the backend check the same rule. A value that is set
+    #    and breaks it stops the install or upgrade with an error; so does one
+    #    that is not a string (false, 0, a map). It is never read as "not set".
+    #  - Keycloak must have a FIXED hostname (its `hostname` option set to the
+    #    public address, not taken from each request). Keycloak then builds
+    #    token issuers and the links in its e-mails from that hostname. Where
+    #    the hostname follows the request, a call that arrives at the inside
+    #    address would get the inside address in them: verification and
+    #    invitation mails would carry links nobody outside can open. Do not
+    #    set this value there.
+    #  - The certificate of that address must be trusted by the manager: add
+    #    its CA to the bundle named in manager.trustedCA.
+    #  - Only the manager's admin calls move. Sign-in addresses, redirect
+    #    URIs, token issuers and the console address in each Organization's
+    #    realm-access Secret keep `url`.
+    #  - To go back, set it to the same value as `url`. Removing the line is
+    #    not enough: a key can stay in an existing Secret after an upgrade stops
+    #    rendering it. To remove the key itself, delete admin_url from the
+    #    master-config Secret and restart the manager. In a Secret edited by
+    #    hand, an admin_url that holds only spaces, or has a space or a line
+    #    break before or after the address, is an error, not "not set".
+    # adminUrl: ""
 
   image:
     repository: shalb/kube-dc-manager
     pullPolicy: IfNotPresent
     # Optional immutable digest; the tag remains the release label.
-    digest: ""
+    digest: "sha256:31f3b46109fde5b6f5f0bb395d7990df796a8dbec62a6c565ad1e07ad7933550"
     # Explicit manager default for the scope-aware release. appVersion retains
     # the deployed bundle label and other components' fallback tags. Fleet
     # supplies the installation's reviewed tag and immutable digest.
-    tag: v0.9.12-security.20261030.1
+    tag: v0.9.41-rc1
 
   imagePullSecrets: []
   nameOverride: ""
@@ -835,7 +1019,7 @@ frontend:
     repository: shalb/kube-dc-ui-frontend
     pullPolicy: IfNotPresent
     # UI artifacts follow their independent reviewed release line.
-    tag: "v0.9.13"
+    tag: "v0.9.41-rc1"
 
   imagePullSecrets: []
   nameOverride: ""
@@ -932,7 +1116,7 @@ adminFrontend:
     repository: shalb/kube-dc-admin-frontend
     # UI artifacts follow their independent reviewed release line. Fleet pins
     # KUBE_DC_ADMIN_FRONTEND_TAG → adminFrontend.image.tag for its own version line.
-    tag: "v0.9.13"
+    tag: "v0.9.41-rc1"
     pullPolicy: IfNotPresent
   imagePullSecrets: []
   serviceAccount:
@@ -1036,8 +1220,80 @@ platformApi:
 # readable by machine clients with the `platformevents` grant and by the
 # organization's members. Needs platformApi.enabled and a PostgreSQL database
 # (on Kube-DC installations: database kube_dc_events in monitoring/grafana-pg).
+# GitHub App that reports rollouts of Deployments annotated with their
+# repository and commit as GitHub deployment statuses (docs/platform/github-app.md).
+# Off by default: every installation registers its own App, or leaves this off.
+# Platform settings -> Integrations in the admin console
+# (docs/prd/integrations-settings.md): a platform administrator may connect
+# or create the installation's GitHub App and edit the hosted MCP client
+# lists there. The console's values live in Secret integrations-settings and
+# override the githubApp / backend.mcp values below; "Reset to Fleet" returns
+# to them. false: the page is read-only and these values are the only source.
+integrations:
+  consoleOverrides: true
+  # Namespace of the loki-audit store, for the "audit store admits the MCP
+  # pods" check.
+  lokiNamespace: monitoring
+
+githubApp:
+  enabled: false
+  # The App's numeric ID (GitHub: the App's settings page, "App ID").
+  appId: ""
+  # The App's public slug, as in https://github.com/apps/<slug>. The console
+  # links its install page (Deploy from GitHub, step 1); empty: no link.
+  slug: ""
+  # Secret in the release namespace with the App's private key (.pem).
+  secretName: github-app
+  privateKeyKey: private-key.pem
+  # "Allow this organization" in the console (docs/platform/github-app.md):
+  # a repository admin signs in to GitHub through the App, which then sets
+  # the repository variable KUBE_DC_ORGANIZATION. clientId is the App's
+  # public Client ID (App settings page, "About"); the client secret goes in
+  # secretName under clientSecretKey ("Generate a new client secret"). Only
+  # the process holding the private key mounts it. Empty clientId: the console
+  # shows only the manual `gh variable set` command.
+  clientId: ""
+  clientSecretKey: client-secret
+  # Optional: a separate Secret holding clientSecretKey (default: secretName),
+  # so the client secret can be added without re-encrypting the private key.
+  clientSecretName: ""
+  # With backend.worker.enabled, the hosted MCP's connect_repository asks the
+  # worker (which holds the key) to open the pull request with the deploy
+  # workflows; without the worker it returns the files instead.
+  # The App's webhook (docs/platform/github-app.md): the manager receives it
+  # at https://<backend.gateway.hostname>/github/webhook and removes the
+  # previews of a closed pull request at once. The secret is key secretKey of
+  # secretName; the manager gets only that key, never the private key.
+  webhook:
+    enabled: false
+    secretKey: webhook-secret
+    # Optional: a separate Secret holding secretKey (default: githubApp.secretName).
+    secretName: ""
+    port: 9445
+  # Builds of Applications (apps.enabled) with this App: the manager mounts
+  # the App's private key and mirrors it to the app controller, which builds
+  # with BuildKit in the app's project. Needs webhook.enabled.
+  # image: the managed runners' rootless BuildKit image, by digest (the same
+  # value as podSecurityBaseline.runnerBuildkit.image).
+  builds:
+    enabled: false
+    image: "docker.io/shalb/kube-dc-github-buildkit@sha256:5635b677468d859b314e4949a5f8594bc149bb9fa61c2d22257cc8f8de32b8d4"
+
 platformEvents:
   enabled: false
+  # Actual-usage events (WorkloadCpuThrottled, WorkloadMemoryNearLimit): a
+  # PrometheusRule whose firing alerts the recorder turns into events. A
+  # container throttled in more than cpuThrottledRatio of its CFS periods while
+  # using more than cpuUsageRatio of its CPU limit, or whose working set
+  # exceeds memoryLimitRatio of its memory limit, for `for`. keepFiringFor
+  # bridges scrape gaps so they do not resolve and re-fire the event.
+  usageAlerts:
+    enabled: true
+    cpuThrottledRatio: 0.25
+    cpuUsageRatio: 0.7
+    memoryLimitRatio: 0.9
+    for: 15m
+    keepFiringFor: 10m
   # Secret in the release namespace with the database URI:
   #   uri: postgresql://kube_dc_events:<password>@grafana-pg-rw.monitoring.svc:5432/kube_dc_events
   databaseSecret: kube-dc-events-db
@@ -1051,6 +1307,136 @@ platformEvents:
   caKey: ca.crt
 
 backend:
+  vmSSH:
+    # Unset (auto): on only when manager.openBao.enabled,
+    # backend.consoleApi.enabled, manager.webhook.enabled, one backend API
+    # replica without autoscaling and backend.gateway.hostname all hold;
+    # otherwise off, and the install NOTES name the missing condition. true
+    # fails the render when a condition is missing; false is off.
+    enabled: null
+    # Organizations with managed SSH: "all" or a list of Organization names.
+    # An Organization opts out of new managed VMs with the annotation
+    # security.kube-dc.com/vm-ssh: disabled (platform operators only); its
+    # existing managed VMs keep their access.
+    organizations: all
+    # Deprecated: when non-empty, the explicit list for organizations.
+    pilotOrganizations: []
+    # Provision per-Organization OpenBao roles for these realms ahead of the
+    # organization scope. This does not activate Managed SSH for them.
+    openBaoPrepareOrganizations: []
+    # Realms whose SSO provider and mappers are maintained by the operator.
+    # Null means none with organizations: all; with an explicit list, null
+    # keeps the old behavior of treating the listed realms as operator-managed.
+    operatorManagedSSORealms: null
+    # One enrollment per Project. Include namespace, organization, project,
+    # projectUID, serviceAccountNamespace, serviceAccountName, serviceAccountUID,
+    # and admittedAfter (UTC cutoff recorded after admission enforcement).
+    # Use a protected automation namespace outside the Project.
+    gitOpsDelegations: []
+    # Verified catalog image names qualified for managed guests.
+    managedImages: []
+    # Optional private package pins for owner-approved legacy VM adoption.
+    # See images/qga-bake/README.md. An empty map disables the package mount.
+    adoptionPackages: {}
+    # Guest software on existing managed Linux VMs. The Admin console may
+    # pause or narrow an approved rollout. Fleet owns the maximum scope.
+    guestUpdates:
+      mode: "off"  # off, report, canary, or "on"
+      canaryOrganizations: []
+      maxConcurrent: 5
+      bootstrap:
+        # A separate opt-in for the one-time QEMU guest agent installation.
+        qgaOrganizations: []
+        maxConcurrent: 2
+      fluxSelection: false
+      downgradeTo: ""
+      retry: {}
+    # For existing-VM adoption, pin organization, organizationUID and projectUID.
+    # Include project to render its key-reader RoleBinding offline. During an install or
+    # upgrade, Helm verifies the live Project and namespace and can resolve project by UID.
+    adoptionProjects: []
+    # Ephemeral create pilot only. Map catalog aliases to digest-pinned OCI
+    # ContainerDisk images. An empty map disables new ephemeral managed VM creation.
+    # Keep the origin and launcher configured to finish existing requests.
+    ephemeralCreateImages: {}
+    # Optional pull Secret name per image alias. Supply a pull-only registry
+    # credential under that name in each participating Project namespace.
+    ephemeralCreatePullSecrets: {}
+    # Guest-reachable HTTPS backend origin and optional private CA in PEM form.
+    # The fresh installer derives the enrollment URL from the backend
+    # gateway while managed SSH is enabled. An explicit origin wins.
+    autoEnrollment: false
+    ephemeralCreateOrigin: ""
+    ephemeralCreateCABundle: ""
+    # Optional identity override for managed root snapshots.
+    persistentSnapshotControllerUsername: ""
+    # Operator-qualified root snapshots and StorageClass identities for persistent creation.
+    # Set retained: true on a superseded alias to finish its existing receipts.
+    persistentCreateRoots: []
+    # Per-Project image catalog (docs/prd/vm-ssh-project-image-catalog-contract.md).
+    # "off" keeps only persistentCreateRoots. "shadow" lets the manager build a
+    # catalog and protected mirrors for each eligible Project next to the
+    # static list; nothing reads it. "dynamic" marks each Ready catalog's
+    # namespace, and new persistent VMs there resolve from the catalog.
+    # "paused" withdraws dynamic offers and lets accepted dynamic creates
+    # finish. Leaving dynamic needs the rollback in the contract's §8 first.
+    # Quote the mode:
+    # unquoted off is a YAML boolean.
+    projectCatalog:
+      mode: "off"
+      # Must equal the cluster's prepared VM storage class and snapshot class,
+      # which also name the managed image candidates.
+      storageClass: rbd-vm
+      snapshotClass: rbd-vm-golden
+      # Optional StorageClass for the root disks of new managed Windows VMs, for
+      # example a faster pool. It needs the CSI driver of storageClass, Immediate
+      # binding and the Delete reclaim policy. If it is missing or does not
+      # qualify, the disks use storageClass and the manager logs it.
+      windowsStorageClass: ""
+      # One-shot re-approvals of lifted blocks: "<fingerprint>@<RFC 3339 time>".
+      reapprovedFingerprints: []
+      # Fingerprints kept from garbage collection as rollback targets.
+      heldFingerprints: []
+      # Whole days a Project keeps an image after a newer one replaced it, 1 to
+      # 3650. candidateCollection frees its storage graceDays later. The
+      # previous release always stays as the rollback target. A lower value
+      # applies at once: images replaced longer ago leave every Project at the
+      # manager's next start, whatever candidateCollection.mode says. A Project
+      # holds at most 96 images: when a new one finds no room, the image
+      # replaced longest ago leaves earlier.
+      retentionDays: 30
+    # Collection of superseded managed SSH site image candidates (DataVolume,
+    # claim, snapshot and retained content in vm-ssh-image-candidates) and of
+    # Project mirrors nothing uses. The site job collects bucket disks with the
+    # same mode from Fleet. See docs/platform/managed-ssh-image-storage.md.
+    candidateCollection:
+      # off: read nothing. report: run every check, record how long each
+      # candidate has been unused, log and export metrics, delete nothing.
+      # on: also delete. Quote the value ("off", "on"): unquoted YAML off and
+      # on are booleans, which the chart reads as off and on.
+      mode: report
+      # Whole days a candidate stays unreferenced before collection, 1 to 3650.
+      graceDays: 7
+    # Audience for Pod-bound KubeVirt launcher credentials in a qualified installation.
+    launcherAudience: ""
+    # Exact KubeVirt node handler identity for status updates on enrolled VM instances.
+    kubevirtHandlerUsername: system:serviceaccount:kubevirt:kubevirt-handler
+    certificateSigner: false
+    # Read-only Keycloak client and continuity journal access, required for live grants.
+    # Keys: realm, client-id, client-secret, journal-token. The manager writes
+    # the default Secret and its master-realm client kube-dc-vm-ssh-directory;
+    # name a hand-made Secret only until the installation switches to it.
+    directorySecretName: kube-dc-vm-ssh-directory
+  # Optional fixed HTTPS origin for Services' caller-authenticated upgrade
+  # discovery listener. Its issuing CA belongs in backend.trustedCA. Discovery
+  # reads never enable shared execution or change existing manual operations.
+  upgradeDiscoveryURL: ""
+  # Optional provider namespace that holds kube-dc-services
+  # ServiceMaintenanceTasks. When set, the backend gets read-only access there
+  # and shows callers sanitized views of the Tasks of their own upgrade
+  # requests (and organization admins those of their organization). Empty
+  # leaves Task views reporting MaintenanceTaskReadNotConfigured.
+  maintenanceTaskNamespace: ""
   # CLI bootstrap publishes the API server CA over the backend's trusted HTTPS
   # endpoint. By default it reads the projected service-account ca.crt. Override
   # with a certificate-only ConfigMap if the external API uses a different CA.
@@ -1058,6 +1444,10 @@ backend:
     caConfigMapName: ""
     caKey: ca.crt
   consoleApi:
+    # Only for a verified private registry owner. The API mounts the
+    # registry-owner-console-client Secret in the release namespace.
+    imageDeletion:
+      enabled: false
     # Console API v1 at /api/ui/v1, required by the 0.9 console images.
     enabled: true
     # Kubernetes service DNS and mounted CA; override only for a verified endpoint.
@@ -1088,19 +1478,14 @@ backend:
   # Verify TLS certificates on every outbound HTTPS call (API server, Keycloak,
   # OpenBao, Loki, object storage).
   #
-  # Default false preserves the historical behaviour, in which NOTHING the
-  # backend called was authenticated. Turning it on requires the trust bundle to
-  # be complete for this installation: the cluster CA is added automatically at
-  # container start, but platform hostnames served by a private CA also need
-  # backend.trustedCA.configMapName set. Verify on a non-production cluster
-  # first — a cluster whose API server is reached by an address its certificate
-  # does not cover will fail every call.
-  tlsVerify: false
+  # Supply backend.trustedCA.configMapName for private platform roots.
+  # Check the API certificate names and trust bundle before an upgrade.
+  tlsVerify: true
   # Default-deny authentication for /api: every request needs a verified
   # Keycloak token unless the route is public by design. "report" logs what it
   # would refuse ("[auth] would refuse ..."), "enforce" answers 401, "off".
-  # Prove a cluster's callers in report mode before enforcing.
-  authMode: report
+  # Existing sites must explicitly declare any temporary compatibility mode.
+  authMode: enforce
   # Tokens in the query string (?token=) on the Grafana launch route. The
   # console sends tokens in headers, but the CloudSigma marketplace BFF still
   # redirects the browser with ?token= until its server-to-server launch ships
@@ -1116,6 +1501,12 @@ backend:
   cli:
     minimumVersion: ""
     recommendedVersion: ""
+  # Kube-DC Desktop: /.well-known/kube-dc-config tells the desktop app whether
+  # it may sign in itself on this installation. The backend checks that on its
+  # own: https addresses, and Keycloak's legacy token exchange off. false: the
+  # document names no Desktop, and the app offers kubectl and the browser.
+  desktop:
+    enabled: true
   # API groups whose Kubernetes calls reach the platform audit log on this
   # installation (the apiserver audit policy records them and the log is
   # shipped to Loki). The CLI calls such a group's resources directly; for any
@@ -1133,6 +1524,9 @@ backend:
     # backend-rbac-minimal.yaml; test: hack/backend-rbac-wide-live-test.sh).
     # Drops cluster-wide Secrets, core subresources (nodes/proxy, pods/log),
     # tenant Service/ConfigMap/PVC/SA writes, VM create/console, HPA, CAPI.
+    # In Projects it keeps the console login of a VM, limited by the policy
+    # backend-console-credentials. Helm creates the policy after the role: run
+    # the test after turning this on, so that a failed upgrade is noticed.
     # Revert: false.
     minimal: false
     # With minimal: namespaces besides the release namespace where the backend
@@ -1164,10 +1558,54 @@ backend:
   # (kube-dc-admin-backend: confidential, service account enabled, holding
   # view-users/query-users/view-clients/view-realm/query-realms). Put its id
   # and secret in a Secret and name it here.
+  #
+  # url (optional): an address inside the cluster that the backend uses for
+  # its own Keycloak admin calls, for example https://keycloak.keycloak.svc.
+  # It becomes the environment variable KEYCLOAK_ADMIN_CLIENT_URL. Set it when
+  # the public Keycloak address must stop serving the master realm's admin
+  # paths; set manager.keycloakSecret.adminUrl with it.
+  #  - Empty or null (the default): the variable is not rendered. On an
+  #    installation that does not set KEYCLOAK_ADMIN_CLIENT_URL any other way
+  #    either, the backend sends these calls to manager.keycloakSecret.url,
+  #    as it always has.
+  #  - An installation that ALREADY sets KEYCLOAK_ADMIN_CLIENT_URL (in
+  #    backend.extraEnv or in a patch of the Deployment): the variable has
+  #    always meant "the address for admin calls", and most admin code used
+  #    it. With the backend of this chart version the rest does too: sign-up,
+  #    resending the verification mail, creating an Organization, join
+  #    requests, member and SSO user administration, sign-up reminders and
+  #    the sign-in check of Kube-DC Desktop. Where the variable holds the
+  #    public address, nothing changes. Its value is now checked by the rule
+  #    below wherever it comes from: one that breaks it (plain http, for one)
+  #    makes the admin calls fail instead of going to the public address.
+  #  - What it may be: the same rule as manager.keycloakSecret.adminUrl above
+  #    (https, a lowercase DNS name or an IPv4 address, an optional port and
+  #    plain path, nothing else). A value that is set here and breaks it, or
+  #    is not a string, stops the install or upgrade with an error.
+  #  - Keycloak must have a FIXED hostname, for the reason given at
+  #    manager.keycloakSecret.adminUrl: the backend asks Keycloak at this
+  #    address to send the verification and invitation e-mails, and the links
+  #    in them must still be public.
+  #  - The certificate of that address must be trusted by the backend: add
+  #    its CA to the bundle named in backend.trustedCA. The bundle alone
+  #    checks nothing: most of the backend's calls verify certificates only
+  #    while backend.tlsVerify is true. Do not rely on a default for that:
+  #    true is the default of this file, but the Fleet release sets the value
+  #    from BACKEND_TLS_VERIFY, which is false until the installation turns it
+  #    on. Read BACKEND_TLS_VERIFY on the running backend. While it is false,
+  #    the admin client's secret and the administrator's password go to the
+  #    inside address unverified; turn verification on before setting this
+  #    value.
+  #  - Set the variable in one place only. If backend.extraEnv already sets
+  #    KEYCLOAK_ADMIN_CLIENT_URL, the render fails until it is removed there;
+  #    a patch of the Deployment the chart cannot see, so remove it there too.
+  #  - Sign-in addresses, redirect addresses and token issuers keep the
+  #    public address.
   keycloakAdminClient:
     secretName: ""
     clientIdKey: KEYCLOAK_ADMIN_CLIENT_ID
     clientSecretKey: KEYCLOAK_ADMIN_CLIENT_SECRET
+    url: ""
 
   # Keycloak domain moves. When Keycloak serves a second hostname (dynamic
   # hostname, each hostname issuing under its own URL with the same realm keys),
@@ -1218,6 +1656,9 @@ backend:
     reserved:
       - "10.100.0.0/16"
       - "10.101.0.0/16"
+    # Exact IPv4 platform endpoint reservations discovered by fresh bootstrap.
+    # These are added to the operator's reserved ranges.
+    reservedPlatformEndpoints: []
 
   # Note: keycloakUrl, consoleUrl, appUrl are read from master-config secret
 
@@ -1279,11 +1720,16 @@ backend:
   # this image, one endpoint per organization at <publicURL>/<org>. publicURL
   # defaults to https://<backend.gateway.hostname>/mcp (routed by the backend
   # HTTPRoute); a URL on another host needs its own route.
+  # On by default on Kube-DC installations; CloudSigma installations, which host
+  # Managed Clusters only, set enabled: false.
   mcp:
-    enabled: false
+    enabled: true
     replicaCount: 2
     port: 8090
     publicURL: ""
+    # Allow for the wait tool's ten minutes plus authentication. Set the
+    # same timeout on a separate route when using another host.
+    requestTimeout: "660s"
     requesterSecretName: kube-dc-mcp-requesters
     # AI apps that register themselves (anonymous DCR) may only use redirect
     # URIs on these hosts, and Client ID Metadata Documents are accepted from
@@ -1300,7 +1746,7 @@ backend:
     # (audience kube-dc-mcp-read, claim kube_dc_access=read) that a second
     # OpenIDConnect per realm accepts, and a ValidatingAdmissionPolicy denies
     # every change made with it. Needs the manager and backend of this chart.
-    enforceReadOnly: false
+    enforceReadOnly: true
     # Apps registered as ordinary clients under their metadata URL, because
     # Keycloak cannot read their client ID metadata document (ChatGPT's lists
     # token_endpoint_auth_methods_supported). jwksUrl: private_key_jwt client.
@@ -1315,12 +1761,12 @@ backend:
   # Background workers (billing reconciler, signup reminders, billing
   # notifications) in their own Deployment: one replica, Recreate, so exactly
   # one copy runs however the API is scaled. The API pods then get
-  # BACKEND_WORKERS=false. Off by default because it needs a backend image
-  # that ships worker.js; with it off the workers run inside the API process,
+  # BACKEND_WORKERS=false. Enabled for GitHub App repository setup. When disabled,
+  # the workers run inside the API process,
   # and the chart refuses more than one API replica (they would run twice).
   # Same image, env, volumes and service account as the API.
   worker:
-    enabled: false
+    enabled: true
     healthPort: 8080
     resources:
       requests:
@@ -1340,7 +1786,7 @@ backend:
     repository: shalb/kube-dc-ui-backend
     pullPolicy: IfNotPresent
     # The API documentation refresh follows its independent backend version.
-    tag: "v0.9.13"
+    tag: "v0.9.41-rc3"
 
   imagePullSecrets: []
   nameOverride: ""
@@ -1479,13 +1925,29 @@ backend:
 
 # k8-manager - Kubernetes cluster management controller
 k8Manager:
+  # Optional namespace/name of a site-managed patch catalogue.
+  autoPatchCatalog: ""
+  # Comma-separated namespace/name pairs approved to remove existing API node ports.
+  migrateAPINodePorts: ""
   enabled: true
   replicaCount: 1
+  # Enable with a k8-manager release that supports PUBLIC_API_BASE_DOMAIN.
+  # Set manager.baseDomain to the DNS suffix already used by the API wildcard.
+  useConfiguredPublicAPIBaseDomain: false
   # Optional native managed-Kubernetes fee evidence. Empty leaves it disabled.
   # The operator-owned ConfigMap must contain canonical Config JSON in config.json.
   # Evidence collection does not enable payable charges.
   nativeFeeEvidence:
     configMapName: ""
+  # Require the reviewed Standard PAYG quote on creation. Enable after the
+  # quote UI and protected plan signer are wired for this installation.
+  paidStandardPlan:
+    enabled: false
+    rateCardRevision: ""
+    # First trusted Kubernetes creation time after fail-closed admission.
+    # Preserve this time when setting enabled=false to pause new paid orders.
+    # An installation without a cutoff retains its existing creation paths.
+    activeFrom: ""
 
   # Project-internal LoadBalancer VIPs for managed Kubernetes clusters.
   # off | observe (request blocks only in projects already opted in; never labels) |
@@ -1522,6 +1984,27 @@ k8Manager:
     unhealthyTimeout: ""    # built-in 10m, allowed 5m..24h
     nodeStartupTimeout: ""  # built-in 30m, 0 disables, else 10m..24h
     maxUnhealthy: ""        # built-in 1 (one replacement at a time)
+
+  # CloudSigma System VMs: workers of new managed clusters run as VMs that the
+  # customer owns but does not see in the ordinary CloudSigma console. Only for
+  # CloudSigma installations whose region has the partner API.
+  # Existing clusters keep the kind of VM they were created with. See
+  # cluster-api-provider-cloudsigma docs/system-vms.md.
+  cloudSigmaSystemVMs:
+    enabled: false
+    # Secret in capcs-system with one partner service key per region; the same
+    # Secret as capcs.systemVMs.existingSecret of the cloudsigma-kube-dc chart.
+    keysSecret: ""
+    # Regions whose new clusters get System VMs. Empty keeps new clusters on
+    # ordinary VMs while existing System VM clusters stay managed.
+    defaultRegions: []
+    # CloudSigma account emails that get System VMs. Empty means every account
+    # in defaultRegions.
+    accounts: []
+    # Images of the same cluster-api-provider-cloudsigma release as the CAPCS
+    # controller, as repository:tag@sha256:digest. Both are required.
+    ccmImage: ""
+    csiControllerImage: ""
 
   # Management-cluster worker autoscaling (docs/prd/mgmt-worker-autoscaling.md,
   # private repo). OFF by default; CloudSigma-backed management clusters only.
@@ -1565,9 +2048,9 @@ k8Manager:
   image:
     repository: shalb/kube-dc-k8-manager
     pullPolicy: IfNotPresent
-    tag: v0.9.12
+    tag: v0.9.41-rc1
     # Optional immutable digest for installation-qualified controller releases.
-    digest: ""
+    digest: "sha256:9b4cd56faed380e3f15cafe229ba614a94ff848f3988806ffa480c105219bad2"
 
   # External endpoint for the infrastructure cluster API
   # Required for CCMs running in VPC-isolated namespaces that cannot reach kubernetes.default.svc
@@ -1790,11 +2273,10 @@ billing:
     # backend was never wired to.
     selfService:
       enabled: false
-      # A trial is a free window on a plan; PAYG has no plan, so it gets no
-      # trial. A validated payment card is what takes the trial's place as the
-      # thing standing between an email address and real capacity. Leave this
-      # true unless you intend open signup: setting it false means anyone who
-      # can register gets an organization with the ceiling below.
+      # Free days for a customer who accepts paid PAYG at checkout.
+      # Zero starts paid usage at the next eligible hour.
+      trialDays: 0
+      # Billable signup requires a Stripe-validated payment method.
       requireCardValidation: true
       # Names a provider that can actually authorise a card. Empty means none
       # can, which is the current state -- selecting `stripe` as the billing
@@ -1833,11 +2315,24 @@ billing:
   # the matching Secrets.
   provider: "none"
 
-  # Stripe-specific settings (only used when provider=stripe)
+  # Quota-only installations (provider "none"): whether an organization with
+  # no plan and no explicit quota must choose a plan before the console
+  # opens. The default is false. An organization then has no quota until
+  # an administrator assigns a capacity plan or sets its capacity directly.
+  # Set true to require a self-service quota plan. The billing-config
+  # ConfigMap key `planRequired` overrides this value at run time (admin
+  # console, Billing settings). Applies only with provider "none".
+  # planRequired: false
+
+  # Stripe subscription settings and the optional separate PAYG payment portal.
   stripe:
     # Name of the K8s Secret created by hack/bootstrap-stripe.sh
     # Contains STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, and STRIPE_PRICE_* keys
     secretName: "stripe-billing"
+    # Dedicated invoice-history/payment-method-only portal configuration.
+    # Empty disables it. With PAYG enabled, this mounts only STRIPE_SECRET_KEY
+    # even when the legacy provider is WHMCS; it does not switch that provider.
+    paygPortalConfiguration: ""
 
   # billing-plans ConfigMap — deployed when enabled
   # Required by both the Go controller (organization quotas) and the UI backend (plan display)
@@ -2386,6 +2881,22 @@ cdiUploadGc:
   # for the provenance and Dockerfile.
   image: "shalb/kubectl-jq:v1.35.9@sha256:725cf211eb49cb524923dbede54e3f32e1530a903a24e0ba53a3305aaf0cd77d"
 
+# Certificate issuance budget (design docs/prd/gateway-listener-slots-and-
+# domains.md, section 14.2). The budget itself is an IssuanceBudget object per
+# ACME ClusterIssuer, created by the installation (fleet); without one, tenant
+# certificates are issued exactly as before. The fallback renews a
+# Certificate through the budget's ClusterIssuer when the manager has not
+# signed its renewal: certificate expiring within marginHours (keep it below
+# the budget's renewalMargin, default 240h) and Issuing for issuingMinutes.
+issuanceBudget:
+  fallback:
+    enabled: true
+    schedule: "*/10 * * * *"
+    marginHours: 168
+    issuingMinutes: 60
+    # kubectl + jq; empty uses cdiUploadGc.image.
+    image: ""
+
 # ─────────────────────────────────────────────────────────────────────────
 # CDI mirror + importer health alerts. Sources entirely from
 # kube-state-metrics (kube_job_failed, kube_cronjob_status_last_*,
@@ -2442,9 +2953,25 @@ kubevirtServiceMonitor:
 #                      When osImages.mirrorBaseURL is set, the effective
 #                      URL becomes "<mirrorBaseURL>/<mirrorPath>" instead
 #                      of upstreamURL.
-#   sha256           : (optional) expected SHA-256 of the upstream image.
-#                      Refresh CronJob verifies before uploading; UI
-#                      does not consume it.
+#   preparedOnly     : (optional) offer project snapshots as the catalog source.
+#                      With a mirrorPath the image mirror still keeps the
+#                      vendor's file, only as the source of the prepared
+#                      copy; without one it skips the family.
+#   sha256           : expected SHA-256 of the upstream image, 64 lowercase
+#                      hex characters (the chart refuses anything else).
+#                      For a file that never changes at its URL. The
+#                      refresh CronJob imports the image only if it
+#                      matches.
+#   checksumURL      : HTTPS URL of the vendor's checksum file for
+#                      upstreamURL (SHA256SUMS, CHECKSUM, <file>.sha256).
+#                      For a file that the vendor replaces in place
+#                      ("latest", "current"), where a pinned sha256 would
+#                      go stale. The refresh CronJob reads the SHA-256 the
+#                      file states for the upstream file name on every
+#                      run. sha256 wins when both are set.
+#                      An entry needs neither when its `discovery` type
+#                      reads the vendor's checksums itself (all of them
+#                      do). See `requireChecksum` below.
 #   containerdiskRepo: (optional) upstream kubevirt containerdisk
 #                      repository (e.g. "quay.io/containerdisks/ubuntu").
 #                      Only for families with a maintained upstream
@@ -2457,7 +2984,7 @@ kubevirtServiceMonitor:
 #                      (docs/prd/vm-startup-implementation-plan.md
 #                      M1-T03 — interim quay refs until the Phase B
 #                      local registry depot). Families without one
-#                      (alpine, gentoo, windows) stay http-only.
+#                      (alpine and gentoo) use HTTP imports.
 #   containerdiskTag : (optional) floating minor tag to pin each cycle
 #                      (e.g. "24.04"). Required with containerdiskRepo.
 #   minMemory/minVCPU/minStorage : minimum VM sizing.
@@ -2474,7 +3001,7 @@ kubevirtServiceMonitor:
 #
 #   The fleet's mirror-refresh CronJob
 #   (kube-dc-fleet/platform/cdi-os-mirror/refresh-cronjob.yaml) reads
-#   the rendered ConfigMap, pulls each upstreamURL, verifies sha256, and
+#   the rendered ConfigMap, pulls each upstreamURL, verifies its checksum, and
 #   uploads to <mirrorBaseURL>/<mirrorPath> on the configured RGW
 #   bucket. See docs/prd/cdi-acceleration.md for the full design.
 # cert-manager → OpenBao PKI binding for the M2 Certificate Manager.
@@ -2496,6 +3023,8 @@ certManagerPkiBinding:
   serviceAccountNamespace: cert-manager
 
 osImages:
+  # Override the RKE2 snapshot controller identity for protected Project mirrors.
+  snapshotControllerUsername: ""
   # FIRST-BOOT POLICY: every Linux family below sets `package_upgrade: false`.
   #
   # It was `true`, and that is why a newly created VM was unreachable for ~29
@@ -2525,6 +3054,19 @@ osImages:
   # Override per cluster (e.g. "https://s3.example.com/cdi-os-images")
   # to flip the whole catalog over to the local mirror.
   mirrorBaseURL: ""
+  # The image mirror imports a file only after its bytes matched a checksum:
+  # the entry's `sha256`, or what the vendor publishes over HTTPS (the
+  # entry's `checksumURL`, or the checksums its `discovery` type reads). An
+  # entry with neither is refused: the refresh run logs "REFUSED", ends
+  # failed, and still mirrors every other entry. What is already mirrored for
+  # the refused entry stays in the bucket and in the console.
+  # Set to false only while an entry of your own has no checksum yet: such an
+  # image is then imported as before, with an "UNVERIFIED import" warning on
+  # every run. A file that does not match its checksum is refused either way.
+  # An upgrade with `--reuse-values` keeps the previous chart's values, so it
+  # neither brings this key nor the checksums of the catalog below: the check
+  # stays off until both are set.
+  requireChecksum: true
   catalog:
     - osName: "Ubuntu 26.04 LTS"
       # Released 2026-04-21 (codename "resolute"). Verified upstream
@@ -2533,6 +3075,7 @@ osImages:
       # picker shows the most recent LTS at the top.
       cloudUser: ubuntu
       upstreamURL: "https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img"
+      checksumURL: "https://cloud-images.ubuntu.com/resolute/current/SHA256SUMS"
       mirrorPath: "ubuntu/26.04/latest/resolute-server-cloudimg-amd64.img"
       # No containerdiskRepo/-Tag yet: quay.io/containerdisks/ubuntu
       # publishes 20.04/22.04/24.04/25.04 only (checked 2026-07-05).
@@ -2549,7 +3092,16 @@ osImages:
         #cloud-config
         package_update: false
         package_upgrade: false
+        apt:
+          preserve_sources_list: false
+          primary:
+            - arches: [amd64]
+              uri: https://archive.ubuntu.com/ubuntu
+          security:
+            - arches: [amd64]
+              uri: https://security.ubuntu.com/ubuntu
         runcmd:
+          # kube-dc:prepare-project-key
           - command -v qemu-ga >/dev/null 2>&1 || (apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-guest-agent)
           - systemctl enable --now qemu-guest-agent
     - osName: "Ubuntu 24.04 LTS"
@@ -2581,7 +3133,16 @@ osImages:
         #cloud-config
         package_update: false
         package_upgrade: false
+        apt:
+          preserve_sources_list: false
+          primary:
+            - arches: [amd64]
+              uri: https://archive.ubuntu.com/ubuntu
+          security:
+            - arches: [amd64]
+              uri: https://security.ubuntu.com/ubuntu
         runcmd:
+          # kube-dc:prepare-project-key
           - command -v qemu-ga >/dev/null 2>&1 || (apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-guest-agent)
           - systemctl enable --now qemu-guest-agent
     # Ubuntu 22.04 LTS deprecated from the catalog 2026-06-23 — superseded by
@@ -2615,6 +3176,7 @@ osImages:
           shell: /bin/bash
           lock_passwd: false
         runcmd:
+          # kube-dc:prepare-project-key
           - command -v qemu-ga >/dev/null 2>&1 || dnf -y install qemu-guest-agent lrzsz policycoreutils-python-utils
           - setenforce 0
           - sed -i 's/SELINUX=enforcing/SELINUX=permissive/' /etc/selinux/config
@@ -2628,8 +3190,12 @@ osImages:
           - systemctl restart qemu-guest-agent
     - osName: "CirrOS (test)"
       cloudUser: cirros
-      upstreamURL: "http://download.cirros-cloud.net/0.5.2/cirros-0.5.2-x86_64-disk.img"
-      mirrorPath: "cirros/0.5.2/latest/cirros-0.5.2-x86_64-disk.img"
+      # 0.6.3, not 0.5.2: the vendor publishes only MD5 sums for 0.5.2, and
+      # an image is mirrored only against a SHA-256 or SHA-512.
+      upstreamURL: "https://download.cirros-cloud.net/0.6.3/cirros-0.6.3-x86_64-disk.img"
+      mirrorPath: "cirros/0.6.3/latest/cirros-0.6.3-x86_64-disk.img"
+      # From SHA256SUMS in the same directory.
+      sha256: "7d6355852aeb6dbcd191bcda7cd74f1536cfe5cbf8a10495a7283a8396e4b75b"
       minMemory: "512M"
       minVCPU: "1"
       minStorage: "5G"
@@ -2669,6 +3235,7 @@ osImages:
         package_update: false
         package_upgrade: false
         runcmd:
+          # kube-dc:prepare-project-key
           - command -v qemu-ga >/dev/null 2>&1 || (apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-guest-agent)
           - systemctl enable --now qemu-guest-agent
     - osName: "Debian 13"
@@ -2696,9 +3263,201 @@ osImages:
         #cloud-config
         package_update: false
         package_upgrade: false
+        apt:
+          preserve_sources_list: false
+          primary:
+            - arches: [default]
+              uri: https://deb.debian.org/debian
+          security:
+            - arches: [default]
+              uri: https://security.debian.org/debian-security
         runcmd:
+          # kube-dc:prepare-project-key
           - command -v qemu-ga >/dev/null 2>&1 || (apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-guest-agent)
           - systemctl enable --now qemu-guest-agent
+    # The manager reads the public host key before adoption. Keep the
+    # vendor RPC allow-list and guest-exec restriction when adding file reads.
+    - osName: "AlmaLinux 10"
+      familyId: almalinux-10
+      cloudUser: almalinux
+      managedSSHCPU: "x86-64-v3 (including AVX2)"
+      # The GenericCloud v2 build covers older x86-64 hosts as well as v3 hosts.
+      upstreamURL: "https://repo.almalinux.org/almalinux/10/cloud/x86_64_v2/images/AlmaLinux-10-GenericCloud-latest.x86_64_v2.qcow2"
+      checksumURL: "https://repo.almalinux.org/almalinux/10/cloud/x86_64_v2/images/CHECKSUM"
+      mirrorPath: "almalinux/10/latest/AlmaLinux-10-GenericCloud.x86_64_v2.qcow2"
+      minMemory: "2G"
+      minVCPU: "1"
+      minStorage: "20G"
+      firmwareType: "bios"
+      machineType: "q35"
+      cloudInit: |
+        #cloud-config
+        package_update: false
+        package_upgrade: false
+        runcmd:
+          - >-
+            sed -E -i -e 's/^[[:space:]]*mirrorlist=/#mirrorlist=/'
+            -e 's|^[[:space:]#]*baseurl=https?://repo\.almalinux\.org/|baseurl=https://repo.almalinux.org/|'
+            /etc/yum.repos.d/almalinux*.repo
+          # kube-dc:prepare-project-key
+          - command -v qemu-ga >/dev/null 2>&1 || dnf -y install qemu-guest-agent
+          - |
+            for rpc in guest-file-open guest-file-read guest-file-close; do
+              sed -E -i "/^FILTER_RPC_ARGS=\"--allow-rpcs=/ { /[=,]${rpc}[,\"]/! s/(--allow-rpcs=)/\\1${rpc},/; }" /etc/sysconfig/qemu-ga
+            done
+          - setsebool -P virt_qemu_ga_manage_ssh=1 virt_qemu_ga_read_nonsecurity_files=1
+          - systemctl enable qemu-guest-agent
+          - systemctl restart qemu-guest-agent
+    - osName: "AlmaLinux 9"
+      familyId: almalinux-9
+      cloudUser: almalinux
+      upstreamURL: "https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/AlmaLinux-9-GenericCloud-latest.x86_64.qcow2"
+      checksumURL: "https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/CHECKSUM"
+      mirrorPath: "almalinux/9/latest/AlmaLinux-9-GenericCloud.x86_64.qcow2"
+      minMemory: "2G"
+      minVCPU: "1"
+      minStorage: "20G"
+      firmwareType: "bios"
+      machineType: "q35"
+      cloudInit: |
+        #cloud-config
+        package_update: false
+        package_upgrade: false
+        runcmd:
+          - >-
+            sed -E -i -e 's/^[[:space:]]*mirrorlist=/#mirrorlist=/'
+            -e 's|^[[:space:]#]*baseurl=https?://repo\.almalinux\.org/|baseurl=https://repo.almalinux.org/|'
+            /etc/yum.repos.d/almalinux*.repo
+          # kube-dc:prepare-project-key
+          - command -v qemu-ga >/dev/null 2>&1 || dnf -y install qemu-guest-agent
+          - setsebool -P virt_qemu_ga_manage_ssh 1
+          - systemctl enable --now qemu-guest-agent
+    # Oracle's KVM template: a 37 GiB disk with xfs root on LVM (vg_main/lv_root)
+    # and swap after it. cloud-init's growpart cannot grow a logical volume, so
+    # the first boot grows the partition, the physical volume and the root
+    # volume itself. Like AlmaLinux 10 it requires x86-64-v3 CPUs.
+    - osName: "Oracle Linux 10"
+      familyId: oraclelinux-10
+      cloudUser: cloud-user
+      managedSSHCPU: "x86-64-v3 (including AVX2)"
+      upstreamURL: "https://yum.oracle.com/templates/OracleLinux/OL10/u1/x86_64/OL10U1_x86_64-kvm-b291.qcow2"
+      mirrorPath: "oraclelinux/10/latest/OL10_x86_64-kvm.qcow2"
+      sha256: "8e59326c4bf7cfa58a6cac404db8ed583fe3a5f4c460e2b73c64988785bb4f0f"
+      minMemory: "2G"
+      minVCPU: "1"
+      minStorage: "40G"
+      firmwareType: "bios"
+      machineType: "q35"
+      cloudInit: |
+        #cloud-config
+        package_update: false
+        package_upgrade: false
+        growpart:
+          mode: "off"
+        runcmd:
+          # The template's layout: vg_main on vda4 (vda3 is /boot). Each step is a no-op once grown.
+          - [growpart, /dev/vda, "4"]
+          - [pvresize, /dev/vda4]
+          - [lvextend, -r, -l, +100%FREE, /dev/vg_main/lv_root]
+          # kube-dc:prepare-project-key
+          - command -v qemu-ga >/dev/null 2>&1 || dnf -y install qemu-guest-agent
+          - setsebool -P virt_qemu_ga_manage_ssh 1
+          - systemctl enable --now qemu-guest-agent
+    # Oracle Linux 9.8 uses the same vg_main root on partition 4.
+    - osName: "Oracle Linux 9"
+      familyId: oraclelinux-9
+      cloudUser: cloud-user
+      upstreamURL: "https://yum.oracle.com/templates/OracleLinux/OL9/u8/x86_64/OL9U8_x86_64-kvm-b293.qcow2"
+      mirrorPath: "oraclelinux/9/latest/OL9_x86_64-kvm.qcow2"
+      sha256: "b12103391327abee8090686759c0d62dac9a7af2bf0f45fdf6b0d085a0fbb52b"
+      minMemory: "2G"
+      minVCPU: "1"
+      minStorage: "40G"
+      firmwareType: "bios"
+      machineType: "q35"
+      cloudInit: |
+        #cloud-config
+        package_update: false
+        package_upgrade: false
+        growpart:
+          mode: "off"
+        runcmd:
+          # The template's layout: vg_main on vda4 (vda3 is /boot). Each step is a no-op once grown.
+          - [growpart, /dev/vda, "4"]
+          - [pvresize, /dev/vda4]
+          - [lvextend, -r, -l, +100%FREE, /dev/vg_main/lv_root]
+          # kube-dc:prepare-project-key
+          - command -v qemu-ga >/dev/null 2>&1 || dnf -y install qemu-guest-agent
+          - setsebool -P virt_qemu_ga_manage_ssh 1
+          - systemctl enable --now qemu-guest-agent
+    # A VM of these families always starts from a prepared Block copy. The mirror
+    # keeps the vendor's file only as the source of that copy.
+    - osName: "Fedora 45"
+      familyId: "fedora-45"
+      cloudUser: fedora
+      preparedOnly: true
+      mirrorPath: "fedora/45/latest/Fedora-Cloud-Base-Generic-45.x86_64.qcow2"
+      discovery:
+        type: "fedora-releases"
+        release: "45"
+      minMemory: "2G"
+      minVCPU: "1"
+      minStorage: "25Gi"
+      firmwareType: "bios"
+      machineType: "q35"
+      features: "acpi"
+      guestAgent: true
+      cloudInit: |
+        #cloud-config
+        package_update: false
+        package_upgrade: false
+        runcmd:
+          - [setsebool, -P, virt_qemu_ga_manage_ssh=1, virt_qemu_ga_read_nonsecurity_files=1]
+          - [systemctl, start, qemu-guest-agent.service]
+    - osName: "openSUSE Leap 16.0"
+      familyId: "opensuse-leap-16.0"
+      cloudUser: sles
+      preparedOnly: true
+      mirrorPath: "opensuse-leap/16.0/latest/Leap-16.0-Minimal-VM.x86_64-Cloud.qcow2"
+      discovery:
+        type: "opensuse-leap-html"
+        indexURL: "https://download.opensuse.org/distribution/leap/16.0/appliances/"
+        release: "16.0"
+      minMemory: "2G"
+      minVCPU: "1"
+      minStorage: "20Gi"
+      firmwareType: "bios"
+      machineType: "q35"
+      features: "acpi"
+      guestAgent: true
+      cloudInit: |
+        #cloud-config
+        package_update: false
+        package_upgrade: false
+        runcmd:
+          - [setsebool, -P, virt_qemu_ga_manage_ssh=1, virt_qemu_ga_read_nonsecurity_files=1]
+          - [systemctl, start, qemu-guest-agent.service]
+    - osName: "Alpine Linux 3.24"
+      familyId: "alpine-3.24"
+      cloudUser: alpine
+      preparedOnly: true
+      mirrorPath: "alpine/3.24/latest/alpine-3.24-x86_64-cloudinit.qcow2"
+      discovery:
+        type: "alpine-html"
+        indexURL: "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/cloud/"
+        prefix: "alpine"
+        flavor: "cloudinit"
+      minMemory: "768Mi"
+      minVCPU: "1"
+      minStorage: "10Gi"
+      firmwareType: "bios"
+      machineType: "q35"
+      features: "acpi"
+      guestAgent: false
+      cloudInit: |
+        #cloud-config
+        package_update: false
+        package_upgrade: false
     - osName: "Fedora 42"
       # Was Fedora 41 (Fedora-Cloud-Base-Generic-41-1.4) until 2026-05-12;
       # upstream rotated the -1.4 point release and 41 has no
@@ -2713,6 +3472,8 @@ osImages:
       # as its own family instead of an archived one.
       upstreamURL: "https://dl.fedoraproject.org/pub/archive/fedora/linux/releases/42/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-42-1.1.x86_64.qcow2"
       mirrorPath: "fedora/42/latest/Fedora-Cloud-Base-Generic-42-1.1.x86_64.qcow2"
+      # From Fedora-Cloud-42-1.1-x86_64-CHECKSUM in the same archive directory.
+      sha256: "e401a4db2e5e04d1967b6729774faa96da629bcf3ba90b67d8d9cce9906bec0f"
       containerdiskRepo: "quay.io/containerdisks/fedora"
       containerdiskTag: "42"
       # discovery:
@@ -2730,6 +3491,7 @@ osImages:
         package_update: false
         package_upgrade: false
         runcmd:
+          # kube-dc:prepare-project-key
           - command -v qemu-ga >/dev/null 2>&1 || dnf -y install qemu-guest-agent policycoreutils-python-utils
           - setenforce 0
           - sed -i 's/SELINUX=enforcing/SELINUX=permissive/' /etc/selinux/config
@@ -2766,6 +3528,7 @@ osImages:
         package_update: false
         package_upgrade: false
         runcmd:
+          # kube-dc:prepare-project-key
           - command -v qemu-ga >/dev/null 2>&1 || (zypper --non-interactive --gpg-auto-import-keys refresh && zypper --non-interactive install --no-recommends qemu-guest-agent)
           - systemctl enable --now qemu-guest-agent
     - osName: "Alpine Linux 3.21"
@@ -2874,6 +3637,12 @@ osImages:
       # version is a deliberate choice, not something to drift under a tenant.
       upstreamURL: "https://factory.talos.dev/image/ce4c980550dd2ab1b17bbf2b08801c7eb59418eafe8f279833297925d67c7515/v1.14.0/nocloud-amd64.qcow2"
       mirrorPath: "talos/1.14/latest/nocloud-amd64.qcow2"
+      # The image factory publishes no checksum for the files it builds, so this
+      # pin is the digest of the file our mirrors have received unchanged at this
+      # URL since September 2026, the copy that was boot-tested. A new Talos
+      # version needs a new pin taken the same way: download it twice, from two
+      # networks, compare the digests, then boot-test that file.
+      sha256: "36cee9b58639a1a42490eae6a80bfe63220990de5fcf4d507f8119b61bd1a891"
       minMemory: "2G"
       minVCPU: "2"
       minStorage: "20G"
@@ -2897,34 +3666,49 @@ osImages:
     - osName: "Windows 11 Enterprise (Golden Image)"
       familyId: "windows-11-golden"
       cloudUser: kube-dc
-      # PINNED TO AN IMMUTABLE RELEASE, not a mutable /latest/ alias.
-      #
-      # Windows has no upstream vendor image: we bake it, and the export publishes a
-      # content-addressed key. The digest is IN the path, so this chart version names
-      # exactly one artifact, and a rebuild lands on a different key instead of
-      # silently replacing a published release. The Linux families get the same
-      # property by digest-pinning their containerdisks.
-      #
-      # Why the pin has to live HERE and not only in the fleet golden manifest: the
-      # per-cluster cdi-os-mirror CronJob copies upstreamURL -> mirrorPath into each
-      # cluster's own bucket, and the golden DataVolume then imports from the LOCAL
-      # mirror. Pinning only the fleet file names a key that exists in one cluster's
-      # bucket and nowhere else — verified: stage returned 200 and cloud 403 for the
-      #
-      # Windows media must be supplied by the operator through an authenticated
-      # source. No publicly redistributed installed disk is a chart default.
-      # Existing imported golden DataVolumes are retained across chart upgrades.
-      upstreamURL: ""
-      mirrorPath: "private/windows/11/golden/windows11-x64-golden.qcow2"
-      minMemory: "8G"
+      # Fleet pins the image used to prepare the snapshots. Projects clone the
+      # selected snapshot on its compatible CSI storage class.
+      preparedOnly: true
+      minMemory: "8Gi"
       minVCPU: "2"
       minStorage: "70G"
       firmwareType: "efi"
       machineType: "q35"
       features: "hyperv,acpi,apic,smm,tpm"
       cloudInit: |
-        # Windows golden image - pre-configured with SSH, RDP, and VirtIO drivers
-        # No cloud-init needed - uses QEMU Guest Agent for SSH key injection
+        # Windows provisioning data for Cloudbase-Init
+    # Windows Server 2025 Standard, evaluation-based and key-free: the tenant
+    # converts it to a licensed edition and activates it (bring your own license).
+    # Baked by hack/windows/automated/bake.sh; docs/prd/windows-server-2025.md.
+    # The name must contain "Windows": the console's Windows provisioning keys on it.
+    # No TPM or SMM: Server 2025 needs neither, and the build VM had neither.
+    - osName: "Windows Server 2025 Standard (Evaluation)"
+      familyId: "windows-server-2025"
+      cloudUser: kube-dc
+      preparedOnly: true
+      # The clone gate certifies at 8Gi.
+      minMemory: "8Gi"
+      minVCPU: "2"
+      minStorage: "45G"
+      firmwareType: "efi"
+      machineType: "q35"
+      features: "hyperv,acpi,apic"
+      cloudInit: |
+        # Windows provisioning data for Cloudbase-Init
+    # Windows Server 2022 Standard: the same evaluation-based, key-free image and
+    # boot profile as the 2025 entry, baked by bake.sh --version 2022.
+    - osName: "Windows Server 2022 Standard (Evaluation)"
+      familyId: "windows-server-2022"
+      cloudUser: kube-dc
+      preparedOnly: true
+      minMemory: "8Gi"
+      minVCPU: "2"
+      minStorage: "45G"
+      firmwareType: "efi"
+      machineType: "q35"
+      features: "hyperv,acpi,apic"
+      cloudInit: |
+        # Windows provisioning data for Cloudbase-Init
     # "Windows 11 Enterprise (Fresh Install)" (familyId windows-11-iso) REMOVED
     # 2026-07-31: the entry advertised cdrom boot + a virtio-drivers disk, but the
     # Create-VM frontend imports the ISO as the ROOT virtio disk and ignores both
@@ -3109,10 +3893,10 @@ platformEndpoints:
     port: 443
     sessionAffinity: ""
     backend:
-      # Envoy gateway data-plane runs as hostNetwork on CP nodes
-      # (single-replica today; multi-replica when PRD §6.A Phase A
-      # ships). node-control-plane selector hits the right nodes;
-      # the probe filters to whichever ones currently have Envoy.
+      # Envoy gateway data-plane runs as hostNetwork on the ingress
+      # nodes (3 replicas, PDB minAvailable=2, in the default layout
+      # those are the CP nodes). node-control-plane selector hits the
+      # right nodes; the probe filters to whichever ones have Envoy.
       #
       # ⚠ THIS SELECTOR IS COUPLED TO WHERE ENVOY RUNS, and nothing enforces
       # the coupling. It selects control-plane nodes because that is where the
@@ -3144,14 +3928,15 @@ platformEndpoints:
         # host: REQUIRED — Envoy's HTTPS listener pipeline rejects
         # handshakes whose SNI doesn't match a configured Gateway
         # listener (the probe gets "connection reset by peer" with a
-        # bare-IP SNI). Set to one of the cluster's gateway hostnames;
-        # `kube-api.<DOMAIN>` works on every kube-dc cluster because
-        # the kube-api Gateway is always installed. The probe sends
-        # this as both TLS SNI and HTTP Host header.
+        # bare-IP SNI). Set to an HTTPRoute hostname such as
+        # `console.<DOMAIN>` (the Fleet default). NOT `kube-api.<DOMAIN>`:
+        # it is a TLSRoute passed through to the apiserver, so the probe
+        # never gets an Envoy answer. The probe sends this as both TLS
+        # SNI and HTTP Host header.
         scheme: https
         path: /
         port: 443
-        host: ""                     # REQUIRED (e.g. "kube-api.${DOMAIN}")
+        host: ""                     # REQUIRED (e.g. "console.${DOMAIN}")
         intervalSeconds: 5
         timeoutSeconds: 3
         failureThreshold: 2
@@ -3170,13 +3955,15 @@ platformEndpoints:
 # with `dial tcp <Node InternalIP>:10250: connect: connection refused` while the
 # Node remains Ready.
 #
-# The Sveltos addon mirrors status.hostIP (the advertised outer Node IP) as a
+# The Sveltos addon waits for the CCM and mirrors the Node InternalIP as a
 # /32 on the guest loopback. This makes the existing Konnectivity dial local
 # without changing kubelet, CCM, Cilium, Kamaji, or the VMI network binding.
 # It is selected by BOTH positive labels and must never target CloudSigma:
 # CloudSigma's Node IP already belongs to a physical NIC.
 kubevirtNodeIPAlias:
   enabled: true
+  # The unprivileged init container needs bash, kubectl, jq and ip.
+  waitImage: docker.io/shalb/kubectl-jq:v1.35.9@sha256:725cf211eb49cb524923dbede54e3f32e1530a903a24e0ba53a3305aaf0cd77d
   image:
     repository: docker.io/library/busybox
     # Multi-arch BusyBox 1.36.1 manifest, pinned so this privileged network
@@ -3307,12 +4094,108 @@ routedNetwork:
   enabled: false
   backend: frr-project-gateway
   namespace: kube-dc-routing
-  gatewayImage: shalb/kube-dc-routing-gateway:v0.9.12-security.20261030.1
+  gatewayImage: shalb/kube-dc-routing-gateway:v0.9.27
   frrImage: quay.io/frrouting/frr:10.4.5@sha256:b0faf7c8f3d8b09aea1e38f77603c745a66dbf5e26ef9718527c2fbb53cc3aed
   routingLinkPool: 100.65.0.0/16
   # Exact identity allowed to maintain kube-ovn finalizers/status on protected
   # controller-owned Subnets. Never broaden this to a namespace prefix.
   kubeOvnControllerUsername: system:serviceaccount:kube-system:ovn
+
+# VPN access from a person's computer to Projects (docs/prd/vpn-access.md,
+# contract docs/prd/vpn-access-implementation.md section 8). An Organization
+# admin declares a VPNGateway and attaches Projects; the access service decides
+# who may connect. The five CRDs always ship; everything else renders only when
+# this is on.
+vpn:
+  # Off by default. Use bootstrap init --vpn or explicitly opt in per cluster.
+  # true requires managed SSH and vpn.serviceCIDR or rendering fails.
+  # "auto" enables VPN only when both prerequisites are present.
+  enabled: false
+  # "all" or a list of Organization names allowed to create gateways.
+  organizations: all
+  # Platform namespace for gateway pods and peer sets.
+  namespace: kube-dc-vpn
+  # Gateway pod image (hack/vpn-gateway). Equal to the manager's built-in
+  # default (internal/vpn/config.go DefaultGatewayImage); a test checks it.
+  gatewayImage: shalb/kube-dc-vpn-gateway@sha256:5ce091dd1be53af38c877946e893dfe11fafc173b02a84fb75daae3d0be7a3f1
+  # Engines this installation offers.
+  engines: [wireguard, openvpn]
+  # Engines allowed on Shared gateways (the installation's shared address).
+  # A private installation may add openvpn.
+  sharedEngines: [wireguard]
+  # Link subnets between a gateway and each attached Project, a /29 each. Must
+  # not overlap the Project pool, the external networks or the cluster ranges.
+  linkPool: 100.67.0.0/16
+  # Tunnel addresses, a /26 per gateway. Must not overlap anything a laptop
+  # or a Project uses.
+  clientPool: 172.29.0.0/16
+  # The installation's Service range, routed into the tunnel by clients. The
+  # gateway still decides per address. Required when enabled.
+  serviceCIDR: ""
+  shared:
+    # "<organization>/<project>" whose EIp is the shared VPN address. Empty:
+    # Shared gateways stay EndpointReady=False, reason NoSharedAddress.
+    edgeProject: ""
+    # Ports handed out to Shared gateways, one per gateway, engine and
+    # transport (UDP; TCP for OpenVPN over TCP where sharedEngines has it).
+    portRange: 51820-52819
+    # Host carried in the profiles of Shared gateways when a firewall in
+    # front forwards the port range (address translation). Empty: the shared
+    # EIp's address. Dedicated gateways always name their own EIp.
+    advertisedHost: ""
+  limits:
+    gatewaysPerOrganization: 4
+    attachmentsPerGateway: 16
+    # Active devices per Organization on Shared gateways (owner decision O2).
+    sharedDevicesPerOrganization: 5
+  # A Shared gateway with no connection, new device or wake for this long
+  # sleeps: its pods stop, its address, port, devices and access list stay,
+  # and the console wakes it in one click (owner decision O3). Hours or
+  # minutes (at least 10m); 0 turns sleep off. Dedicated gateways never sleep.
+  sleepAfter: 720h
+  # DNS servers the gateways ask for names outside the Projects (public
+  # websites), as IP or IP:port, at most 4. Empty: each gateway pod's own
+  # resolver, the cluster DNS. Set it where the cluster DNS maps the
+  # platform's own names to internal addresses (a hosts block): the gateway
+  # refuses such answers, so connected devices could not resolve them.
+  dnsUpstream: []
+  # IPv4 resolvers on port 53 that Organization admins can select for
+  # individual gateways. Approve only resolvers safe for all tenants.
+  # Empty leaves all gateways on the installation default.
+  allowedDNSServers: []
+  # These Organizations may also enter private IPv4 resolvers outside
+  # Kube-DC. List node and infrastructure CIDRs before enabling this.
+  # Service, VPN and live Kube-OVN subnets are excluded automatically.
+  privateDNSOrganizations: []
+  privateDNSExcludedCIDRs: []
+  # auto installs and uses the private console whenever VPN and all three
+  # public names are configured. Explicit consoleHosts keep Fleet ownership.
+  # disabled opts out, prepare installs only, enabled requires all names.
+  # See docs/platform/vpn-console.md for TLS and network prerequisites.
+  privateConsole: auto
+  # For an externally managed listener only (privateConsole: auto or disabled).
+  # Install the private Fleet vpn-console Gateway first. These three exact
+  # hosts (tenant console, login, API) use tunnel DNS for eligible peers.
+  # Empty keeps the existing direct path only.
+  consoleHosts: []
+  # Exact identity of the Kube-OVN controller, which adds its finalizer to
+  # the link Subnets the manager makes. The kube-dc-vpn-workload policy lets
+  # only it and the platform change them. Never a namespace prefix.
+  kubeOvnControllerUsername: system:serviceaccount:kube-system:ovn
+  # GitOps writers of VPNGateway, ProjectVPNAttachment and VPNAccessGrant,
+  # one ServiceAccount per Organization. A Flux Kustomization with
+  # spec.serviceAccountName applies them as that ServiceAccount, which writes
+  # them like an Organization admin of that Organization only. Put the
+  # ServiceAccount in a namespace only platform operators write, such as
+  # flux-system, never in an Organization or Project namespace.
+  # - organization: acme
+  #   serviceAccountNamespace: flux-system
+  #   serviceAccountName: vpn-acme
+  gitOpsWriters: []
+  # The namespaces a GitOps writer's ServiceAccount may live in: only
+  # platform operators write them. A writer elsewhere is refused at render.
+  # An empty list means this default.
+  gitOpsWriterNamespaces: [flux-system]
 
 # Admission policies applied to tenant PROJECT namespaces.
 # Managed-service families the platform recognises INSIDE tenant Project
@@ -3445,7 +4328,11 @@ projectPolicies:
   # Tenants manage their own Leases (leader election). Platform Leases kept in
   # a project namespace, marked by a kube-dc.com ownerReference or a
   # *kube-dc.com/managed-by label, cannot be changed or deleted from the
-  # project; tenants cannot put kube-dc.com metadata on a Lease.
+  # project; tenants cannot put kube-dc.com metadata on a Lease. The primary
+  # Lease of a managed PostgreSQL service (CloudNativePG 1.30 and later) is the
+  # platform's too: only the operator and that service's instances write it, and
+  # a tenant cannot create a Lease under its name. A Lease a tenant already has
+  # under the name keeps a new database from starting until it is deleted.
   protectPlatformLeases:
     enabled: true
     validationActions: ["Deny"]
@@ -3584,6 +4471,57 @@ projectPolicies:
         #      fail. Fast startup needs a new activation receipt for this
         #      shape (until then the runner keeps the 90-second wait).
         handoffPhase: 0
+    # Reserved names of managed service instances (policy and binding
+    # managed-service-reserved-names, failurePolicy Ignore). In a Project
+    # namespace only the platform may CREATE a namespaced object whose name
+    # contains a match of one of the patterns: a platform identity (the
+    # cluster-admin groups, nodes, the control plane, and ServiceAccounts of
+    # exemptServiceAccountNamespaces and of registered operator namespaces)
+    # or a ServiceAccount of operatorNamespaces. A name longer than 253
+    # characters is treated as reserved without being read. Updates, deletes,
+    # subresources and Events are not judged. The services runner skips its
+    # 90-second ownership wait for a family only after it has seen this policy
+    # refuse its probe, so enabled: false or a removed pattern brings the wait
+    # back for that family and breaks nothing else. The binding is always
+    # Deny; validationActions below does not apply to it.
+    # Before adding a pattern, check that every controller that creates
+    # objects under those names in Project namespaces is a platform identity
+    # or in operatorNamespaces: its creates are refused otherwise.
+    # The render fails when enabled (here or on protectManagedServices) is
+    # not a boolean, and when this is on while kube-system is not in
+    # exemptServiceAccountNamespaces.
+    reservedNames:
+      enabled: true
+      # Unanchored regular expressions (RE2). A pattern may not contain a
+      # single quote or a line break, may not match the empty string, and may
+      # not match an ordinary name (default, web-0, kube-root-ca.crt, app).
+      patterns:
+        - "mss-v1-rmq-[a-f0-9]{24}"      # RabbitMQ
+        - "mss-os-[a-f0-9]{24}"          # OpenSearch
+        - "kdc-runner-[a-f0-9]{16}"      # GitHub runner pool (also gha-kdc-runner-<hash>)
+        - "kdc-runner-auth-[a-f0-9]{16}" # GitHub runner pool credential
+      # Namespaces of the operators of these families. Their ServiceAccounts
+      # may create the names even where exemptServiceAccountNamespaces and
+      # serviceFamilies.extra do not name them, and they alone (with the
+      # cluster-admin groups) may create a Secret under a reserved name
+      # without the ownership labels. An operator that is removed from this
+      # list and creates such Secrets (the runner scale set controller does)
+      # is refused.
+      operatorNamespaces:
+        - rabbitmq-system
+        - opensearch-operator
+        - arc-systems
+      # Some platform components create objects under names a tenant can
+      # choose. From them the policy admits a reserved name only with the
+      # ownership labels (services.kube-dc.com/managed-by=kube-dc-services and
+      # instance-uid): a Secret from every platform identity but the operators
+      # and cluster admins, a PersistentVolumeClaim or ResourceClaim from the
+      # controller manager, and a Certificate from the ServiceAccounts of this
+      # namespace. A Certificate's temporary private key Secret from this
+      # namespace is admitted without the labels when the Certificate's own
+      # name is reserved. Empty turns the Certificate rule and that exception
+      # off (Secrets stay judged): only for a cluster without cert-manager.
+      certManagerNamespace: cert-manager
     validationActions: ["Deny"]
     # PHASE 2 of the instance-write judge (a registered family whose
     # operator runs inside the project namespace under a per-instance
@@ -3717,6 +4655,19 @@ projectPolicies:
     # cluster whose managed databases predate db-manager v0.5.23. Letting the
     # operator "propagate" onto arbitrary existing children is the laundering
     # this policy exists to prevent (round 130).
+    # Controllers that create a pod already bound to a node (spec.nodeName).
+    # managed-references-pod-node-name refuses that from every identity that
+    # is not the platform's, and these are not: the pod-node-pin mutator
+    # turns the node name of THEIR pods into a required node affinity, so the
+    # scheduler binds the pod and pods/binding judges it like any other.
+    # CDI pins a volume populator's importer and upload pods to the node the
+    # scheduler selected for the consumer, which is every disk on a
+    # WaitForFirstConsumer CSI class; without this entry no such disk is
+    # imported and the VM stays in Provisioning. Taints apply to the
+    # scheduled pod: for a tainted VM pool, give CDI's workloads the
+    # toleration (CDI spec.workload.tolerations). Empty turns the mutator off.
+    nodePinServiceAccounts:
+      - system:serviceaccount:cdi:cdi-sa
     # Exact Rook CSI controller identities may update PVC status only. Do not
     # exempt rook-ceph wholesale: the bucket controller is a tenant deputy.
     csiStatusServiceAccounts:
@@ -3898,3 +4849,115 @@ observabilityUID:
 # Exact native operators that require pod CLI tasks. This exempts only their
 # identity from the project CONNECT denial; Kubernetes RBAC still authorizes it.
 serviceOperatorPodExecServiceAccounts: []
+
+# The Application API (apps.kube-dc.com, docs/prd/application-crd.md). The
+# CRDs, the project roles and the object-count quota ship regardless; the
+# controller runs only when enabled. On by default on Kube-DC installations,
+# with platform builds once a platform administrator connects the GitHub App
+# (Platform settings -> Integrations, Builds); CloudSigma installations, which
+# host Managed Clusters only, set enabled: false.
+apps:
+  # source.git: Applications built from any Git host over HTTPS or SSH, with
+  # credentials the Project GitOps coordinator keeps
+  # (project-gitops applicationSources.enabled). url is the coordinator's
+  # Service; caConfigMap, in the apps controller's namespace, holds the CA of
+  # its serving certificate (key caKey).
+  gitSources:
+    enabled: false
+    url: https://project-gitops.kdc-project-sync.svc:8443
+    caConfigMap: ""
+    caKey: ca.crt
+    # Push webhooks (docs/internal/gitlab-plain-git.md, T3c): the apps
+    # controller serves https://<backend host>/git/webhook/<namespace>/<app>
+    # through the backend HTTPRoute and forwards each delivery to the
+    # coordinator, which checks it against the app's webhook secret. Off:
+    # pushes are found by the periodic resolve (every few minutes).
+    webhook:
+      enabled: false
+      port: 9446
+  requireUserNamespaces: false
+  holdLegacyMigration: false
+  enabled: true
+  # Serving, warm and release containers default to UID/GID 1000.
+  # Override by namespace or namespace/application only after
+  # testing the image, writable paths and volumes on all target workers.
+  # runtimeProfiles: {"acme-web/shop":{"uid":1000,"gid":1000,"userNamespaces":true}}
+  runtimeProfiles: {}
+  # The controller's own namespace, created and owned by this release: its
+  # ServiceAccount, Deployment and leader Lease. Never the release namespace or
+  # a platform namespace (the render refuses them): the platform's policies
+  # exempt accounts there, and this one must meet every tenant policy. An
+  # existing namespace of that name (a project's, say) makes the install fail,
+  # and the manager binds the account in projects only while its namespace
+  # carries the chart's label and no project or organization mark.
+  # kube-dc-services holds the account's preview database copies to its
+  # copy-grant rule by name (admissionPolicy.copyOnBehalfUsers lists
+  # system:serviceaccount:kube-dc-apps:kube-dc-manager-apps-controller):
+  # another namespace or release name must be listed there too.
+  namespace: kube-dc-apps
+  controller:
+    replicas: 1
+    # Pull secrets in apps.namespace (the manager's are in the release
+    # namespace and do not apply there).
+    imagePullSecrets: []
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        # Required; GOMEMLIMIT follows it (manager.goMemLimitPercent).
+        memory: 1Gi
+    nodeSelector: {}
+    tolerations: []
+  # Executing builds (docs/prd/application-crd.md, section 5.12); 0 means no
+  # limit at that level. A free slot goes to the organization with the
+  # fewest executing builds, then the oldest waiting build.
+  builds:
+    slots:
+      project: 2
+      organization: 4
+      cluster: 10
+    # Optional trusted HTTPS pull-through cache for public Docker Hub images.
+    # Specify a host with an optional port, without a scheme or path.
+    dockerHubMirror: ""
+    # Where build pods run. controlPlane "avoid" keeps them off nodes with
+    # the control-plane role while a worker they may use exists (a build
+    # unpacks large base images onto the node's disk); "allow" only prefers
+    # workers, for clusters whose control-plane nodes run tenant workloads
+    # and have the disk. nodeSelector and tolerations put builds on dedicated
+    # build nodes; a tenant pod may carry the same tolerations, so taint
+    # build nodes to keep other pods off, not to keep tenants out. Values
+    # are strings: quote them in YAML, or use --set-string. Example:
+    #   nodeSelector: {kube-dc.com/builds: "true"}
+    #   tolerations: [{key: kube-dc.com/builds, operator: Equal, value: "true", effect: NoSchedule}]
+    placement:
+      controlPlane: avoid
+      nodeSelector: {}
+      tolerations: []
+  # Objects per project, counted by the API server (section 5.11).
+  objectQuota:
+    applications: 50
+    builds: 1000
+
+# Project GitOps is opt-in. The private control plane must be installed first.
+projectGitOps:
+  enabled: false
+  # Only these immutable Project UIDs receive private repository storage.
+  repositoryProjectUIDs: []
+  # Exactly one of all or UID allowlists. Project exclusions take precedence.
+  selfService: false
+  entitlement:
+    drain: false
+    all: false
+    organizationUIDs: []
+    projectUIDs: []
+    excludedProjectUIDs: []
+    # Pre-marker namespaces only. Map exact namespace to orgUID/projectUID/namespaceUID.
+    reviewedNamespaces: {}
+  # Must match the approved GitLab server in the coordinator chart.
+  gitLabOrigin: ""
+  # Origins (https://host) of the coordinator's GitLab instances
+  # (repositoryAccess.gitlab), for the console's sign-in checks.
+  gitLabOrigins: []
+  quota: 3
+  controlNamespace: kdc-project-sync

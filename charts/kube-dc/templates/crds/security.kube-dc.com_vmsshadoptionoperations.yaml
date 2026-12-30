@@ -1,0 +1,264 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: vmsshadoptionoperations.security.kube-dc.com
+spec:
+  group: security.kube-dc.com
+  names:
+    kind: VMSSHAdoptionOperation
+    listKind: VMSSHAdoptionOperationList
+    plural: vmsshadoptionoperations
+    singular: vmsshadoptionoperation
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          VMSSHAdoptionOperation is named after its VM UID and has the VM as its
+          controller owner. This serializes approvals even for competing operation IDs.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              VMSSHAdoptionOperationSpec authorizes additive installation on one existing
+              guest. Access through its existing Project key remains in place.
+            properties:
+              adminGroupID:
+                type: string
+              adminRBAC:
+                description: |-
+                  VMSSHAdoptionAdminRBAC identifies the native Project admin grant verified
+                  using the caller's Kubernetes identity when they approved an existing VM.
+                properties:
+                  bindingName:
+                    type: string
+                  bindingRevision:
+                    type: string
+                  bindingUID:
+                    type: string
+                  groupName:
+                    type: string
+                  roleRevision:
+                    type: string
+                  roleUID:
+                    type: string
+                required:
+                - bindingName
+                - bindingRevision
+                - bindingUID
+                - groupName
+                - roleRevision
+                - roleUID
+                type: object
+              allowRestart:
+                enum:
+                - true
+                type: boolean
+              automatic:
+                description: Automatic authorizes the platform to install and verify
+                  Managed SSH using a trusted guest-agent host-key attestation.
+                type: boolean
+              claim:
+                type: string
+              claimUID:
+                type: string
+              creator:
+                type: string
+              family:
+                type: string
+              groupGeneration:
+                type: string
+              hostKeyFingerprint:
+                description: HostKeyFingerprint pins manual approvals; automatic approvals
+                  use the manager attestation in status.
+                pattern: ^(SHA256:[A-Za-z0-9+/]{43})?$
+                type: string
+              image:
+                type: string
+              issuer:
+                type: string
+              membershipGeneration:
+                type: string
+              namespaceUID:
+                type: string
+              operationId:
+                pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+                type: string
+              organization:
+                type: string
+              packageDigest:
+                pattern: ^[a-f0-9]{64}$
+                type: string
+              project:
+                type: string
+              pv:
+                type: string
+              pvUID:
+                type: string
+              sourceDigest:
+                pattern: ^[a-f0-9]{64}$
+                type: string
+              target:
+                description: VMSSHTarget identifies a VM independently of reusable
+                  resource names.
+                properties:
+                  organizationUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  projectUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  vmUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                required:
+                - organizationUID
+                - projectUID
+                - vmUID
+                type: object
+                x-kubernetes-validations:
+                - message: the VM SSH access target is immutable
+                  rule: self == oldSelf
+              vmName:
+                type: string
+              vmRevision:
+                type: string
+              vmiRevision:
+                type: string
+              vmiUID:
+                type: string
+            required:
+            - adminGroupID
+            - adminRBAC
+            - allowRestart
+            - claim
+            - claimUID
+            - creator
+            - family
+            - hostKeyFingerprint
+            - image
+            - issuer
+            - membershipGeneration
+            - namespaceUID
+            - operationId
+            - organization
+            - packageDigest
+            - project
+            - pv
+            - pvUID
+            - sourceDigest
+            - target
+            - vmName
+            - vmRevision
+            - vmiRevision
+            - vmiUID
+            type: object
+            x-kubernetes-validations:
+            - message: Existing VM enrollment approval is immutable
+              rule: self == oldSelf
+            - message: Manual enrollment requires an independently verified host key
+              rule: size(self.hostKeyFingerprint) > 0 || (has(self.automatic) && self.automatic)
+          status:
+            description: |-
+              Fields written by the backend attest a completed SSH exchange. The manager
+              alone can change the reconciler phase and activate the access record.
+            properties:
+              accessUID:
+                type: string
+              hostKeyAttestation:
+                description: HostKeyAttestation is written only by the manager after
+                  a bound QEMU guest-agent read.
+                properties:
+                  hostKeyFingerprint:
+                    description: HostKeyFingerprint is the SHA256 fingerprint of the
+                      canonical Ed25519 host public key.
+                    pattern: ^SHA256:[A-Za-z0-9+/]{43}$
+                    type: string
+                  podUID:
+                    description: PodUID identifies the verified KubeVirt-owned launcher.
+                    type: string
+                  vmiUID:
+                    description: VMIUID identifies the original running instance.
+                    type: string
+                required:
+                - hostKeyFingerprint
+                - podUID
+                - vmiUID
+                type: object
+              installStartedAt:
+                description: InstallStartedAt records durable dispatch; an interrupted
+                  install remains resumable.
+                format: date-time
+                type: string
+              installedAt:
+                format: date-time
+                type: string
+              namedLogin:
+                properties:
+                  accessGeneration:
+                    format: int64
+                    type: integer
+                  accessUID:
+                    type: string
+                  policyRevision:
+                    type: string
+                  verifiedAt:
+                    format: date-time
+                    type: string
+                  vmiUID:
+                    type: string
+                required:
+                - accessGeneration
+                - accessUID
+                - policyRevision
+                - verifiedAt
+                - vmiUID
+                type: object
+              phase:
+                enum:
+                - preparing
+                - awaitingNamedLogin
+                - complete
+                - blocked
+                type: string
+              replacementVMIUID:
+                type: string
+            type: object
+            x-kubernetes-validations:
+            - message: The trusted host-key attestation cannot be replaced or removed
+              rule: '!has(oldSelf.hostKeyAttestation) || (has(self.hostKeyAttestation)
+                && self.hostKeyAttestation == oldSelf.hostKeyAttestation)'
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: use one operation per existing VM
+          rule: self.metadata.name == self.spec.target.vmUID
+    served: true
+    storage: true
+    subresources:
+      status: {}

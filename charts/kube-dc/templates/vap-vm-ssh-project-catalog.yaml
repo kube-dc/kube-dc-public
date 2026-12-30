@@ -1,0 +1,285 @@
+{{- /*
+Project image catalog admission (docs/prd/vm-ssh-project-image-catalog-contract.md
+§5 and §7.2 to §7.4). Rendered only when backend.vmSSH.projectCatalog.mode is
+shadow, dynamic or paused. Every object is kept on uninstall and on a later
+switch to off, like the other VM SSH policies.
+*/ -}}
+{{- $vmSSH := .Values.backend.vmSSH | default dict -}}
+{{- $catalogMode := include "kube-dc.vmSSH.catalogMode" . -}}
+{{- if and (include "kube-dc.vmSSH.enabled" .) (ne $catalogMode "off") -}}
+{{- $backend := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.backend.serviceAccountName" .) -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-provision-dynamic-root
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: security.kube-dc.com/v1alpha1
+    kind: VMSSHProjectImageCatalog
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [security.kube-dc.com]
+        apiVersions: [v1alpha1]
+        operations: [CREATE]
+        resources: [vmsshprovisions]
+  matchConditions:
+    - name: persistent
+      expression: "!has(request.subResource) && has(object.spec.rootDiskGiB)"
+  variables:
+    - name: acc
+      expression: "has(params.status) && has(params.status.acceptedCreates) ? params.status.acceptedCreates.filter(a, a.operationId == object.spec.operationId) : []"
+    - name: entry
+      expression: "has(params.status) && has(params.status.entries) ? params.status.entries.filter(e, e.fingerprint == object.spec.rootApproval) : []"
+  validations:
+    - expression: |-
+        request.userInfo.username == {{ $backend | quote }} && has(object.spec.rootAcceptance) &&
+        params.metadata.name == 'vm-ssh-images' && params.metadata.uid == object.spec.rootAcceptance.catalogUID &&
+        has(params.status) && has(params.status.observedGeneration) && params.status.observedGeneration == params.metadata.generation &&
+        params.spec.scope.organization == object.spec.organization && params.spec.scope.project == object.spec.project &&
+        params.spec.scope.organizationUID == object.spec.organizationUID && params.spec.scope.projectUID == object.spec.projectUID &&
+        params.spec.scope.namespaceUID == object.spec.namespaceUID && dyn(namespaceObject.metadata).uid == object.spec.namespaceUID &&
+        !has(namespaceObject.metadata.deletionTimestamp)
+      reason: Forbidden
+      message: A dynamic VM SSH request must match its Project image catalog.
+    - expression: |-
+        size(variables.entry) == 1 && variables.entry[0].state in ['Active', 'Retained'] &&
+        variables.entry[0].alias == object.spec.image &&
+        variables.entry[0].qualification.approval.image == object.spec.imageDigest &&
+        object.spec.rootDiskGiB >= variables.entry[0].minimumGiB
+      reason: Forbidden
+      message: A dynamic VM SSH request requires a qualified Project image.
+    - expression: |-
+        size(variables.acc) == 1 && variables.acc[0].state == 'Accepted' &&
+        variables.acc[0].approvalFingerprint == object.spec.rootApproval &&
+        variables.acc[0].requestDigest == object.spec.rootAcceptance.requestDigest &&
+        variables.acc[0].subject == object.spec.creator && variables.acc[0].issuer == object.spec.issuer &&
+        variables.acc[0].vmName == object.spec.vmName && variables.acc[0].alias == object.spec.image &&
+        variables.acc[0].rootDiskGiB == object.spec.rootDiskGiB &&
+        variables.acc[0].namespaceUID == object.spec.namespaceUID && variables.acc[0].projectUID == object.spec.projectUID &&
+        timestamp(object.metadata.creationTimestamp) < timestamp(variables.acc[0].expiresAt) &&
+        timestamp(object.metadata.creationTimestamp) >= timestamp(variables.acc[0].acceptedAt) - duration('30s')
+      reason: Forbidden
+      message: A dynamic VM SSH request requires an unexpired acceptance for this operation.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-provision-dynamic-root
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-provision-dynamic-root
+  validationActions: [Deny]
+  # No namespace: the parameter resolves in the request namespace.
+  paramRef:
+    name: vm-ssh-images
+    parameterNotFoundAction: Deny
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        security.kube-dc.com/vm-ssh-root-catalog: dynamic
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-project-image-catalog
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [security.kube-dc.com]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [vmsshprojectimagecatalogs, vmsshprojectimagecatalogs/status]
+  variables:
+    - name: manager
+      expression: |-
+        {{ include "kube-dc.vmSSH.managerIdentity" . | nindent 8 | trim }}
+    - name: backend
+      expression: |-
+        {{ include "kube-dc.vmSSH.backendIdentity" . | nindent 8 | trim }}
+    - name: teardown
+      expression: "request.userInfo.username in {{ include "kube-dc.vmSSH.teardownIdentities" . }}"
+    - name: status
+      expression: "has(request.subResource) && request.subResource == 'status'"
+    - name: oldAcc
+      expression: "oldObject != null && has(oldObject.status) && has(oldObject.status.acceptedCreates) ? oldObject.status.acceptedCreates : []"
+    - name: newAcc
+      expression: "object != null && has(object.status) && has(object.status.acceptedCreates) ? object.status.acceptedCreates : []"
+    - name: oldEntries
+      expression: "oldObject != null && has(oldObject.status) && has(oldObject.status.entries) ? oldObject.status.entries : []"
+    - name: newEntries
+      expression: "object != null && has(object.status) && has(object.status.entries) ? object.status.entries : []"
+    - name: oldConditions
+      expression: "oldObject != null && has(oldObject.status) && has(oldObject.status.conditions) ? oldObject.status.conditions : []"
+    - name: newConditions
+      expression: "object != null && has(object.status) && has(object.status.conditions) ? object.status.conditions : []"
+    - name: oldObserved
+      expression: "oldObject != null && has(oldObject.status) && has(oldObject.status.observedGeneration) ? oldObject.status.observedGeneration : -1"
+    - name: newObserved
+      expression: "object != null && has(object.status) && has(object.status.observedGeneration) ? object.status.observedGeneration : -2"
+    - name: added
+      expression: "variables.newAcc.filter(a, !variables.oldAcc.exists(o, o.operationId == a.operationId))"
+    - name: dynamic
+      expression: |-
+        namespaceObject != null && has(namespaceObject.metadata.labels) &&
+        'security.kube-dc.com/vm-ssh-root-catalog' in namespaceObject.metadata.labels &&
+        namespaceObject.metadata.labels['security.kube-dc.com/vm-ssh-root-catalog'] == 'dynamic'
+    - name: nsAnnotations
+      expression: "namespaceObject != null && has(namespaceObject.metadata.annotations) ? namespaceObject.metadata.annotations : {}"
+  validations:
+    # DELETE is decided by this first validation alone; every other one
+    # starts with an operation guard, so teardown never meets an error.
+    - expression: "request.operation != 'DELETE' || variables.manager || variables.teardown"
+      reason: Forbidden
+      message: Only the manager or namespace teardown deletes the Project image catalog.
+    - expression: |-
+        request.operation != 'CREATE' || (variables.manager && !variables.status && namespaceObject != null &&
+          object.metadata.name == 'vm-ssh-images' &&
+          object.spec.scope.namespaceUID == dyn(namespaceObject.metadata).uid &&
+          request.namespace == object.spec.scope.organization + '-' + object.spec.scope.project &&
+          size(variables.newAcc) == 0 &&
+          (('kube-dc.com/created-for-project-uid' in variables.nsAnnotations &&
+            variables.nsAnnotations['kube-dc.com/created-for-project-uid'] == object.spec.scope.projectUID) ||
+           ('security.kube-dc.com/vm-ssh-project-namespace' in variables.nsAnnotations &&
+            variables.nsAnnotations['security.kube-dc.com/vm-ssh-project-namespace'] ==
+              object.spec.scope.projectUID + '/' + object.spec.scope.namespaceUID)))
+      reason: Forbidden
+      message: Only the manager creates the Project image catalog, for its own Project namespace.
+    - expression: "request.operation != 'UPDATE' || variables.status || variables.manager"
+      reason: Forbidden
+      message: Only the manager updates the Project image catalog.
+    - expression: |-
+        request.operation != 'UPDATE' || !variables.status ||
+        (variables.manager && size(variables.added) == 0) ||
+        (variables.backend && variables.dynamic &&
+          variables.newEntries == variables.oldEntries && variables.newConditions == variables.oldConditions &&
+          variables.newObserved == variables.oldObserved && variables.newObserved == object.metadata.generation &&
+          size(variables.added) == 1 && size(variables.newAcc) == size(variables.oldAcc) + 1 &&
+          variables.oldAcc == variables.newAcc.filter(a, a.operationId != variables.added[0].operationId) &&
+          variables.added.all(a, a.state == 'Accepted' && !has(a.receiptUID) && !has(a.stateChangedAt) &&
+            variables.newEntries.exists(e, e.state == 'Active' && e.fingerprint == a.approvalFingerprint &&
+              e.alias == a.alias && a.rootDiskGiB >= e.minimumGiB) &&
+            variables.newAcc.filter(b, b.subject == a.subject && b.state in ['Accepted', 'Bound']).size() <= 8))
+      reason: Forbidden
+      message: The Project image catalog status is writable only by its platform owners.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-project-image-catalog
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-project-image-catalog
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-root-catalog-marker
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces, namespaces/status, namespaces/finalize]
+  variables:
+    - name: manager
+      expression: |-
+        {{ include "kube-dc.vmSSH.managerIdentity" . | nindent 8 | trim }}
+    - name: key
+      expression: "'security.kube-dc.com/vm-ssh-root-catalog'"
+    - name: oldLabel
+      expression: "oldObject != null && has(oldObject.metadata.labels) && variables.key in oldObject.metadata.labels ? oldObject.metadata.labels[variables.key] : null"
+    - name: newLabel
+      expression: "has(object.metadata.labels) && variables.key in object.metadata.labels ? object.metadata.labels[variables.key] : null"
+    - name: annotations
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+  validations:
+    # Unchanged markers pass at once, so teardown and unrelated namespace
+    # writes never reach the other terms.
+    - expression: |-
+        variables.oldLabel == variables.newLabel ||
+        (request.operation == 'UPDATE' && !has(request.subResource) && variables.manager &&
+          (variables.newLabel == null ||
+            (variables.newLabel == 'dynamic' && has(object.status) && has(object.status.phase) && object.status.phase == 'Active' &&
+              !has(object.metadata.deletionTimestamp) &&
+              ('kube-dc.com/created-for-project-uid' in variables.annotations ||
+               'security.kube-dc.com/vm-ssh-project-namespace' in variables.annotations))))
+      reason: Forbidden
+      message: Only the VM SSH manager can set or remove the Project image catalog marker.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-root-catalog-marker
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-root-catalog-marker
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-root-blocks
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  # No matchConditions: only matchConstraints scope this policy, so no
+  # expression can fail at match time and deny other ConfigMap writes.
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [configmaps]
+        resourceNames: [vm-ssh-root-blocks]
+  variables:
+    - name: manager
+      expression: |-
+        {{ include "kube-dc.vmSSH.managerIdentity" . | nindent 8 | trim }}
+    - name: oldData
+      expression: "oldObject != null && has(oldObject.data) ? oldObject.data : {}"
+    - name: newData
+      expression: "object != null && has(object.data) ? object.data : {}"
+    - name: masters
+      expression: "has(request.userInfo.groups) && 'system:masters' in request.userInfo.groups"
+  validations:
+    - expression: "request.operation != 'CREATE' || (variables.manager && size(variables.newData) == 0 && !has(object.binaryData) && (!has(object.immutable) || !object.immutable))"
+      reason: Forbidden
+      message: Only the manager creates the block store, and it starts empty.
+    - expression: |-
+        request.operation != 'UPDATE' || (!has(object.binaryData) && (!has(object.immutable) || !object.immutable) && size(variables.newData) <= 256 &&
+          variables.newData.all(k, k.matches('^(fingerprint|image)[.][a-f0-9]{64}$') && size(variables.newData[k]) <= 256) &&
+          (variables.masters || variables.oldData.all(k, k in variables.newData && variables.newData[k] == variables.oldData[k])))
+      reason: Forbidden
+      message: Blocks can be added by any authorized writer; only system:masters can remove or change one.
+    - expression: "request.operation != 'DELETE' || variables.masters || request.userInfo.username == 'system:serviceaccount:kube-system:namespace-controller'"
+      reason: Forbidden
+      message: Only system:masters can delete the block store.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-root-blocks
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-root-blocks
+  validationActions: [Deny]
+{{- end }}

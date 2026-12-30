@@ -16,7 +16,52 @@
 # today), so a tenant Lease must never look like one. Platform controllers, the
 # kube-system controllers and cluster admins are exempt, as in the other
 # project policies.
+#
+# CloudNativePG 1.30 gives every Cluster a primary Lease, named after the
+# Cluster and carrying its labels; an instance manager must hold it before
+# PostgreSQL starts, and the holder renews it every few seconds. Two identities
+# that are not exempt here write it, each only in its own shape:
+#   - the operator creates a Lease labelled with and controlled by the Cluster
+#     of the same name, updates one that is already the platform's (a leftover
+#     of a Cluster deleted and created again), and deletes one labelled so
+#     (a restore over orphan claims);
+#   - the per-instance account changes the spec of its own Cluster's Lease and,
+#     from 1.31, the WAL position it publishes there (cnpg.io/position).
+#
+# A tenant may use any Lease name, so one can stand where a managed Cluster's
+# belongs. The operator treats a Lease without a controller as an orphan and
+# adopts it by writing the Cluster's labels and owner: refused here (and by
+# protect-managed-service-marker-introduction-in-projects), so the Cluster
+# waits, without instances, until the tenant deletes the Lease. It takes a
+# Lease whose controller reference has the Cluster's UID for its own without
+# writing anything, and the tenant would keep write access to the lock that
+# elects the primary. The last policy in this file closes that, and refuses a
+# tenant the name while a managed Cluster uses it.
 # =============================================================================
+{{- /* The identities neither Lease policy judges. */ -}}
+{{- define "kube-dc.platformLeases.matchConditions" }}
+- name: exclude-system-service-accounts
+  expression: |-
+    !has(request.userInfo) || !has(request.userInfo.username) || !(['system:serviceaccount:kube-dc:',
+       'system:serviceaccount:kubevirt:',
+       'system:serviceaccount:kamaji-system:',
+       'system:serviceaccount:capi-system:',
+       'system:serviceaccount:capk-system:',
+       'system:serviceaccount:capcs-system:',
+       'system:serviceaccount:capi-kubeadm-bootstrap-system:',
+       'system:serviceaccount:capi-kubeadm-control-plane-system:',
+       'system:serviceaccount:kube-system:'].exists(prefix,
+         request.userInfo.username.startsWith(prefix)))
+- name: exclude-cluster-admins
+  expression: >-
+    !has(request.userInfo) || !has(request.userInfo.groups) ||
+    !(('system:masters' in request.userInfo.groups || 'platform:admin' in request.userInfo.groups))
+- name: exclude-node-users
+  expression: >-
+    !has(request.userInfo) || !has(request.userInfo.groups) ||
+    !('system:nodes' in request.userInfo.groups)
+{{- end }}
+{{- $cnpgOperator := "system:serviceaccount:cnpg-system:cnpg-cloudnative-pg" }}
 {{- if .Values.projectPolicies.protectPlatformLeases.enabled }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -31,26 +76,7 @@ spec:
         operations: ["CREATE", "UPDATE", "DELETE"]
         resources: ["leases"]
   matchConditions:
-    - name: exclude-system-service-accounts
-      expression: |-
-        !has(request.userInfo) || !has(request.userInfo.username) || !(['system:serviceaccount:kube-dc:',
-           'system:serviceaccount:kubevirt:',
-           'system:serviceaccount:kamaji-system:',
-           'system:serviceaccount:capi-system:',
-           'system:serviceaccount:capk-system:',
-           'system:serviceaccount:capcs-system:',
-           'system:serviceaccount:capi-kubeadm-bootstrap-system:',
-           'system:serviceaccount:capi-kubeadm-control-plane-system:',
-           'system:serviceaccount:kube-system:'].exists(prefix,
-             request.userInfo.username.startsWith(prefix)))
-    - name: exclude-cluster-admins
-      expression: >-
-        !has(request.userInfo) || !has(request.userInfo.groups) ||
-        !(('system:masters' in request.userInfo.groups || 'platform:admin' in request.userInfo.groups))
-    - name: exclude-node-users
-      expression: >-
-        !has(request.userInfo) || !has(request.userInfo.groups) ||
-        !('system:nodes' in request.userInfo.groups)
+    {{- include "kube-dc.platformLeases.matchConditions" $ | trim | nindent 4 }}
   variables:
     - name: platformOwned
       expression: |-
@@ -60,14 +86,31 @@ spec:
             o.apiVersion.matches('^[a-z0-9.-]+\\.kube-dc\\.com/')) ||
           oldObject.metadata.?labels.orValue({}).exists(k,
             k == 'kube-dc.com/managed-by' || k.endsWith('.kube-dc.com/managed-by')))
+    - name: platformMarked
+      expression: |-
+        request.operation != 'CREATE' && oldObject.metadata.?labels.orValue({}).exists(k,
+          k == 'kube-dc.com/managed-by' || k.endsWith('.kube-dc.com/managed-by'))
+    # The operator, on the primary Lease of a Cluster. It never brings a Lease
+    # that was not the platform's under the platform's marker.
+    - name: cnpgOperator
+      expression: |-
+        request.userInfo.username == '{{ $cnpgOperator }}' && (request.operation == 'DELETE' ?
+          oldObject.metadata.?labels.orValue({})[?'cnpg.io/cluster'].orValue('') == oldObject.metadata.name :
+          (request.operation == 'CREATE' || variables.platformMarked) &&
+          object.metadata.?labels.orValue({})[?'cnpg.io/cluster'].orValue('') == object.metadata.name &&
+          object.metadata.?ownerReferences.orValue([]).exists(o, o.?controller.orValue(false) &&
+            o.apiVersion.startsWith('postgresql.cnpg.io/') && o.kind == 'Cluster' && o.name == object.metadata.name))
+    - name: cnpgInstance
+      expression: |-
+        {{- include "kube-dc.cnpgPrimaryLease.instanceUpdateCEL" $ | nindent 8 }}
   validations:
-    - expression: "!variables.platformOwned"
+    - expression: "!variables.platformOwned || variables.cnpgOperator || variables.cnpgInstance"
       messageExpression: >-
         'Lease ' + request.namespace + '/' + request.name +
         ' is managed by the platform; it cannot be changed or deleted from a project. Use a Lease of your own.'
       reason: Forbidden
     - expression: |-
-        request.operation == 'DELETE' || !(object.metadata.?labels.orValue({}).exists(k,
+        request.operation == 'DELETE' || variables.cnpgOperator || variables.cnpgInstance || !(object.metadata.?labels.orValue({}).exists(k,
             k.startsWith('kube-dc.com/') || k.contains('.kube-dc.com/') ||
             k.startsWith('apiserver.kubernetes.io/')) ||
           object.metadata.?annotations.orValue({}).exists(k,
@@ -85,6 +128,85 @@ metadata:
 spec:
   policyName: protect-platform-leases-in-projects
   validationActions: {{ .Values.projectPolicies.protectPlatformLeases.validationActions | toJson }}
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kube-dc.com/project: ""
+---
+# The name of a managed Cluster's primary Lease, once CloudNativePG 1.30 or
+# later runs that Cluster. The evidence is the marked Role the operator gives
+# the Cluster's instances: from 1.30 it grants them the Lease named after the
+# Cluster. On 1.29 no Role grants a Lease, so this policy refuses nothing.
+#
+# CREATE under that name is refused. An UPDATE of a Lease a tenant already had
+# under it still passes (a tenant's own leader election keeps running, and the
+# database waits for the name), except when the Lease names the Cluster's UID as
+# an owner: the operator takes that one for its own, so only the Cluster's
+# instances may write it. DELETE is always allowed: it
+# is how a tenant gives the name back. The marked Lease itself is not matched;
+# the policies on the marker judge it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-postgresql-primary-lease-names-in-projects
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+  matchConstraints:
+    objectSelector:
+      matchExpressions:
+        - {key: services.kube-dc.com/managed-by, operator: DoesNotExist}
+    resourceRules:
+      - apiGroups: ["coordination.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["leases"]
+  matchConditions:
+    {{- include "kube-dc.platformLeases.matchConditions" $ | trim | nindent 4 }}
+    - name: exclude-cnpg-operator
+      expression: "!has(request.userInfo) || !has(request.userInfo.username) || request.userInfo.username != '{{ $cnpgOperator }}'"
+  variables:
+    - name: name
+      expression: "object.metadata.?name.orValue('')"
+    - name: primaryLease
+      expression: |-
+        params.metadata.?ownerReferences.orValue([]).exists(o, o.?controller.orValue(false) &&
+          o.apiVersion.startsWith('postgresql.cnpg.io/') && o.kind == 'Cluster' && o.name == variables.name) &&
+        params.?rules.orValue([]).exists(r, 'coordination.k8s.io' in r.?apiGroups.orValue([]) &&
+          'leases' in r.?resources.orValue([]) && variables.name in r.?resourceNames.orValue([]))
+    # Before or after the update: dropping the owner together with a new
+    # holder would take the lock from a running primary.
+    - name: ownedByCluster
+      expression: |-
+        (object.metadata.?ownerReferences.orValue([]) +
+          (request.operation == 'UPDATE' ? oldObject.metadata.?ownerReferences.orValue([]) : [])).exists(o,
+          params.metadata.?ownerReferences.orValue([]).exists(c, c.uid == o.uid))
+    # The Cluster's own instances may hold it even so: the lock then works,
+    # and the tenant is the one kept out.
+    - name: instance
+      expression: "request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':' + variables.name"
+  validations:
+    - expression: "!variables.primaryLease || (request.operation == 'UPDATE' && (variables.instance || !variables.ownedByCluster))"
+      messageExpression: >-
+        'Lease name ' + request.namespace + '/' + variables.name +
+        ' belongs to the managed PostgreSQL service of that name, which elects its primary with it. Use another Lease name.'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-postgresql-primary-lease-names-in-projects
+spec:
+  policyName: protect-postgresql-primary-lease-names-in-projects
+  validationActions: {{ .Values.projectPolicies.protectPlatformLeases.validationActions | toJson }}
+  paramRef:
+    selector:
+      matchExpressions:
+        - {key: services.kube-dc.com/managed-by, operator: Exists}
+        - {key: cnpg.io/cluster, operator: Exists}
+    parameterNotFoundAction: Allow
   matchResources:
     namespaceSelector:
       matchLabels:

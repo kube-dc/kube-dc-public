@@ -3,6 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
+    helm.sh/resource-policy: keep
     controller-gen.kubebuilder.io/version: v0.19.0
   name: kdcclusters.k8s.kube-dc.com
 spec:
@@ -483,6 +484,13 @@ spec:
                   /var/lib/kubelet/config.yaml — i.e. immediately for NEW nodes, and for
                   existing nodes only after a reboot/replace (or `kubeadm upgrade node`).
                   Changing these values does not live-reconfigure already-running kubelets.
+
+                  Defaults: when kubeReserved/systemReserved set no "cpu" or "memory", or
+                  evictionHard leaves a signal out, each worker pool's nodes get the
+                  platform default for that key at join: kubeReserved cpu 100m, memory
+                  min(256Mi + 2% of node memory, 1Gi) on pools of 1Gi or more, and
+                  memory.available 200Mi with the standard nodefs/imagefs signals. A value
+                  set here always wins.
                 properties:
                   evictionHard:
                     additionalProperties:
@@ -630,6 +638,232 @@ spec:
               publicApiEndpoint:
                 default: false
                 type: boolean
+              scheduler:
+                description: |-
+                  Scheduler sets the kube-scheduler configuration of the control plane:
+                  scheduling profiles, enabled and disabled plugins, score weights and
+                  plugin arguments (see SchedulerConfigSpec). Unset, the platform passes
+                  no scheduler configuration to the control plane. Clusters on the
+                  Cluster API control plane only; a direct TenantControlPlane cluster
+                  reports Unsupported.
+                properties:
+                  profiles:
+                    description: |-
+                      Profiles are the scheduling profiles. A Pod picks one with
+                      spec.schedulerName; Pods that name none use "default-scheduler", which
+                      must be present. Each profile starts from the Kubernetes default plugin
+                      set and applies its plugins and pluginConfig on top.
+                    items:
+                      description: SchedulerProfile is one kube-scheduler profile.
+                      properties:
+                        percentageOfNodesToScore:
+                          description: |-
+                            PercentageOfNodesToScore is the share of feasible nodes the scheduler
+                            scores before it picks one, 0-100. Unset or 0 lets Kubernetes choose
+                            by cluster size; 100 scores every node.
+                          format: int32
+                          maximum: 100
+                          minimum: 0
+                          type: integer
+                        pluginConfig:
+                          description: |-
+                            PluginConfig sets arguments for named plugins, for example
+                            NodeResourcesFit's scoringStrategy. Arguments are passed to
+                            kube-scheduler as written; the args of each plugin are described in the
+                            Kubernetes scheduler configuration reference. Arguments are the cluster
+                            owner's scheduling policy: NodeAffinity's addedAffinity, for example,
+                            can leave the profile's Pods with no node to run on.
+                          items:
+                            description: SchedulerPluginConfig holds the arguments
+                              of one plugin.
+                            properties:
+                              args:
+                                description: |-
+                                  Args are the plugin arguments as kube-scheduler reads them, for example
+                                  {"scoringStrategy": {"type": "MostAllocated"}} for NodeResourcesFit.
+                                  apiVersion and kind may be left out. NodeResourcesFit may not set
+                                  ignoredResources or ignoredResourceGroups (Pods would be placed on
+                                  nodes without those resources): the platform reports such a
+                                  configuration as Invalid and does not apply it.
+                                type: object
+                                x-kubernetes-preserve-unknown-fields: true
+                              name:
+                                description: |-
+                                  Name is the plugin the arguments belong to: one of the in-tree plugins
+                                  that take arguments. The binding timeouts of DynamicResources and
+                                  VolumeBinding stay platform-owned.
+                                enum:
+                                - DefaultPreemption
+                                - InterPodAffinity
+                                - NodeAffinity
+                                - NodeResourcesBalancedAllocation
+                                - NodeResourcesFit
+                                - PodTopologySpread
+                                type: string
+                            required:
+                            - args
+                            - name
+                            type: object
+                          maxItems: 6
+                          type: array
+                          x-kubernetes-list-map-keys:
+                          - name
+                          x-kubernetes-list-type: map
+                        plugins:
+                          description: |-
+                            Plugins re-weights or disables plugins of the Kubernetes default
+                            plugin set.
+                          properties:
+                            multiPoint:
+                              description: MultiPoint disables plugins at every extension
+                                point they implement.
+                              properties:
+                                disabled:
+                                  description: Disabled plugins do not run at any
+                                    extension point.
+                                  items:
+                                    description: SchedulerMultiPointPlugin names a
+                                      plugin that may be disabled everywhere.
+                                    properties:
+                                      name:
+                                        description: |-
+                                          Name is the plugin name. Only placement policy can be turned off:
+                                          preemption, image locality, Pod affinity and anti-affinity, balanced
+                                          allocation and topology spread. Plugins that other parts of Kubernetes
+                                          rely on (resource fit, node affinity, taint toleration, volume binding,
+                                          scheduling gates, dynamic resources and the like) stay on: without
+                                          them Pods are placed where the kubelet refuses or evicts them, or wait
+                                          forever while kube-scheduler stays healthy. TaintToleration can still
+                                          be re-weighted or disabled in score.
+                                        enum:
+                                        - DefaultPreemption
+                                        - ImageLocality
+                                        - InterPodAffinity
+                                        - NodeResourcesBalancedAllocation
+                                        - PodTopologySpread
+                                        type: string
+                                    required:
+                                    - name
+                                    type: object
+                                  maxItems: 5
+                                  type: array
+                                  x-kubernetes-list-map-keys:
+                                  - name
+                                  x-kubernetes-list-type: map
+                              type: object
+                            score:
+                              description: |-
+                                Score re-weights or disables the default score plugins, which rank the
+                                nodes that passed filtering. ImageLocality, for example, favours nodes
+                                that already hold the Pod's images.
+                              properties:
+                                disabled:
+                                  description: |-
+                                    Disabled score plugins do not rank nodes; their filtering, if any,
+                                    still runs. "*" disables every default score plugin not listed in
+                                    enabled.
+                                  items:
+                                    description: |-
+                                      SchedulerScoreDisabledPlugin names a default score plugin to disable, or
+                                      "*" for all of them.
+                                    properties:
+                                      name:
+                                        description: Name is the score plugin, or
+                                          "*".
+                                        enum:
+                                        - '*'
+                                        - ImageLocality
+                                        - InterPodAffinity
+                                        - NodeAffinity
+                                        - NodeResourcesBalancedAllocation
+                                        - NodeResourcesFit
+                                        - PodTopologySpread
+                                        - TaintToleration
+                                        type: string
+                                    required:
+                                    - name
+                                    type: object
+                                  maxItems: 8
+                                  type: array
+                                  x-kubernetes-list-map-keys:
+                                  - name
+                                  x-kubernetes-list-type: map
+                                enabled:
+                                  description: |-
+                                    Enabled sets the weight of default score plugins. Plugins not listed
+                                    keep their Kubernetes default weight.
+                                  items:
+                                    description: SchedulerScorePlugin is a default
+                                      score plugin with its weight.
+                                    properties:
+                                      name:
+                                        description: Name is the score plugin.
+                                        enum:
+                                        - ImageLocality
+                                        - InterPodAffinity
+                                        - NodeAffinity
+                                        - NodeResourcesBalancedAllocation
+                                        - NodeResourcesFit
+                                        - PodTopologySpread
+                                        - TaintToleration
+                                        type: string
+                                      weight:
+                                        description: |-
+                                          Weight scales the plugin's node score, 1-100. The Kubernetes defaults
+                                          are TaintToleration 3; NodeAffinity, PodTopologySpread and
+                                          InterPodAffinity 2; the others 1.
+                                        format: int32
+                                        maximum: 100
+                                        minimum: 1
+                                        type: integer
+                                    required:
+                                    - name
+                                    - weight
+                                    type: object
+                                  maxItems: 7
+                                  type: array
+                                  x-kubernetes-list-map-keys:
+                                  - name
+                                  x-kubernetes-list-type: map
+                              type: object
+                              x-kubernetes-validations:
+                              - message: a score plugin cannot be both enabled and
+                                  disabled
+                                rule: '!has(self.enabled) || !has(self.disabled) ||
+                                  self.enabled.all(e, !self.disabled.exists(d, d.name
+                                  == e.name))'
+                          type: object
+                          x-kubernetes-validations:
+                          - message: a score plugin disabled in multiPoint cannot
+                              be enabled in score
+                            rule: '!has(self.score) || !has(self.score.enabled) ||
+                              !has(self.multiPoint) || !has(self.multiPoint.disabled)
+                              || self.score.enabled.all(e, !self.multiPoint.disabled.exists(d,
+                              d.name == e.name))'
+                        schedulerName:
+                          description: |-
+                            SchedulerName is the name Pods select this profile by
+                            (spec.schedulerName). "default-scheduler" is the profile for Pods that
+                            set none.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                      required:
+                      - schedulerName
+                      type: object
+                    maxItems: 5
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - schedulerName
+                    x-kubernetes-list-type: map
+                required:
+                - profiles
+                type: object
+                x-kubernetes-validations:
+                - message: profiles must include the default-scheduler profile
+                  rule: self.profiles.exists(p, p.schedulerName == 'default-scheduler')
               version:
                 description: Kubernetes version for the control plane
                 type: string
@@ -1273,10 +1507,12 @@ spec:
                       type: array
                     version:
                       description: |-
-                        Version pins this pool's Kubernetes version. When unset, the pool
-                        tracks KdcClusterSpec.Version. Set this to the current version
-                        BEFORE bumping spec.version to perform a control-plane-only
-                        upgrade; clear (or raise) it later to roll the pool.
+                        Version is this pool's Kubernetes version. When unset, a new pool
+                        takes spec.version, and an existing pool keeps the version its nodes
+                        run when spec.version is raised: that upgrades the control plane only
+                        and replaces no worker. To upgrade the nodes, set this field and the
+                        pool's node image (image, or cloudsigma.imageUUID). A pool without
+                        this field also moves to spec.version when its node image changes.
 
                         Must satisfy the kubeadm version-skew rule: pool.version MAY be
                         up to two minors behind cluster.version but MUST NOT exceed it.
@@ -1297,6 +1533,8 @@ spec:
             - version
             type: object
             x-kubernetes-validations:
+            - message: scheduler needs enableClusterAPI
+              rule: '!has(self.scheduler) || (has(self.enableClusterAPI) && self.enableClusterAPI)'
             - message: loadBalancer.blocks can only grow and loadBalancer cannot be
                 removed once set (released blocks stay excluded)
               rule: '!has(oldSelf.loadBalancer) || (has(self.loadBalancer) && self.loadBalancer.blocks
@@ -1684,6 +1922,87 @@ spec:
                   show "Provisioning..." while empty after the spec field was toggled
                   to true.
                 type: string
+              scheduler:
+                description: |-
+                  Scheduler reports the kube-scheduler configuration the control plane
+                  runs. Set while spec.scheduler is set or the control plane still runs a
+                  configuration from it.
+                properties:
+                  checkingSince:
+                    description: CheckingSince is when the current check started.
+                    format: date-time
+                    type: string
+                  checks:
+                    description: |-
+                      Checks are the latest check results, newest first. Only a
+                      configuration that passed on the control plane's Kubernetes version
+                      is mounted.
+                    items:
+                      description: |-
+                        SchedulerConfigCheck is the result of loading one configuration in the
+                        check Pod.
+                      properties:
+                        configMap:
+                          description: ConfigMap holds the configuration (its name
+                            carries a hash of it).
+                          type: string
+                        flagsDigest:
+                          description: |-
+                            FlagsDigest identifies the configuration-affecting kube-scheduler flags
+                            of the control plane (feature gates, emulated version) the check ran
+                            with. A result counts only for the same image and flags.
+                          type: string
+                        image:
+                          description: |-
+                            Image is the kube-scheduler image that loaded it: the one the control
+                            plane runs for Version.
+                          type: string
+                        message:
+                          description: Message is kube-scheduler's reason when it
+                            refused the configuration.
+                          type: string
+                        passed:
+                          description: |-
+                            Passed is true when kube-scheduler built every profile and plugin of
+                            the configuration.
+                          type: boolean
+                        version:
+                          description: Version is the Kubernetes version of the kube-scheduler
+                            that loaded it.
+                          type: string
+                      required:
+                      - configMap
+                      - passed
+                      - version
+                      type: object
+                    maxItems: 4
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  configMap:
+                    description: |-
+                      ConfigMap is the ConfigMap holding the configuration the control plane
+                      is set to run, in the cluster's namespace. Empty means the platform
+                      passes no configuration.
+                    type: string
+                  message:
+                    description: Message explains the state; for a rejection, kube-scheduler's
+                      reason.
+                    type: string
+                  state:
+                    description: |-
+                      State is the outcome: Default, Checking, Applying, Applied, Rejected,
+                      Waiting, Unsupported or Invalid.
+                    enum:
+                    - Default
+                    - Checking
+                    - Applying
+                    - Applied
+                    - Rejected
+                    - Waiting
+                    - Unsupported
+                    - Invalid
+                    type: string
+                type: object
               workerPools:
                 description: WorkerPools status for each worker pool
                 items:
@@ -1794,8 +2113,9 @@ spec:
                       type: integer
                     version:
                       description: |-
-                        Version is the desired Kubernetes version for this pool
-                        (pool.Version if set, else cluster.Spec.Version).
+                        Version is the desired Kubernetes version for this pool: its own
+                        version if set, else the version it keeps or moves to (see
+                        spec.workers[].version).
                       type: string
                   required:
                   - name

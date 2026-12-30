@@ -1,0 +1,50 @@
+{{- $domains := list -}}
+{{- range .Values.manager.exposureDomains | default list -}}
+{{- $domains = append $domains .domain -}}
+{{- end -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: kube-dc-service-exposure-domain
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+  variables:
+    - name: annotations
+      expression: "object.metadata.?annotations.orValue({})"
+    - name: oldAnnotations
+      expression: "request.operation == 'UPDATE' ? oldObject.metadata.?annotations.orValue({}) : {}"
+    - name: routeDomain
+      expression: "variables.annotations[?'service.nlb.kube-dc.com/route-domain']"
+    - name: routeHostname
+      expression: "variables.annotations[?'service.nlb.kube-dc.com/route-hostname']"
+    - name: exposeRoute
+      expression: "variables.annotations[?'service.nlb.kube-dc.com/expose-route'].orValue('')"
+    - name: routableTypes
+      expression: "['ClusterIP', 'LoadBalancer']"
+    - name: unchangedOrUnpublishing
+      expression: |-
+        request.operation == 'UPDATE' &&
+        ['service.nlb.kube-dc.com/route-domain',
+         'service.nlb.kube-dc.com/route-hostname'].all(k, variables.annotations[?k] == variables.oldAnnotations[?k]) &&
+        (variables.exposeRoute == '' ||
+         (variables.exposeRoute == variables.oldAnnotations[?'service.nlb.kube-dc.com/expose-route'].orValue('') &&
+          (oldObject.spec.type in variables.routableTypes || !(object.spec.type in variables.routableTypes))))
+  validations:
+    - expression: >-
+        !variables.routeDomain.hasValue() || variables.unchangedOrUnpublishing ||
+        (!variables.routeHostname.hasValue() && variables.routeDomain.value() in {{ toJson $domains }})
+      message: "route-domain must select a configured exposure domain and cannot be combined with route-hostname."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: kube-dc-service-exposure-domain
+spec:
+  policyName: kube-dc-service-exposure-domain
+  validationActions: [Deny]

@@ -10,15 +10,10 @@
 # in ContainerCreating for 51 days, firing 6 KubeContainerWaiting + 1
 # KubePodNotReady alerts (collapsed to 2 after C1 per-pod aggregation).
 #
-# This CronJob audits CDI worker pods (cdi-upload-*, cdi-importer-*,
-# cdi-clone-*) that are non-terminal for >7 days, looks up their parent
-# DataVolume, and (if .Values.cdiUploadGc.delete=true) deletes the DV.
-# Default is audit-only — operator enables deletion explicitly.
-#
-# Targeting `Pending|ContainerCreating` pods means we don't touch DVs
-# whose worker is healthy and progressing; they cycle to Succeeded
-# within minutes for normal uploads. The 7-day floor protects very
-# slow legitimate uploads.
+# The managed SSH image builder can spend an hour qualifying a candidate.
+# Only its dedicated collector checks the active, rollback and pending
+# selections before retiring a volume. Exclude that namespace in every pass.
+# Other namespaces retain their configured thresholds and audit mode.
 #
 # PRD: docs/prd/alerts-noise-cleanup.md §4.F (F1/F2).
 # =============================================================================
@@ -72,13 +67,14 @@ data:
   gc.sh: |
     #!/bin/sh
     # GC stuck CDI worker pods + parent DataVolumes.
-    # Two passes:
+    # Three passes:
     #   1. Pending|Unknown worker pods older than GC_STALE_DAYS (default 7d):
     #      catches the "upload/clone scheduled but never landed" class.
     #   2. DataVolumes in phase Failed older than GC_FAILED_HOURS (default
     #      6h): catches the "importer is in CrashLoopBackOff against a
     #      404 URL" class, including catalog images that are no longer available.
     #      Six hours leaves enough time for supported imports to complete.
+    #   3. Imports older than GC_IMPORT_DEADLINE_MINUTES (default 30m).
     # Audit-only unless GC_DELETE=true.
     #
     # pipefail is critical here: every pass is `kubectl ... | jq ...`,
@@ -111,6 +107,7 @@ data:
     kubectl get pods -A -o json \
       | jq -r --argjson threshold "$THRESHOLD" '
           .items[]
+          | select(.metadata.namespace != "vm-ssh-image-candidates")
           | select(.metadata.name | test("^cdi-(upload|importer|clone)-"))
           | select(.status.phase | test("^(Pending|Unknown)$"))
           | select((.metadata.creationTimestamp | fromdateiso8601) < $threshold)
@@ -147,6 +144,7 @@ data:
     kubectl get datavolume -A -o json \
       | jq -r --argjson threshold "$FAILED_THRESHOLD" '
           .items[]
+          | select(.metadata.namespace != "vm-ssh-image-candidates")
           | select(.status.phase == "Failed")
           | select(((.metadata.creationTimestamp // "1970-01-01T00:00:00Z") | fromdateiso8601) < $threshold)
           | "\(.metadata.namespace) \(.metadata.name) \(.metadata.creationTimestamp)"' \
@@ -164,22 +162,12 @@ data:
     # past the deadline. Implements PRD §5.1.1 ("time-bound importer
     # retries") without a separate Go controller — CDI offers no
     # native equivalent of `spec.source.http.failureRetryLimit`.
-    # 30 min default is well above the wall-clock budget of any image
-    # we ship in the default catalog at the worst observed WAN
-    # throughput (Windows golden 21 GiB ~ 10 min over LAN; a 30-min
-    # importer is broken, not slow). The Failed-DV pass (6h) is the
-    # safety net for any importer that *does* eventually fail on its
-    # own; this pass catches the 2,838-restart class where CDI
-    # crashloops indefinitely against an unreachable source URL.
-    #
-    # We delete the DataVolume rather than just the importer Pod —
-    # CDI would just respawn the pod against the same DV. The tenant
-    # sees their VM creation surface a "DataVolume not found" error
-    # at next reconcile, which is the correct signal: their image
-    # URL is broken; they should pick a different one.
+    # Apply the configured deadline only outside the site candidate
+    # namespace. CDI recreates the worker if only the Pod is removed.
     kubectl get datavolume -A -o json \
       | jq -r --argjson threshold "$IMPORT_THRESHOLD" '
           .items[]
+          | select(.metadata.namespace != "vm-ssh-image-candidates")
           | select((.status.phase // "") | test("^(ImportInProgress|ImportScheduled)$"))
           | select(((.metadata.creationTimestamp // "1970-01-01T00:00:00Z") | fromdateiso8601) < $threshold)
           | "\(.metadata.namespace) \(.metadata.name) \(.metadata.creationTimestamp) \(.status.phase)"' \

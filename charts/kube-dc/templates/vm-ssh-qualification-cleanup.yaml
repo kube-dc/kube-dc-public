@@ -1,0 +1,48 @@
+{{- $ssh := .Values.backend.vmSSH | default dict -}}
+{{- if hasKey $ssh "qualificationCleanup" -}}
+{{- $plan := $ssh.qualificationCleanup -}}
+{{- $id := "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" -}}
+{{- if or (not (include "kube-dc.vmSSH.enabled" .)) (not (include "kube-dc.vmSSH.enrollmentOrigin" $)) (eq (include "kube-dc.vmSSH.catalogMode" .) "off") -}}
+  {{- fail "VM SSH qualification cleanup requires managed creation and a Project catalog" -}}
+{{- end -}}
+{{- if or (not (kindIs "map" $plan)) (ne (len $plan) 6) (not (kindIs "string" $plan.namespace)) (gt (len $plan.namespace) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $plan.namespace)) -}}
+  {{- fail "VM SSH qualification cleanup requires a single Project namespace" -}}
+{{- end -}}
+{{- range $uid := list $plan.namespaceUID $plan.organizationUID $plan.projectUID $plan.creator -}}
+  {{- if or (not (kindIs "string" $uid)) (not (regexMatch $id $uid)) -}}
+    {{- fail "VM SSH qualification cleanup requires namespace, organization, Project and creator UIDs" -}}
+  {{- end -}}
+{{- end -}}
+{{- if or (not (kindIs "map" $plan.receipts)) (empty $plan.receipts) (gt (len $plan.receipts) 16) -}}
+  {{- fail "VM SSH qualification cleanup requires 1 to 16 receipts" -}}
+{{- end -}}
+{{- range $op, $pin := $plan.receipts -}}
+  {{- if or (not (regexMatch $id $op)) (not (kindIs "map" $pin)) (ne (len $pin) 2) (not (regexMatch $id $pin.uid)) (not (regexMatch $id $pin.vmUID)) -}}
+    {{- fail "VM SSH qualification cleanup requires exact operation, receipt and VM UIDs" -}}
+  {{- end -}}
+{{- end -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: {{ $plan.namespace | quote }}
+  name: kube-dc-vm-ssh-qualification-cleanup
+rules:
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vmsshprovisions"]
+    resourceNames: {{ keys $plan.receipts | sortAlpha | mustToJson }}
+    verbs: ["delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  namespace: {{ $plan.namespace | quote }}
+  name: kube-dc-vm-ssh-qualification-cleanup
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kube-dc-vm-ssh-qualification-cleanup
+subjects:
+  - kind: ServiceAccount
+    namespace: {{ .Release.Namespace | quote }}
+    name: {{ include "kube-dc.manager.serviceAccountName" . | quote }}
+{{- end }}

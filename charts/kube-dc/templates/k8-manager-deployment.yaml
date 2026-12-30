@@ -45,7 +45,7 @@ spec:
       {{- end }}
       containers:
       - name: manager
-        image: "{{ .Values.k8Manager.image.repository }}:{{ .Values.k8Manager.image.tag }}{{ with .Values.k8Manager.image.digest }}@{{ . }}{{ end }}"
+        image: {{ include "kube-dc.k8manager.image" . | quote }}
         imagePullPolicy: {{ .Values.k8Manager.image.pullPolicy | default "IfNotPresent" }}
         command:
         - /manager
@@ -62,6 +62,29 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
         env:
+        {{- /* Preserve existing site overrides, including valueFrom. */}}
+        {{- $extraNames := dict }}
+        {{- range .Values.k8Manager.extraEnv }}
+        {{- $_ := set $extraNames .name true }}
+        {{- end }}
+        {{- if not (hasKey $extraNames "POD_NAMESPACE") }}
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        {{- end }}
+        {{- if and .Values.manager.defaultTLSIssuerRef (not (hasKey $extraNames "PUBLIC_OIDC_TLS_ISSUER")) }}
+        - name: PUBLIC_OIDC_TLS_ISSUER
+          value: {{ .Values.manager.defaultTLSIssuerRef | quote }}
+        {{- end }}
+        {{- if and .Values.k8Manager.autoPatchCatalog (not (hasKey $extraNames "AUTO_PATCH_CATALOG")) }}
+        - name: AUTO_PATCH_CATALOG
+          value: {{ .Values.k8Manager.autoPatchCatalog | quote }}
+        {{- end }}
+        {{- if eq (toString .Values.k8Manager.useConfiguredPublicAPIBaseDomain) "true" }}
+        - name: PUBLIC_API_BASE_DOMAIN
+          value: {{ required "manager.baseDomain is required when k8Manager.useConfiguredPublicAPIBaseDomain is true" .Values.manager.baseDomain | quote }}
+        {{- end }}
         {{- if $feeConfig }}
         - name: PAYG_KDC_FEE_CONFIG
           value: /etc/kube-dc/native-fees/config.json
@@ -74,6 +97,10 @@ spec:
           value: {{ .Values.k8Manager.etcdDefaultStorageClass | quote }}
         {{- end }}
         # Project-internal LoadBalancer VIPs: off | observe | enable.
+        {{- with .Values.k8Manager.migrateAPINodePorts }}
+        - name: KDC_MIGRATE_API_NODEPORTS
+          value: {{ . | quote }}
+        {{- end }}
         - name: LB_BLOCK_MODE
           value: {{ (.Values.k8Manager.lbBlockMode | default "observe") | quote }}
         {{- if .Values.k8Manager.lbBlockRequireOptIn }}
@@ -195,6 +222,43 @@ spec:
           value: {{ .Values.k8Manager.mgmtAutoscaling.tokenGroups | quote }}
         {{- end }}
         {{- end }}
+        {{- $systemVMs := .Values.k8Manager.cloudSigmaSystemVMs | default dict }}
+        {{- if $systemVMs.enabled }}
+        # CloudSigma System VM workers. Do not also set these in extraEnv.
+        {{- range .Values.k8Manager.extraEnv }}
+        {{- if hasPrefix "CLOUDSIGMA_SYSTEM_VM_" .name }}
+        {{- fail (printf "k8Manager.extraEnv sets %s, which k8Manager.cloudSigmaSystemVMs already renders" .name) }}
+        {{- end }}
+        {{- end }}
+        - name: CLOUDSIGMA_SYSTEM_VM_KEYS_SECRET
+          value: {{ required "k8Manager.cloudSigmaSystemVMs.keysSecret is required" $systemVMs.keysSecret | quote }}
+        - name: CLOUDSIGMA_SYSTEM_VM_CCM_IMAGE
+          value: {{ required "k8Manager.cloudSigmaSystemVMs.ccmImage is required" $systemVMs.ccmImage | quote }}
+        - name: CLOUDSIGMA_SYSTEM_VM_CSI_IMAGE
+          value: {{ required "k8Manager.cloudSigmaSystemVMs.csiControllerImage is required" $systemVMs.csiControllerImage | quote }}
+        {{- /* An empty account entry would open System VMs to every account. */}}
+        {{- range $key := list "defaultRegions" "accounts" }}
+        {{- $entries := get $systemVMs $key }}
+        {{- if not (kindIs "invalid" $entries) }}
+        {{- if not (kindIs "slice" $entries) }}
+        {{- fail (printf "k8Manager.cloudSigmaSystemVMs.%s must be a list" $key) }}
+        {{- end }}
+        {{- range $entries }}
+        {{- if not (and (kindIs "string" .) (trim (toString .)) (not (contains "," (toString .)))) }}
+        {{- fail (printf "k8Manager.cloudSigmaSystemVMs.%s has an entry that is empty or not a single name" $key) }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
+        {{- with $systemVMs.defaultRegions }}
+        - name: CLOUDSIGMA_SYSTEM_VM_DEFAULT_REGIONS
+          value: {{ join "," . | quote }}
+        {{- end }}
+        {{- with $systemVMs.accounts }}
+        - name: CLOUDSIGMA_SYSTEM_VM_ACCOUNTS
+          value: {{ join "," . | quote }}
+        {{- end }}
+        {{- end }}
         {{- with .Values.k8Manager.extraEnv }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -226,8 +290,11 @@ spec:
           capabilities:
             drop:
             - ALL
-        {{- if or .Values.k8Manager.mgmtAutoscaling.enabled $feeConfig }}
+        {{- if or .Values.k8Manager.mgmtAutoscaling.enabled $feeConfig (and .Values.controllerMetricsTLS.enabled .Values.k8Manager.metrics.enabled) }}
         volumeMounts:
+        {{- if and .Values.controllerMetricsTLS.enabled .Values.k8Manager.metrics.enabled }}
+        {{- include "kube-dc.controllerMetrics.mount" . | nindent 10 }}
+        {{- end }}
         {{- if $feeConfig }}
           - name: native-fee-config
             mountPath: /etc/kube-dc/native-fees
@@ -239,8 +306,11 @@ spec:
             readOnly: true
         {{- end }}
         {{- end }}
-      {{- if or .Values.k8Manager.mgmtAutoscaling.enabled $feeConfig }}
+      {{- if or .Values.k8Manager.mgmtAutoscaling.enabled $feeConfig (and .Values.controllerMetricsTLS.enabled .Values.k8Manager.metrics.enabled) }}
       volumes:
+        {{- if and .Values.controllerMetricsTLS.enabled .Values.k8Manager.metrics.enabled }}
+        {{- include "kube-dc.controllerMetrics.volume" (printf "%s-metrics" (include "kube-dc.k8manager.fullname" .) | trunc 63 | trimSuffix "-") | nindent 8 }}
+        {{- end }}
         {{- if $feeConfig }}
         - name: native-fee-config
           configMap:

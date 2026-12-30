@@ -1,0 +1,69 @@
+{{- /*
+ValidatingAdmissionPolicy: keep tenant identities off a project's shared
+database backup bucket.
+
+kube-dc-services keeps every managed database's backups in one bucket per
+project: the ObjectBucketClaim `db-backups` (labelled
+services.kube-dc.com/purpose=backups) and the Secret and ConfigMap of the
+same name that Rook writes for it (services.kube-dc.com/provenance=rook-ceph).
+None of them carries services.kube-dc.com/managed-by, so
+protect-managed-services-in-projects does not cover them, and a project admin
+(who holds `*` on `*` in the project) could:
+  - delete the claim, which deletes the bucket and every backup in it;
+  - delete or edit the Secret: Rook's finalizer keeps a deleted Secret
+    Terminating for as long as the claim exists, and the services hub then
+    refuses backup credentials, so no new database can be placed in the
+    project (observed on stage 2026-11-01).
+
+Platform identities (the hub, Rook, the namespace controller, cluster admins)
+keep every right; a project deletion still removes all three.
+*/ -}}
+{{- $p := .Values.projectPolicies.protectManagedServices }}
+{{- if $p.enabled }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-project-backups-in-projects
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: kube-dc.com/project, operator: Exists}
+    resourceRules:
+      - apiGroups: ["objectbucket.io"]
+        apiVersions: ["*"]
+        operations: ["UPDATE", "DELETE"]
+        resources: ["objectbucketclaims"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE", "DELETE"]
+        resources: ["secrets", "configmaps"]
+  matchConditions:
+    # A collection delete is admitted once per object, so the name is read
+    # from the object, not from request.name.
+    - name: project-backup-bucket
+      expression: |-
+        oldObject != null && oldObject.metadata.name == 'db-backups' &&
+        has(oldObject.metadata.labels) &&
+        (request.resource.resource == 'objectbucketclaims' ?
+          ('services.kube-dc.com/purpose' in oldObject.metadata.labels &&
+           oldObject.metadata.labels['services.kube-dc.com/purpose'] == 'backups') :
+          ('services.kube-dc.com/provenance' in oldObject.metadata.labels &&
+           oldObject.metadata.labels['services.kube-dc.com/provenance'] == 'rook-ceph'))
+    {{- include "kube-dc.managedServicesPolicy.matchConditions" (dict "namespaces" (include "kube-dc.managedServices.exemptNamespaces" $ | fromJsonArray) "controlPlane" true "nodes" true) | nindent 4 }}
+  validations:
+    - expression: "false"
+      messageExpression: >-
+        'db-backups holds the backups of every managed database in this project; ' +
+        'it is managed by the platform and cannot be changed or deleted directly'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-project-backups-in-projects
+spec:
+  policyName: protect-project-backups-in-projects
+  validationActions: {{ toJson $p.validationActions }}
+{{- end }}

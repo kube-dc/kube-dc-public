@@ -1,5 +1,15 @@
+{{- if and .Values.manager.cloudFIPHairpin (ne .Values.manager.cloudFIPHairpinControllerTag "v1.16.23-kube-dc.rc.20261214.1@sha256:2c48af2fd56e440c79416f3b65282bce3ae38bcfaa49c5bcf67802df3a004a7b") }}
+{{- fail "cloudFIPHairpin requires the qualified Kube-OVN controller tag and digest" }}
+{{- end }}
 {{- if and (include "kube-dc.manager.failClosedAdmission" .) (lt (int .Values.manager.replicaCount) 2) (not .Values.manager.singleReplicaAdmissionAccepted) }}
-{{- fail "This installation has fail-closed manager admission (projectNetwork, routedNetwork, managed-services protection or FIP source policy) and requires manager.replicaCount >= 2: with one replica, every rollout, drain or eviction is a window in which tenant pods, claims and Secrets cannot be created, and a node loss is an outage. Set manager.replicaCount to at least 2 (and ensure two nodes match manager.nodeSelector), or set manager.singleReplicaAdmissionAccepted=true to accept a not-highly-available installation." }}
+{{- fail "This installation has fail-closed manager admission (projectNetwork, routedNetwork, managed-services protection, FIP source policy or selected project DNS) and requires manager.replicaCount >= 2: with one replica, every rollout, drain or eviction is a window in which tenant pods, claims and Secrets cannot be created, and a node loss is an outage. Set manager.replicaCount to at least 2 (and ensure two nodes match manager.nodeSelector), or set manager.singleReplicaAdmissionAccepted=true to accept a not-highly-available installation." }}
+{{- end }}
+{{- $vmSSHOn := include "kube-dc.vmSSH.enabled" . }}
+{{- $guestCache := and $vmSSHOn (has (include "kube-dc.vmSSH.guestUpdateMode" .) (list "canary" "on")) }}
+{{- $vmSSHLauncher := and $vmSSHOn (.Values.backend.vmSSH | default dict).launcherAudience -}}
+{{- $vmSSHProbeAccount := printf "vm-ssh-probe-%s" (include "kube-dc.manager.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- if and $vmSSHLauncher (eq $vmSSHProbeAccount (include "kube-dc.manager.serviceAccountName" .)) -}}
+{{- fail "the VM SSH audience probe account must differ from the manager account" -}}
 {{- end }}
 apiVersion: apps/v1
 kind: Deployment
@@ -72,6 +82,24 @@ spec:
           - --pod-ip-conflict-remediation={{ .Values.manager.podIPConflict.mode | default "observe" }}
           - --pod-ip-conflict-all-projects={{ .Values.manager.podIPConflict.allProjects | default false }}
           - --address-reservation-mode={{ (.Values.manager.addressReservation).mode | default "dryrun" }}
+          {{- $ghw := (.Values.githubApp | default dict).webhook | default dict }}
+          {{- $ghb := .Values.githubApp.builds | default dict }}
+          {{- if eq (include "kube-dc.github.webhookReceiver" .) "true" }}
+          - --github-webhook-bind-address=:{{ $ghw.port | default 9445 }}
+          {{- if eq (include "kube-dc.github.fleetWebhook" .) "true" }}
+          - --github-webhook-secret-file=/etc/kube-dc/github-webhook/{{ $ghw.secretKey | default "webhook-secret" }}
+          {{- if $ghb.enabled }}
+          - --github-app-id={{ required "githubApp.appId is required" .Values.githubApp.appId }}
+          - --github-app-private-key-file=/etc/kube-dc/github-webhook/{{ .Values.githubApp.privateKeyKey | default "private-key.pem" }}
+          {{- end }}
+          {{- end }}
+          {{- end }}
+          {{- if eq (include "kube-dc.integrations.consoleOverrides" .) "true" }}
+          # Platform settings -> Integrations: the console's GitHub App (webhook
+          # secrets, key, builds switch) and hosted-MCP lists from this Secret,
+          # over the flags and environment.
+          - --integrations-settings-secret=integrations-settings
+          {{- end }}
 
           - --static-ip-fence-action={{ .Values.manager.staticIPFence.action }}
           - --address-reservation-all-projects={{ (.Values.manager.addressReservation).allProjects | default false }}
@@ -94,6 +122,192 @@ spec:
           - --pprof-bind-address={{ .Values.manager.pprof.bindAddress }}
           {{- end }}
         env:
+          {{- if not (kindIs "slice" .Values.tenantPortSecurity.dnsProjects) }}
+          {{- fail "tenantPortSecurity.dnsProjects must be a list of project namespaces" }}
+          {{- end }}
+          {{- if not (kindIs "bool" .Values.tenantPortSecurity.dnsAllProjects) }}{{ fail "dnsAllProjects must be boolean" }}{{ end }}
+          {{- if and .Values.tenantPortSecurity.dnsProjects .Values.tenantPortSecurity.dnsAllProjects }}{{ fail "select either named DNS projects or all projects" }}{{ end }}
+          {{- if or .Values.tenantPortSecurity.dnsProjects .Values.tenantPortSecurity.dnsAllProjects }}
+          {{- range .Values.tenantPortSecurity.dnsProjects }}
+          {{- if or (gt (len .) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .)) }}
+          {{- fail "tenantPortSecurity.dnsProjects requires exact namespace names" }}
+          {{- end }}
+          {{- end }}
+          {{- if not (regexMatch "^[^@ ]+@sha256:[a-f0-9]{64}$" $.Values.tenantPortSecurity.dnsImage) }}
+          {{- fail "tenantPortSecurity.dnsImage requires a sha256 digest" }}
+          {{- end }}
+          - name: VPC_DNS_SECURE_PROJECTS
+            value: {{ ternary "*" (join "," .Values.tenantPortSecurity.dnsProjects) .Values.tenantPortSecurity.dnsAllProjects | quote }}
+          - name: VPC_DNS_SECURE_IMAGE
+            value: {{ $.Values.tenantPortSecurity.dnsImage | quote }}
+          {{- end }}
+          {{- $ssoRealms := (.Values.backend.vmSSH | default dict).operatorManagedSSORealms }}
+          {{- if ne $ssoRealms nil }}
+          {{- if not (kindIs "slice" $ssoRealms) }}
+          {{- fail "backend.vmSSH.operatorManagedSSORealms must be a list of tenant realms" }}
+          {{- end }}
+          {{- range $ssoRealms }}
+          {{- if or (not (kindIs "string" .)) (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" (toString .))) (has . (list "master" "sso")) }}
+          {{- fail "backend.vmSSH.operatorManagedSSORealms must contain only tenant realm names" }}
+          {{- end }}
+          {{- end }}
+          - name: VMSSH_OPERATOR_MANAGED_SSO_REALMS
+            value: {{ $ssoRealms | toJson | quote }}
+          {{- end }}
+          {{- $prepareOrganizations := (.Values.backend.vmSSH | default dict).openBaoPrepareOrganizations }}
+          {{- if ne $prepareOrganizations nil }}
+          {{- if not (kindIs "slice" $prepareOrganizations) }}
+          {{- fail "backend.vmSSH.openBaoPrepareOrganizations must be a list of tenant realms" }}
+          {{- end }}
+          {{- range $prepareOrganizations }}
+          {{- if or (not (kindIs "string" .)) (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" (toString .))) (has . (list "master" "sso")) }}
+          {{- fail "backend.vmSSH.openBaoPrepareOrganizations must contain only tenant realm names" }}
+          {{- end }}
+          {{- end }}
+          {{- if $prepareOrganizations }}
+          {{- if not .Values.manager.openBao.enabled }}
+          {{- fail "backend.vmSSH.openBaoPrepareOrganizations requires manager.openBao.enabled" }}
+          {{- end }}
+          - name: VMSSH_OPENBAO_PREPARE_ORGANIZATIONS
+            value: {{ $prepareOrganizations | toJson | quote }}
+          {{- end }}
+          {{- end }}
+          {{- if or $vmSSHOn $prepareOrganizations }}
+          - name: VMSSH_BACKEND_IDENTITY
+            value: {{ printf "%s/%s" .Release.Namespace (include "kube-dc.backend.serviceAccountName" .) | quote }}
+          {{- if .Values.backend.vmSSH.certificateSigner }}
+          - name: VMSSH_SIGNER_ENABLED
+            value: "true"
+          {{- end }}
+          {{- end }}
+          {{- if $vmSSHOn }}
+          {{- include "kube-dc.vmSSH.guestUpdateEnv" . | nindent 10 }}
+          - name: VM_PROJECT_STATIC_IPV4
+            value: {{ and .Values.ovnSteeringGuard.projectVMStaticIPv4 .Values.manager.webhook.enabled | quote }}
+          {{- $vmSSHScope := include "kube-dc.vmSSH.organizationScope" $ }}
+          - name: VMSSH_ORGANIZATION_SCOPE
+            value: {{ $vmSSHScope | quote }}
+          {{- if ne $vmSSHScope "all" }}
+          {{- /* Deprecated copy for managers older than VMSSH_ORGANIZATION_SCOPE
+          during the upgrade. Drop it the release after. */}}
+          - name: VMSSH_PILOT_ORGANIZATIONS
+            value: {{ $vmSSHScope | quote }}
+          {{- end }}
+          {{- with .Values.backend.vmSSH.directorySecretName }}
+          {{- /* The manager creates the directory reader, writes Secret
+          kube-dc-vm-ssh-directory and reads the Secret named here when it uses
+          it, never through env: a Secret ref here would stop the manager that
+          writes it. */}}
+          - name: VMSSH_DIRECTORY_SECRET_NAME
+            value: {{ . | quote }}
+          - name: VMSSH_BACKEND_DEPLOYMENT
+            value: {{ include "kube-dc.backend.fullname" $ | quote }}
+          {{- end }}
+          {{- $catalog := .Values.backend.vmSSH.projectCatalog | default dict }}
+          {{- $catalogMode := include "kube-dc.vmSSH.catalogMode" . }}
+          {{- if not (has $catalogMode (list "off" "shadow" "dynamic" "paused")) }}
+          {{- fail "backend.vmSSH.projectCatalog.mode must be off, shadow, dynamic or paused" }}
+          {{- end }}
+          {{- if and (ne $catalogMode "off") (or (not (include "kube-dc.vmSSH.enrollmentOrigin" $)) (not .Values.backend.vmSSH.directorySecretName) (not .Values.backend.vmSSH.launcherAudience) (not .Values.manager.webhook.enabled)) }}
+          {{- fail "backend.vmSSH.projectCatalog requires ephemeralCreateOrigin, the verified directory and launcher admission" }}
+          {{- end }}
+          {{- range (concat ($catalog.reapprovedFingerprints | default list) ($catalog.heldFingerprints | default list)) }}
+          {{- if not (kindIs "string" .) }}
+          {{- fail "backend.vmSSH.projectCatalog fingerprint lists must contain strings" }}
+          {{- end }}
+          {{- end }}
+          - name: VMSSH_PROJECT_CATALOG_MODE
+            value: {{ $catalogMode | quote }}
+          {{- if ne $catalogMode "off" }}
+          - name: VMSSH_PROJECT_CATALOG_STORAGE_CLASS
+            value: {{ $catalog.storageClass | default "rbd-vm" | quote }}
+          - name: VMSSH_PROJECT_CATALOG_SNAPSHOT_CLASS
+            value: {{ $catalog.snapshotClass | default "rbd-vm-golden" | quote }}
+          - name: VMSSH_REAPPROVED_ROOTS
+            value: {{ $catalog.reapprovedFingerprints | default list | toJson | quote }}
+          - name: VMSSH_HELD_ROOTS
+            value: {{ $catalog.heldFingerprints | default list | toJson | quote }}
+          {{- $retentionDays := get $catalog "retentionDays" }}
+          {{- if kindIs "invalid" $retentionDays }}{{ $retentionDays = 30 }}{{ end }}
+          {{- if not (or (kindIs "int" $retentionDays) (kindIs "int64" $retentionDays) (and (kindIs "float64" $retentionDays) (eq (floor $retentionDays) $retentionDays))) }}
+          {{- fail "backend.vmSSH.projectCatalog.retentionDays must be a whole number of days" }}
+          {{- end }}
+          {{- if or (lt (int64 $retentionDays) 1) (gt (int64 $retentionDays) 3650) }}
+          {{- fail "backend.vmSSH.projectCatalog.retentionDays must be from 1 to 3650" }}
+          {{- end }}
+          - name: VMSSH_PROJECT_CATALOG_RETENTION_DAYS
+            value: {{ int64 $retentionDays | toString | quote }}
+          {{- end }}
+          {{- $collection := .Values.backend.vmSSH.candidateCollection | default dict }}
+          {{- $collectionMode := include "kube-dc.vmSSH.candidateCollectionMode" . }}
+          {{- if not (has $collectionMode (list "off" "report" "on")) }}
+          {{- fail "backend.vmSSH.candidateCollection.mode must be off, report or on" }}
+          {{- end }}
+          {{- $graceDays := get $collection "graceDays" }}
+          {{- if kindIs "invalid" $graceDays }}{{ $graceDays = 7 }}{{ end }}
+          {{- if not (or (kindIs "int" $graceDays) (kindIs "int64" $graceDays) (and (kindIs "float64" $graceDays) (eq (floor $graceDays) $graceDays))) }}
+          {{- fail "backend.vmSSH.candidateCollection.graceDays must be a whole number of days" }}
+          {{- end }}
+          {{- if or (lt (int64 $graceDays) 1) (gt (int64 $graceDays) 3650) }}
+          {{- fail "backend.vmSSH.candidateCollection.graceDays must be from 1 to 3650" }}
+          {{- end }}
+          - name: VMSSH_CANDIDATE_COLLECTION_MODE
+            value: {{ $collectionMode | quote }}
+          - name: VMSSH_CANDIDATE_COLLECTION_GRACE_DAYS
+            value: {{ int64 $graceDays | toString | quote }}
+          {{- if $vmSSHLauncher }}
+          - name: VMSSH_LAUNCHER_AUDIENCE
+            value: {{ .Values.backend.vmSSH.launcherAudience | quote }}
+          - name: VMSSH_KUBEVIRT_CONTROLLER
+            value: {{ .Values.gpu.kubevirtControllerUsername | quote }}
+          - name: VMSSH_AUDIENCE_PROBE_ACCOUNT
+            value: {{ $vmSSHProbeAccount | quote }}
+          {{- end }}
+          {{- with .Values.backend.vmSSH.adoptionProjects }}
+          - name: VMSSH_ADOPTION_PACKAGES
+            value: {{ $.Values.backend.vmSSH.adoptionPackages | default dict | toJson | quote }}
+          - name: VMSSH_ADOPTION_PROJECTS
+            value: {{ . | toJson | quote }}
+          {{- end }}
+          {{- if (include "kube-dc.vmSSH.enrollmentOrigin" $) }}
+          {{- with .Values.backend.vmSSH.qualificationCleanup }}
+          - name: VMSSH_QUALIFICATION_CLEANUP
+            value: {{ . | mustToJson | quote }}
+          {{- end }}
+          - name: VMSSH_EPHEMERAL_CREATE_IMAGES
+            value: {{ .Values.backend.vmSSH.ephemeralCreateImages | default dict | toJson | quote }}
+          - name: VMSSH_PERSISTENT_CREATE_ROOTS
+            value: {{ .Values.backend.vmSSH.persistentCreateRoots | default (list) | toJson | quote }}
+          - name: VMSSH_EPHEMERAL_CREATE_PULL_SECRETS
+            value: {{ .Values.backend.vmSSH.ephemeralCreatePullSecrets | default dict | toJson | quote }}
+          - name: VMSSH_EPHEMERAL_CREATE_ORIGIN
+            value: {{ (include "kube-dc.vmSSH.enrollmentOrigin" $) | quote }}
+          - name: VMSSH_EPHEMERAL_CREATE_CA
+            value: {{ $.Values.backend.vmSSH.ephemeralCreateCABundle | quote }}
+          {{- with $catalog.windowsStorageClass }}
+          - name: VMSSH_WINDOWS_STORAGE_CLASS
+            value: {{ . | quote }}
+          {{- end }}
+          - name: VMSSH_EPHEMERAL_CREATE_WEBHOOK
+            value: {{ printf "%s-mutating" (include "kube-dc.manager.fullname" $) | quote }}
+          - name: VMSSH_PILOT_ADMISSION_DIGESTS
+            value: {{ include "kube-dc.vmSSH.pilotAdmissionDigests" $ | quote }}
+          - name: VMSSH_EPHEMERAL_CREATE_ISSUER
+            valueFrom:
+              secretKeyRef:
+                name: master-config
+                key: url
+          {{- end }}
+          {{- else }}
+          {{- /* Organizations report VMSSHReady=False, reason Disabled, naming
+          the value an operator has to change. */}}
+          - name: VMSSH_DISABLED_REASON
+            {{- if eq (include "kube-dc.vmSSH.enabledSetting" .) "false" }}
+            value: "backend.vmSSH.enabled is false"
+            {{- else }}
+            value: {{ include "kube-dc.vmSSH.unmetCondition" . | quote }}
+            {{- end }}
+          {{- end }}
           {{- $managerMemLimit := (((.Values.manager.resources | default dict).limits | default dict).memory) }}
           {{- if or (not $managerMemLimit) (not (include "kube-dc.memoryLimitPositive" $managerMemLimit)) }}
           {{- fail "manager.resources.limits.memory is required and must be positive: an uncapped manager can exhaust its node's memory (stage 2026-10-23); raise the value instead of removing it" }}
@@ -154,6 +368,12 @@ spec:
           - name: S3_ENDPOINT
             value: {{ .Values.s3Endpoint | quote }}
           {{- end }}
+          {{- /* Where the manager calls the RGW admin API; unset, it uses
+                 S3_ENDPOINT. See s3AdminEndpoint in values.yaml. */}}
+          {{- if .Values.s3AdminEndpoint }}
+          - name: S3_ADMIN_ENDPOINT
+            value: {{ .Values.s3AdminEndpoint | quote }}
+          {{- end }}
           - name: S3_PLATFORM_ADMIN_USER
             value: {{ .Values.objectStorage.platformAdminUser.name | quote }}
           # Automatic Project spec.cidrBlock allocation uses the same pool as
@@ -164,7 +384,7 @@ spec:
           - name: PROJECT_CIDR_PREFIX
             value: {{ .prefix | quote }}
           - name: PROJECT_CIDR_RESERVED
-            value: {{ join "," .reserved | quote }}
+            value: {{ include "kube-dc.projectCIDRReserved" . | quote }}
           {{- end }}
           # Platform ServiceAccount namespaces the managed-services token gate
           # exempts; the same list the protect-managed-services policy uses.
@@ -241,6 +461,12 @@ spec:
           # re-labelling UPDATE is refused by the marker-introduction policy).
           - name: KUBE_DC_MARKING_SERVICE_ACCOUNTS
             value: {{ include "kube-dc.markingServiceAccounts" . | quote }}
+          {{- if or .Values.k8Manager.paidStandardPlan.enabled .Values.k8Manager.paidStandardPlan.activeFrom }}
+          - name: KDC_K8_PAID_STANDARD_RATE_CARD
+            value: {{ ternary .Values.k8Manager.paidStandardPlan.rateCardRevision "" .Values.k8Manager.paidStandardPlan.enabled | quote }}
+          - name: KDC_K8_PAID_STANDARD_ACTIVE_FROM
+            value: {{ .Values.k8Manager.paidStandardPlan.activeFrom | quote }}
+          {{- end }}
           - name: NAMESPACE
             valueFrom:
               fieldRef:
@@ -253,6 +479,14 @@ spec:
           # the absence of the variable is itself ambiguous.
           - name: BILLING_PROVIDER
             value: "{{ .Values.billing.provider }}"
+          {{- $selfService := (((.Values.billing | default dict).policy | default dict).selfService | default dict) }}
+          {{- if and (include "kube-dc.billing.paygEnabled" .) $selfService.enabled (eq $selfService.collectionMode "billable") }}
+          - name: PAYG_PAID_SIGNUP_ENABLED
+            value: "true"
+          {{- end }}
+          # Managed registry identity (manager.registry.enabled).
+          - name: REGISTRY_IDENTITY_ENABLED
+            value: {{ (.Values.manager.registry | default dict).enabled | default false | ternary "true" "false" | quote }}
           # Who writes per-project ResourceQuotas (projectQuota.source).
           - name: PROJECT_QUOTA_SOURCE
             value: "{{ .Values.projectQuota.source }}"
@@ -268,6 +502,12 @@ spec:
           {{- else if .Values.manager.backendKeycloakAdminClientId }}
           - name: KEYCLOAK_BACKEND_ADMIN_CLIENT_ID
             value: {{ .Values.manager.backendKeycloakAdminClientId | quote }}
+          {{- end }}
+          {{- if ((.Values.manager.verifiedDomains | default dict).enforce) }}
+          # Custom route hostnames need a verified domain of the organization
+          # (VerifiedDomain; docs/internal/custom-domains.md).
+          - name: VERIFIED_DOMAINS_ENFORCE
+            value: "true"
           {{- end }}
           {{- if (.Values.backend.mcp | default dict).enabled }}
           # Hosted MCP: the manager sets up each organization realm for it
@@ -333,10 +573,14 @@ spec:
           # wire becomes reachable.
           - name: PROJECT_NETWORK_ENABLED
             value: {{ .Values.projectNetwork.enabled | quote }}
+          - name: FIP_CLOUD_HAIRPIN
+            value: {{ .Values.manager.cloudFIPHairpin | quote }}
           - name: FIP_SOURCE_POLICY_ENABLED
             value: {{ .Values.manager.fipSourcePolicy.enabled | quote }}
           - name: FIP_SOURCE_POLICY_NAMESPACE_UIDS
             value: {{ toJson .Values.manager.fipSourcePolicy.namespaceUIDs | quote }}
+          - name: PLATFORM_EVENTS_ENABLED
+            value: {{ .Values.platformEvents.enabled | quote }}
           - name: PROJECT_NETWORK_CONTROLLER_USERNAME
             value: {{ printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.manager.serviceAccountName" .) | quote }}
           - name: KUBE_DC_SERVICE_FAMILIES_FILE
@@ -368,6 +612,70 @@ spec:
             value: {{ printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.manager.serviceAccountName" .) | quote }}
           - name: ROUTED_NETWORK_KUBE_OVN_CONTROLLER_USERNAME
             value: {{ required "routedNetwork.kubeOvnControllerUsername is required when routedNetwork is enabled" .Values.routedNetwork.kubeOvnControllerUsername | quote }}
+          {{- /* VPN access (docs/prd/vpn-access-implementation.md section 8).
+          Rendered only when on, so an installation without VPN keeps the same
+          manager template. */}}
+          {{- if include "kube-dc.vpn.enabled" . }}
+          - name: VPN_ENABLED
+            value: "true"
+          - name: VPN_NAMESPACE
+            value: {{ .Values.vpn.namespace | quote }}
+          - name: VPN_ORGANIZATION_SCOPE
+            value: {{ include "kube-dc.vpn.organizationScope" . | quote }}
+          - name: VPN_GATEWAY_IMAGE
+            value: {{ .Values.vpn.gatewayImage | quote }}
+          - name: VPN_ENGINES
+            value: {{ join "," .Values.vpn.engines | quote }}
+          - name: VPN_SHARED_ENGINES
+            value: {{ join "," (.Values.vpn.sharedEngines | default list) | quote }}
+          - name: VPN_LINK_POOL
+            value: {{ .Values.vpn.linkPool | quote }}
+          - name: VPN_CLIENT_POOL
+            value: {{ .Values.vpn.clientPool | quote }}
+          - name: VPN_SERVICE_CIDR
+            value: {{ .Values.vpn.serviceCIDR | quote }}
+          - name: VPN_SHARED_EDGE_PROJECT
+            value: {{ .Values.vpn.shared.edgeProject | quote }}
+          - name: VPN_SHARED_PORT_RANGE
+            value: {{ .Values.vpn.shared.portRange | quote }}
+          - name: VPN_ADVERTISED_HOST
+            value: {{ .Values.vpn.shared.advertisedHost | quote }}
+          - name: VPN_GATEWAYS_PER_ORGANIZATION
+            value: {{ .Values.vpn.limits.gatewaysPerOrganization | quote }}
+          - name: VPN_ATTACHMENTS_PER_GATEWAY
+            value: {{ .Values.vpn.limits.attachmentsPerGateway | quote }}
+          - name: VPN_SHARED_DEVICES_PER_ORGANIZATION
+            value: {{ .Values.vpn.limits.sharedDevicesPerOrganization | quote }}
+          - name: VPN_SLEEP_AFTER
+            value: {{ include "kube-dc.vpn.sleepAfter" . | quote }}
+          {{- with .Values.vpn.privateDNSOrganizations }}
+          - name: VPN_PRIVATE_DNS_ORGANIZATIONS
+            value: {{ join "," (uniq .) | quote }}
+          - name: VPN_PRIVATE_DNS_EXCLUDED_CIDRS
+            value: {{ include "kube-dc.vpn.privateDNSExclusions" $ | fromJsonArray | join "," | quote }}
+          {{- end }}
+          {{- with .Values.vpn.allowedDNSServers }}
+          - name: VPN_ALLOWED_DNS_SERVERS
+            value: {{ join "," (uniq .) | quote }}
+          {{- end }}
+          - name: VPN_DNS_UPSTREAM
+            value: {{ join "," (.Values.vpn.dnsUpstream | default list) | quote }}
+          {{- if ne .Values.vpn.privateConsole "prepare" }}
+          {{- with include "kube-dc.vpn.consoleHosts" . }}
+          - name: VPN_CONSOLE_HOSTS
+            value: {{ . | quote }}
+          {{- end }}
+          {{- end }}
+          {{- end }}
+          {{- /* The Keycloak CA for the manager's journal clients: adoption,
+          and the managed SSH status probe that asks /head for every
+          Organization, so it follows managed SSH, not adoption. */}}
+          {{- if $vmSSHOn }}
+          {{- if .Values.backend.trustedCA.configMapName }}
+          - name: VMSSH_DIRECTORY_CA_FILE
+            value: {{ printf "/vmssh/ca/%s" (.Values.backend.trustedCA.fileName | default "ca.crt") | quote }}
+          {{- end }}
+          {{- end }}
           # Platform trust-bundle distribution (docs/prd/platform-trust-bundle.md).
           # The manager copies this ConfigMap's certificates into every ConfigMap
           # labelled kube-dc.com/inject-trusted-ca=true, in any namespace — which
@@ -398,6 +706,43 @@ spec:
           - name: SSL_CERT_DIR
             value: {{ .Values.manager.trustedCA.mountPath | quote }}
           {{- end }}
+          {{- if eq .Values.manager.rbac.mode "scoped" }}
+          - name: KDC_MANAGER_SCOPED
+            value: "true"
+          - name: KDC_PROJECT_DELEGATION
+            value: "{{ include "kube-dc.manager.fullname" . }}-project-delegation"
+          - name: KDC_PROJECT_DELEGATE
+            value: "{{ .Release.Namespace }}/{{ include "kube-dc.manager.serviceAccountName" . }}"
+          {{- end }}
+          # Object counts of the Application API per project
+          # (internal/project/res_app_object_quota.go).
+          {{- if and .Values.projectGitOps.enabled .Values.projectGitOps.selfService }}
+          - name: GITOPS_MEMBERSHIP
+            value: {{ .Values.projectGitOps.entitlement | toJson | quote }}
+          - name: GITOPS_CONTROL_NAMESPACE
+            value: {{ .Values.projectGitOps.controlNamespace | quote }}
+          {{- else if and .Values.projectGitOps.enabled .Values.projectGitOps.repositoryProjectUIDs }}
+          - name: GITOPS_REPOSITORY_PROJECT_UIDS
+            value: {{ join "," .Values.projectGitOps.repositoryProjectUIDs | quote }}
+          - name: GITOPS_CONTROL_NAMESPACE
+            value: {{ .Values.projectGitOps.controlNamespace | quote }}
+          {{- end }}
+          {{- if .Values.projectGitOps.enabled }}
+          - name: PROJECT_GITOPS_QUOTA
+            value: {{ .Values.projectGitOps.quota | quote }}
+          {{- end }}
+          - name: APP_OBJECT_QUOTA_APPLICATIONS
+            value: {{ .Values.apps.objectQuota.applications | quote }}
+          - name: APP_OBJECT_QUOTA_BUILDS
+            value: {{ .Values.apps.objectQuota.builds | quote }}
+          {{- if .Values.apps.enabled }}
+          # The Application API controller's account, bound in every project
+          # to its write ClusterRole (internal/project/res_apps_controller_binding.go).
+          - name: APPS_CONTROLLER_SUBJECT
+            value: "{{ include "kube-dc.apps.namespace" . }}/{{ include "kube-dc.apps.serviceAccountName" . }}"
+          - name: APPS_CONTROLLER_CLUSTERROLE
+            value: {{ include "kube-dc.apps.projectRole" . | quote }}
+          {{- end }}
           {{- with .Values.manager.extraEnv }}
           {{- toYaml . | nindent 10 }}
           {{- end }}
@@ -412,12 +757,13 @@ spec:
         imagePullPolicy: {{ .Values.manager.image.pullPolicy }}
         name: manager
         securityContext:
-          allowPrivilegeEscalation: true
+          allowPrivilegeEscalation: false
+          privileged: false
           capabilities:
-            add:
-            - "ALL"
-          privileged: true
-        {{- if or .Values.manager.webhook.enabled .Values.manager.metrics.enabled }}
+            drop: ["ALL"]
+        {{- $ghWebhook := eq (include "kube-dc.github.fleetWebhook" .) "true" }}
+        {{- $ghReceiver := eq (include "kube-dc.github.webhookReceiver" .) "true" }}
+        {{- if or .Values.manager.webhook.enabled .Values.manager.metrics.enabled $ghReceiver }}
         ports:
           {{- if .Values.manager.webhook.enabled }}
           - name: webhook-server
@@ -429,8 +775,25 @@ spec:
             containerPort: {{ .Values.manager.metrics.service.port }}
             protocol: TCP
           {{- end }}
+          {{- if $ghReceiver }}
+          - name: github-webhook
+            containerPort: {{ .Values.githubApp.webhook.port | default 9445 }}
+            protocol: TCP
+          {{- end }}
         {{- end }}
         volumeMounts:
+          {{- if $guestCache }}
+          - name: vm-ssh-guest-cache
+            mountPath: /var/cache/vm-ssh-guest
+          {{- end }}
+        {{- if and .Values.controllerMetricsTLS.enabled .Values.manager.metrics.enabled }}
+        {{- include "kube-dc.controllerMetrics.mount" . | nindent 10 }}
+        {{- end }}
+          {{- if $ghWebhook }}
+          - name: github-webhook
+            mountPath: /etc/kube-dc/github-webhook
+            readOnly: true
+          {{- end }}
           {{- if .Values.manager.webhook.enabled }}
           - name: webhook-cert
             mountPath: /tmp/k8s-webhook-server/serving-certs
@@ -441,6 +804,14 @@ spec:
             mountPath: {{ .Values.manager.trustedCA.mountPath | quote }}
             readOnly: true
           {{- end }}
+          {{- if and $vmSSHOn .Values.backend.trustedCA.configMapName }}
+          - name: vmssh-directory-ca
+            mountPath: /vmssh/ca
+            readOnly: true
+          {{- end }}
+          - name: manager-api-access
+            mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+            readOnly: true
           - name: service-families
             mountPath: /etc/kube-dc/service-families
             readOnly: true
@@ -467,9 +838,139 @@ spec:
           failureThreshold: 3
         resources:
           {{- toYaml .Values.manager.resources | nindent 12 }}
+      {{- if .Values.manager.ovnTransport.enabled }}
+      {{- if not (regexMatch "^[-a-zA-Z0-9./_:]+@sha256:[0-9a-f]{64}$" .Values.manager.ovnTransport.proxyImage) }}{{ fail "manager OVN TLS proxy must be pinned by digest" }}{{ end }}
+      {{- $servers := splitList "," .Values.manager.ovnTransport.servers }}
+      {{- range $ip := $servers }}
+      {{- if not (regexMatch "^[0-9]{1,3}([.][0-9]{1,3}){3}$" $ip) }}{{ fail "OVN TLS requires comma-separated server IPv4 addresses" }}{{ end }}
+      {{- range $octet := splitList "." $ip }}{{ if or (gt (int $octet) 255) (ne (printf "%d" (int $octet)) $octet) }}{{ fail "invalid OVN TLS server address" }}{{ end }}{{ end }}
+      {{- end }}
+      - name: ovn-mtls
+        image: {{ .Values.manager.ovnTransport.proxyImage | quote }}
+        args:
+          - --concurrency
+          - "1"
+          - --config-yaml
+          - |
+            static_resources:
+              listeners:
+                - name: manager
+                  address:
+                    socket_address: {address: 127.0.0.1, port_value: 16641}
+                  filter_chains:
+                    - filters:
+                        - name: envoy.filters.network.tcp_proxy
+                          typed_config:
+                            "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+                            stat_prefix: northbound
+                            cluster: northbound
+                            idle_timeout: 0s
+              clusters:
+                - name: northbound
+                  connect_timeout: 3s
+                  type: STATIC
+                  load_assignment:
+                    cluster_name: northbound
+                    endpoints:
+                      - lb_endpoints:
+                      {{- range $ip := $servers }}
+                          - endpoint:
+                              address:
+                                socket_address: {address: {{ $ip | quote }}, port_value: 6641}
+                  {{- end }}
+                  transport_socket:
+                    name: envoy.transport_sockets.tls
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+                      common_tls_context:
+                        tls_params: {tls_minimum_protocol_version: TLSv1_2}
+                        tls_certificates:
+                          - certificate_chain: {filename: /etc/ovn-client/cert}
+                            private_key: {filename: /etc/ovn-client/key}
+                        validation_context:
+                          trusted_ca: {filename: /etc/ovn-client/cacert}
+                          match_typed_subject_alt_names:
+                        {{- range $ip := $servers }}
+                            - san_type: IP_ADDRESS
+                              matcher: {exact: {{ $ip | quote }}}
+                  {{- end }}
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities: {drop: ["ALL"]}
+          seccompProfile: {type: RuntimeDefault}
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {cpu: 250m, memory: 128Mi}
+        volumeMounts:
+          - name: ovn-client
+            mountPath: /etc/ovn-client
+            readOnly: true
+      {{- end }}
+      automountServiceAccountToken: false
       serviceAccountName: {{ include "kube-dc.manager.serviceAccountName" . }}
       terminationGracePeriodSeconds: 10
       volumes:
+        - name: manager-api-access
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - {key: ca.crt, path: ca.crt}
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef: {apiVersion: v1, fieldPath: metadata.namespace}
+        {{- if .Values.manager.ovnTransport.enabled }}
+        - name: ovn-client
+          secret:
+            secretName: ovn-manager-client
+        {{- end }}
+        {{- if $guestCache }}
+        - name: vm-ssh-guest-cache
+          emptyDir: {sizeLimit: 512Mi}
+        {{- end }}
+        {{- if and .Values.controllerMetricsTLS.enabled .Values.manager.metrics.enabled }}
+        {{- include "kube-dc.controllerMetrics.volume" (printf "%s-metrics" (include "kube-dc.manager.fullname" .) | trunc 63 | trimSuffix "-") | nindent 8 }}
+        {{- end }}
+        {{- if $ghWebhook }}
+        # The webhook secret; the App's private key only with builds on push.
+        - name: github-webhook
+          {{- if .Values.githubApp.webhook.secretName }}
+          # The webhook secret lives in its own Secret (githubApp.webhook.secretName).
+          projected:
+            sources:
+              - secret:
+                  name: {{ .Values.githubApp.webhook.secretName | quote }}
+                  items:
+                    - key: {{ .Values.githubApp.webhook.secretKey | default "webhook-secret" | quote }}
+                      path: {{ .Values.githubApp.webhook.secretKey | default "webhook-secret" | quote }}
+              {{- if (.Values.githubApp.builds | default dict).enabled }}
+              - secret:
+                  name: {{ .Values.githubApp.secretName | default "github-app" | quote }}
+                  items:
+                    - key: {{ .Values.githubApp.privateKeyKey | default "private-key.pem" | quote }}
+                      path: {{ .Values.githubApp.privateKeyKey | default "private-key.pem" | quote }}
+              {{- end }}
+          {{- else }}
+          secret:
+            secretName: {{ .Values.githubApp.secretName | default "github-app" | quote }}
+            items:
+              - key: {{ .Values.githubApp.webhook.secretKey | default "webhook-secret" | quote }}
+                path: {{ .Values.githubApp.webhook.secretKey | default "webhook-secret" | quote }}
+              {{- if (.Values.githubApp.builds | default dict).enabled }}
+              - key: {{ .Values.githubApp.privateKeyKey | default "private-key.pem" | quote }}
+                path: {{ .Values.githubApp.privateKeyKey | default "private-key.pem" | quote }}
+              {{- end }}
+          {{- end }}
+        {{- end }}
         {{- if .Values.manager.webhook.enabled }}
         - name: webhook-cert
           secret:
@@ -480,6 +981,11 @@ spec:
         - name: trusted-ca
           configMap:
             name: {{ .Values.manager.trustedCA.configMapName | quote }}
+        {{- end }}
+        {{- if and $vmSSHOn .Values.backend.trustedCA.configMapName }}
+        - name: vmssh-directory-ca
+          configMap:
+            name: {{ .Values.backend.trustedCA.configMapName | quote }}
         {{- end }}
         - name: service-families
           configMap:
@@ -500,3 +1006,14 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+{{- if $vmSSHLauncher }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $vmSSHProbeAccount }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+{{- end }}

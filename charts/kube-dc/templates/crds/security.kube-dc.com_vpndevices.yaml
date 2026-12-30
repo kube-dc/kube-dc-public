@@ -1,0 +1,196 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: vpndevices.security.kube-dc.com
+spec:
+  group: security.kube-dc.com
+  names:
+    kind: VPNDevice
+    listKind: VPNDeviceList
+    plural: vpndevices
+    singular: vpndevice
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.gatewayRef
+      name: Gateway
+      type: string
+    - jsonPath: .spec.engine
+      name: Engine
+      type: string
+    - jsonPath: .spec.kind
+      name: Kind
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .spec.expiresAt
+      name: Expires
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          VPNDevice is one registered device or downloaded profile, in the
+          Organization namespace. Written only by the access service.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              VPNDeviceSpec is one registered device or downloaded profile. Private keys
+              never reach the platform: the device makes its own key and sends the public
+              half or a certificate request.
+            properties:
+              certificateSerial:
+                description: |-
+                  CertificateSerial is the serial of the device's OpenVPN certificate,
+                  whose common name is this object's UID: lower-case hexadecimal without
+                  separators, at most 20 bytes. Set once, after the device exists (the
+                  certificate names the UID); until then the device is not served.
+                maxLength: 40
+                pattern: ^[0-9a-f]{1,40}$
+                type: string
+              displayName:
+                description: DisplayName is the owner's label for the device.
+                maxLength: 64
+                type: string
+              engine:
+                description: Engine is the tunnel protocol the device uses.
+                enum:
+                - wireguard
+                - openvpn
+                type: string
+              expiresAt:
+                description: |-
+                  ExpiresAt ends the device. The gateway removes it at this time on its
+                  own.
+                format: date-time
+                type: string
+              gatewayRef:
+                description: GatewayRef is the VPNGateway in this Organization namespace.
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                type: string
+              kind:
+                description: |-
+                  Kind is app (registered by the desktop app or CLI) or profile (a
+                  downloaded configuration file).
+                enum:
+                - app
+                - profile
+                type: string
+              organizationGeneration:
+                description: |-
+                  OrganizationGeneration is the owner's Organization enrolment at
+                  registration (the membership authority's registration epoch). A device
+                  stops working when it changes: when the owner is removed and joins
+                  again, not when they are disabled and enabled again.
+                maxLength: 128
+                minLength: 1
+                type: string
+              owner:
+                description: Owner is the person the device belongs to.
+                properties:
+                  issuer:
+                    description: Issuer is the Organization realm's issuer URL.
+                    maxLength: 1024
+                    minLength: 1
+                    type: string
+                  subject:
+                    description: Subject is the person's subject in that realm.
+                    maxLength: 255
+                    minLength: 1
+                    type: string
+                required:
+                - issuer
+                - subject
+                type: object
+              tunnelAddress:
+                description: TunnelAddress is the device's fixed address inside the
+                  tunnel.
+                maxLength: 15
+                type: string
+                x-kubernetes-validations:
+                - message: tunnelAddress must be an IPv4 address
+                  rule: isIP(self) && ip(self).family() == 4
+              wireguardPublicKey:
+                description: WireGuardPublicKey is the device's WireGuard public key.
+                pattern: ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$
+                type: string
+            required:
+            - engine
+            - expiresAt
+            - gatewayRef
+            - kind
+            - organizationGeneration
+            - owner
+            - tunnelAddress
+            type: object
+            x-kubernetes-validations:
+            - message: a WireGuard device needs wireguardPublicKey and no certificateSerial;
+                an OpenVPN device has no wireguardPublicKey
+              rule: (self.engine == 'wireguard') == has(self.wireguardPublicKey) &&
+                (self.engine == 'openvpn' || !has(self.certificateSerial))
+            - message: only expiresAt and displayName of a device can change
+              rule: self.gatewayRef == oldSelf.gatewayRef && self.owner == oldSelf.owner
+                && self.organizationGeneration == oldSelf.organizationGeneration &&
+                self.kind == oldSelf.kind && self.engine == oldSelf.engine && self.tunnelAddress
+                == oldSelf.tunnelAddress
+            - message: the device key is immutable
+              rule: has(self.wireguardPublicKey) == has(oldSelf.wireguardPublicKey)
+                && (!has(self.wireguardPublicKey) || self.wireguardPublicKey == oldSelf.wireguardPublicKey)
+            - message: the device certificate is set once
+              rule: '!has(oldSelf.certificateSerial) || has(self.certificateSerial)
+                && self.certificateSerial == oldSelf.certificateSerial'
+          status:
+            description: VPNDeviceStatus is written by the access service.
+            properties:
+              lastHandshake:
+                description: LastHandshake is when the gateway last saw the device.
+                format: date-time
+                type: string
+              phase:
+                description: Phase is Active, Expired or Revoked.
+                enum:
+                - Active
+                - Expired
+                - Revoked
+                type: string
+              reason:
+                description: |-
+                  Reason explains Expired or Revoked. On an Active device, DeviceLimit
+                  or GatewayFull says it is past a limit and not served.
+                maxLength: 64
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    selectableFields:
+    - jsonPath: .spec.gatewayRef
+    - jsonPath: .spec.owner.subject
+    served: true
+    storage: true
+    subresources:
+      status: {}

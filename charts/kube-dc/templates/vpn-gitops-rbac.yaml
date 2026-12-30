@@ -1,0 +1,38 @@
+{{- $writers := (.Values.vpn | default dict).gitOpsWriters | default (list) }}
+{{- if $writers }}
+# GitOps writers of the declared VPN kinds (VPN2.2,
+# docs/prd/vpn-access-implementation.md section 6). This role is not the
+# boundary: the kube-dc-vpn-declared policy admits each ServiceAccount only
+# in its one Organization's namespaces (values checked in vap-vpn.yaml). No
+# list or watch, so the role reads no other Organization's objects in bulk.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kube-dc:vpn-gitops-writer
+  labels:
+    {{- include "kube-dc.manager.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["kube-dc.com"]
+    resources: ["vpngateways", "projectvpnattachments"]
+    verbs: ["get", "create", "update", "patch", "delete"]
+  - apiGroups: ["security.kube-dc.com"]
+    resources: ["vpnaccessgrants"]
+    verbs: ["get", "create", "update", "patch", "delete"]
+{{- range $w := $writers }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "kube-dc:vpn-gitops-writer:%s" (toString $w.organization) | quote }}
+  labels:
+    {{- include "kube-dc.manager.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kube-dc:vpn-gitops-writer
+subjects:
+  - kind: ServiceAccount
+    namespace: {{ $w.serviceAccountNamespace | toString | quote }}
+    name: {{ $w.serviceAccountName | toString | quote }}
+{{- end }}
+{{- end }}

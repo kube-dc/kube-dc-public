@@ -1,0 +1,631 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: vpngateways.kube-dc.com
+spec:
+  group: kube-dc.com
+  names:
+    kind: VPNGateway
+    listKind: VPNGatewayList
+    plural: vpngateways
+    shortNames:
+    - vpngw
+    singular: vpngateway
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.engines
+      name: Engines
+      type: string
+    - jsonPath: .spec.exposure.type
+      name: Exposure
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.endpoint.host
+      name: Host
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          VPNGateway is an Organization's VPN gateway. It lives in the Organization
+          namespace and is written by Organization admins.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            default:
+              engines:
+              - wireguard
+            description: Spec declares the gateway. Omitted, every setting takes its
+              default.
+            properties:
+              access:
+                default:
+                  mode: roles
+                  roles:
+                  - admin
+                  - developer
+                description: Access decides who may connect.
+                properties:
+                  delegateGrantsToProjectAdmins:
+                    description: |-
+                      DelegateGrantsToProjectAdmins lets Project admins write
+                      VPNAccessGrants for their own Project. Takes effect with grants mode.
+                    type: boolean
+                  mode:
+                    default: roles
+                    description: |-
+                      Mode is roles (members holding one of Roles in an attached Project)
+                      or grants (only people and groups named by a VPNAccessGrant in that
+                      Project).
+                    enum:
+                    - roles
+                    - grants
+                    type: string
+                  roles:
+                    default:
+                    - admin
+                    - developer
+                    description: Roles are the Project roles admitted in roles mode.
+                    items:
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                      type: string
+                    maxItems: 8
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
+                x-kubernetes-validations:
+                - message: roles mode needs at least one Project role
+                  rule: self.mode != 'roles' || (has(self.roles) && size(self.roles)
+                    > 0)
+              devices:
+                default: {}
+                description: Devices limits devices per person and how long they stay
+                  valid.
+                properties:
+                  appSessionHours:
+                    default: 12
+                    description: |-
+                      AppSessionHours is how long a device registered by the desktop app
+                      stays valid before it renews.
+                    format: int32
+                    maximum: 168
+                    minimum: 1
+                    type: integer
+                  maxPerPerson:
+                    default: 3
+                    description: |-
+                      MaxPerPerson is the number of active devices one person may hold on
+                      this gateway. The platform's own limit for Shared gateways also applies.
+                    format: int32
+                    maximum: 20
+                    minimum: 1
+                    type: integer
+                  profiles:
+                    default: {}
+                    description: Profiles governs downloadable profiles.
+                    properties:
+                      allowed:
+                        default: true
+                        description: |-
+                          Allowed lets people download a profile for a stock WireGuard or
+                          OpenVPN client.
+                        type: boolean
+                      expiryDays:
+                        default: 30
+                        description: ExpiryDays is how long a downloaded profile works.
+                        format: int32
+                        maximum: 365
+                        minimum: 1
+                        type: integer
+                    type: object
+                type: object
+              dnsServers:
+                description: |-
+                  DNSServers replaces the installation upstream for external names with
+                  these approved IPv4 resolvers in order. Tunnel DNS still answers
+                  Project and private console names and filters forwarded answers.
+                items:
+                  maxLength: 15
+                  type: string
+                maxItems: 4
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+                x-kubernetes-validations:
+                - message: dnsServers must be distinct IPv4 addresses
+                  rule: self.all(s, isIP(s) && !s.contains(':') && self.filter(x,
+                    x == s).size() == 1)
+              endpoint:
+                description: Endpoint overrides the client-facing host and forwarded
+                  ports.
+                properties:
+                  host:
+                    description: |-
+                      Host is an IPv4 address or DNS name without a scheme, path or port.
+                      When omitted, use the installation's advertised host or the EIp.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: numeric host must be an IPv4 address
+                      rule: '!self.matches(''^[0-9.]+$'') || isIP(self)'
+                  ports:
+                    description: |-
+                      Ports are external destinations in profiles. Forward them to the
+                      corresponding Service ports. Omitted entries use the Service port.
+                    properties:
+                      openvpnTCP:
+                        description: OpenVPNTCP is the TCP port for OpenVPN.
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                      openvpnUDP:
+                        description: OpenVPNUDP is the UDP port for OpenVPN.
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                      wireguard:
+                        description: WireGuard is the UDP port for WireGuard.
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                    type: object
+                    x-kubernetes-validations:
+                    - message: WireGuard and OpenVPN must use different UDP ports
+                      rule: '!has(self.wireguard) || !has(self.openvpnUDP) || self.wireguard
+                        != self.openvpnUDP'
+                type: object
+              engines:
+                default:
+                - wireguard
+                description: |-
+                  Engines served by the gateway. Immutable, because profiles already
+                  handed out name the engine.
+                items:
+                  description: VPNEngine is a tunnel protocol served by a gateway.
+                  enum:
+                  - wireguard
+                  - openvpn
+                  type: string
+                maxItems: 2
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              exposure:
+                default:
+                  type: Shared
+                description: Exposure selects how the gateway is reached.
+                properties:
+                  dedicated:
+                    description: |-
+                      Dedicated names the Project and optional EIp used when Type is
+                      Dedicated. Immutable.
+                    properties:
+                      eipRef:
+                        description: |-
+                          EIpRef is an existing EIp in that Project to use. When empty, the
+                          controller creates one.
+                        maxLength: 63
+                        pattern: ^([a-z0-9]([a-z0-9-]*[a-z0-9])?)?$
+                        type: string
+                      projectRef:
+                        description: |-
+                          ProjectRef is the name of a Project in this Organization whose
+                          namespace holds the gateway's EIp and Service.
+                        maxLength: 63
+                        minLength: 1
+                        pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                        type: string
+                    required:
+                    - projectRef
+                    type: object
+                  type:
+                    default: Shared
+                    description: |-
+                      Type is Shared (the installation's shared address, a port of its own)
+                      or Dedicated (an address of its own in one of the Organization's
+                      Projects). Immutable.
+                    enum:
+                    - Shared
+                    - Dedicated
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: exposure.type is immutable; create a new gateway to change
+                    it
+                  rule: self.type == oldSelf.type
+                - message: exposure.dedicated is required for Dedicated and not allowed
+                    for Shared
+                  rule: (self.type == 'Dedicated') == has(self.dedicated)
+                - message: 'exposure.dedicated is immutable: the address stays in
+                    its Project; create a new gateway to move it'
+                  rule: '!has(oldSelf.dedicated) || (has(self.dedicated) && self.dedicated
+                    == oldSelf.dedicated)'
+              mss:
+                description: |-
+                  MSS caps the TCP segment size in both directions. The gateway also
+                  enforces the effective tunnel MTU minus 40 bytes for IPv4 and TCP.
+                format: int32
+                maximum: 8960
+                minimum: 536
+                type: integer
+              mtu:
+                description: MTU caps the tunnel MTU in bytes. The discovered path
+                  can lower it.
+                format: int32
+                maximum: 9000
+                minimum: 576
+                type: integer
+              openvpn:
+                description: |-
+                  OpenVPN holds OpenVPN-only settings. Omitted with the openvpn engine,
+                  the gateway listens on UDP only.
+                properties:
+                  auth:
+                    description: |-
+                      Auth is the HMAC digest for CBC data channels (default SHA256).
+                      AEAD data channels authenticate their own packets.
+                    enum:
+                    - SHA256
+                    - SHA384
+                    - SHA512
+                    type: string
+                  dataCiphers:
+                    description: |-
+                      DataCiphers lists data channel algorithms in server preference order.
+                      Defaults to AES-256-GCM and CHACHA20-POLY1305. CBC is opt-in.
+                    items:
+                      enum:
+                      - AES-256-GCM
+                      - AES-128-GCM
+                      - CHACHA20-POLY1305
+                      - AES-256-CBC
+                      - AES-128-CBC
+                      type: string
+                    maxItems: 5
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  ssoAtConnect:
+                    description: |-
+                      SSOAtConnect asks for a browser sign-in with the Organization's
+                      sign-in at every new OpenVPN connection: the gateway holds the
+                      connection until the device's owner signs in, and refuses clients
+                      that cannot open the sign-in (they do not announce IV_SSO=webauth).
+                      Renegotiations within 12 hours reuse the session's token.
+                    type: boolean
+                  transports:
+                    default:
+                    - udp
+                    description: Transports the OpenVPN engine listens on.
+                    items:
+                      description: VPNOpenVPNTransport is a transport an OpenVPN engine
+                        listens on.
+                      enum:
+                      - udp
+                      - tcp
+                      type: string
+                    maxItems: 2
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                required:
+                - transports
+                type: object
+                x-kubernetes-validations:
+                - message: dataCiphers must be unique
+                  rule: '!has(self.dataCiphers) || self.dataCiphers.all(c, self.dataCiphers.filter(x,
+                    x == c).size() == 1)'
+              ports:
+                description: |-
+                  Ports requests Service ports on the platform EIp. Shared gateways
+                  reserve distinct numbers from the installation's Shared range.
+                properties:
+                  openvpnTCP:
+                    description: OpenVPNTCP is the TCP port for OpenVPN.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                  openvpnUDP:
+                    description: OpenVPNUDP is the UDP port for OpenVPN.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                  wireguard:
+                    description: WireGuard is the UDP port for WireGuard.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                type: object
+                x-kubernetes-validations:
+                - message: WireGuard and OpenVPN must use different UDP ports
+                  rule: '!has(self.wireguard) || !has(self.openvpnUDP) || self.wireguard
+                    != self.openvpnUDP'
+            type: object
+            x-kubernetes-validations:
+            - message: engines are immutable; create a new gateway to change them
+              rule: size(self.engines) == size(oldSelf.engines) && self.engines.all(e,
+                e in oldSelf.engines)
+            - message: openvpn settings need the openvpn engine
+              rule: '!has(self.openvpn) || ''openvpn'' in self.engines'
+            - message: mss must be at least 40 bytes below mtu
+              rule: '!has(self.mss) || !has(self.mtu) || self.mss <= self.mtu - 40'
+            - message: wireguard port needs that engine and transport
+              rule: (!has(self.ports) || !has(self.ports.wireguard)) && (!has(self.endpoint)
+                || !has(self.endpoint.ports) || !has(self.endpoint.ports.wireguard))
+                || ('wireguard' in self.engines)
+            - message: openvpnUDP port needs that engine and transport
+              rule: (!has(self.ports) || !has(self.ports.openvpnUDP)) && (!has(self.endpoint)
+                || !has(self.endpoint.ports) || !has(self.endpoint.ports.openvpnUDP))
+                || ('openvpn' in self.engines && (!has(self.openvpn) || 'udp' in self.openvpn.transports))
+            - message: openvpnTCP port needs that engine and transport
+              rule: (!has(self.ports) || !has(self.ports.openvpnTCP)) && (!has(self.endpoint)
+                || !has(self.endpoint.ports) || !has(self.endpoint.ports.openvpnTCP))
+                || ('openvpn' in self.engines && has(self.openvpn) && 'tcp' in self.openvpn.transports)
+          status:
+            description: VPNGatewayStatus reports the gateway as built by the platform.
+            properties:
+              attachments:
+                description: Attachments counts Ready attachments against all attachments.
+                properties:
+                  current:
+                    description: Current is the number in use or ready.
+                    format: int32
+                    type: integer
+                  limit:
+                    description: Limit is the allowed or desired number. Zero means
+                      none applies.
+                    format: int32
+                    type: integer
+                required:
+                - current
+                type: object
+              clientPool:
+                description: ClientPool is the address block tunnel addresses come
+                  from.
+                type: string
+              conditions:
+                description: |-
+                  Conditions: Ready, PolicyValid, EndpointReady, WorkloadReady,
+                  AccessReady.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              devices:
+                description: Devices counts active devices against the device limit.
+                properties:
+                  current:
+                    description: Current is the number in use or ready.
+                    format: int32
+                    type: integer
+                  limit:
+                    description: Limit is the allowed or desired number. Zero means
+                      none applies.
+                    format: int32
+                    type: integer
+                required:
+                - current
+                type: object
+              endpoint:
+                description: Endpoint is what clients connect to.
+                properties:
+                  host:
+                    description: |-
+                      Host is the name or address profiles carry. Behind a forwarding
+                      firewall it differs from the platform address.
+                    type: string
+                  ports:
+                    description: Ports lists the listening ports per engine and transport.
+                    items:
+                      description: VPNEndpointPort is one listening port on the gateway's
+                        address.
+                      properties:
+                        engine:
+                          description: Engine served on this port.
+                          enum:
+                          - wireguard
+                          - openvpn
+                          type: string
+                        port:
+                          description: Port clients connect to.
+                          format: int32
+                          maximum: 65535
+                          minimum: 1
+                          type: integer
+                        transport:
+                          description: Transport is udp or tcp.
+                          enum:
+                          - udp
+                          - tcp
+                          type: string
+                      required:
+                      - engine
+                      - port
+                      - transport
+                      type: object
+                    maxItems: 4
+                    type: array
+                  serviceHost:
+                    description: |-
+                      ServiceHost is the platform EIp to forward to when the client-facing
+                      host or ports are overridden.
+                    type: string
+                  servicePorts:
+                    description: ServicePorts lists the forwarding destinations on
+                      ServiceHost.
+                    items:
+                      description: VPNEndpointPort is one listening port on the gateway's
+                        address.
+                      properties:
+                        engine:
+                          description: Engine served on this port.
+                          enum:
+                          - wireguard
+                          - openvpn
+                          type: string
+                        port:
+                          description: Port clients connect to.
+                          format: int32
+                          maximum: 65535
+                          minimum: 1
+                          type: integer
+                        transport:
+                          description: Transport is udp or tcp.
+                          enum:
+                          - udp
+                          - tcp
+                          type: string
+                      required:
+                      - engine
+                      - port
+                      - transport
+                      type: object
+                    maxItems: 4
+                    type: array
+                type: object
+              lastActivity:
+                description: |-
+                  LastActivity is when the gateway was last used, a device was issued
+                  for it, or it was woken; the platform sets it when it starts measuring.
+                  A Shared gateway sleeps when it lies further back than the
+                  installation's sleep period (vpn.sleepAfter). Use is recorded to the
+                  hour.
+                format: date-time
+                type: string
+              observedGeneration:
+                description: ObservedGeneration is the spec generation this status
+                  describes.
+                format: int64
+                type: integer
+              phase:
+                description: |-
+                  Phase is Pending, Programming, Ready, Degraded, Sleeping, Failed or
+                  Terminating.
+                enum:
+                - Pending
+                - Programming
+                - Ready
+                - Degraded
+                - Sleeping
+                - Failed
+                - Terminating
+                type: string
+              replicas:
+                description: Replicas counts ready gateway pods against desired ones.
+                properties:
+                  current:
+                    description: Current is the number in use or ready.
+                    format: int32
+                    type: integer
+                  limit:
+                    description: Limit is the allowed or desired number. Zero means
+                      none applies.
+                    format: int32
+                    type: integer
+                required:
+                - current
+                type: object
+              wireguardPublicKey:
+                description: WireGuardPublicKey is the gateway's WireGuard public
+                  key.
+                type: string
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - message: 'a gateway name must be a DNS label: attachments, grants and devices
+            refer to it'
+          rule: self.metadata.name.matches('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')
+    served: true
+    storage: true
+    subresources:
+      status: {}

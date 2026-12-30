@@ -1,0 +1,93 @@
+{{- $ssh := .Values.backend.vmSSH | default dict -}}
+{{- $manager := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.manager.serviceAccountName" .) -}}
+{{- $backend := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.backend.serviceAccountName" .) -}}
+{{- $projects := dict -}}
+{{- if $ssh.adoptionProjects -}}
+{{- if not (and (include "kube-dc.vmSSH.enabled" .) (include "kube-dc.vmSSH.enrollmentOrigin" $) $ssh.directorySecretName $ssh.launcherAudience (ne (include "kube-dc.vmSSH.organizationScope" .) "[]") .Values.manager.webhook.enabled) -}}
+{{- fail "VM SSH adoption requires verified directory, launcher admission, a non-empty backend.vmSSH.organizations and guest configuration" -}}
+{{- end -}}
+{{- range $p := $ssh.adoptionProjects -}}
+{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" ($p.organization | default ""))) (has $p.organization (list "master" "sso")) (not $p.organizationUID) (not $p.projectUID) (hasKey $projects $p.projectUID) -}}{{- fail "VM SSH adoption requires unique Project UIDs and their organization UIDs" -}}{{- end -}}
+{{- $_ := set $projects $p.projectUID (printf "%s/%s" $p.organization $p.organizationUID) -}}
+{{- end -}}
+{{- end -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
+  name: protect-vm-ssh-adoption-operation
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [security.kube-dc.com]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [vmsshadoptionoperations, vmsshadoptionoperations/status]
+  variables:
+    - name: projects
+      expression: {{ $projects | toJson | quote }}
+  validations:
+    - expression: |-
+        request.operation == 'DELETE' ||
+        (namespaceObject != null && object.spec.target.projectUID in variables.projects &&
+          variables.projects[object.spec.target.projectUID] == object.spec.organization + '/' + object.spec.target.organizationUID &&
+          dyn(namespaceObject.metadata).uid == object.spec.namespaceUID &&
+          has(namespaceObject.metadata.annotations) &&
+          ('kube-dc.com/created-for-project-uid' in namespaceObject.metadata.annotations
+            ? namespaceObject.metadata.annotations['kube-dc.com/created-for-project-uid'] == object.spec.target.projectUID
+            : 'security.kube-dc.com/vm-ssh-project-namespace' in namespaceObject.metadata.annotations &&
+              namespaceObject.metadata.annotations['security.kube-dc.com/vm-ssh-project-namespace'] ==
+                object.spec.target.projectUID + '/' + object.spec.namespaceUID) &&
+          object.metadata.name == object.spec.target.vmUID &&
+          size(object.metadata.ownerReferences) == 1 && object.metadata.ownerReferences.exists(o,
+            o.apiVersion == 'kubevirt.io/v1' && o.kind == 'VirtualMachine' && o.name == object.spec.vmName &&
+            o.uid == object.spec.target.vmUID && has(o.controller) && o.controller))
+      reason: Forbidden
+      message: An existing VM approval must belong to its authorized Project and VM.
+    - expression: |-
+        (request.operation == 'CREATE' && !has(request.subResource) && request.userInfo.username == {{ $backend | quote }} && !has(object.status)) ||
+        (request.operation == 'UPDATE' && request.subResource == 'status' &&
+          (request.userInfo.username == {{ $manager | quote }} ||
+           (request.userInfo.username == {{ $backend | quote }} &&
+            ((!has(oldObject.status) && has(object.status.installedAt) &&
+              dyn(object.status).all(key, key == 'installedAt')) ||
+             (has(oldObject.status) &&
+              ((!has(oldObject.status.installedAt) && has(object.status.installedAt) &&
+                {{ include "kube-dc.vmSSHUnchangedExcept" (list "dyn(oldObject.status)" "dyn(object.status)" (list "installedAt")) | nindent 16 }}) ||
+               (has(object.spec.automatic) && object.spec.automatic &&
+                has(oldObject.status.hostKeyAttestation) && !has(oldObject.status.installedAt) &&
+                !has(oldObject.status.installStartedAt) && has(object.status.installStartedAt) &&
+                {{ include "kube-dc.vmSSHUnchangedExcept" (list "dyn(oldObject.status)" "dyn(object.status)" (list "installStartedAt")) | nindent 16 }}) ||
+               (has(oldObject.status.phase) && oldObject.status.phase == 'awaitingNamedLogin' &&
+                has(object.status.namedLogin) &&
+                {{ include "kube-dc.vmSSHUnchangedExcept" (list "dyn(oldObject.status)" "dyn(object.status)" (list "namedLogin")) | nindent 16 }}))))))) ||
+        (request.operation == 'DELETE' && request.userInfo.username == {{ $manager | quote }} &&
+          (!has(oldObject.status) || (!has(oldObject.status.installedAt) && !has(oldObject.status.installStartedAt)))) ||
+        (request.operation == 'DELETE' && request.userInfo.username in {{ include "kube-dc.vmSSH.teardownIdentities" . }})
+      reason: Forbidden
+      message: Only the verified backend or manager may record its enrollment steps.
+    - expression: |-
+        request.operation != 'UPDATE' || request.subResource != 'status' ||
+        request.userInfo.username != {{ $backend | quote }} ||
+        !has(object.spec.automatic) || !object.spec.automatic || !has(object.status.installedAt) ||
+        (has(oldObject.status) && has(oldObject.status.hostKeyAttestation) && has(oldObject.status.installStartedAt))
+      reason: Forbidden
+      message: An automatic installation receipt requires the trusted host key and durable dispatch.
+    - expression: |-
+        request.operation != 'UPDATE' || !has(oldObject.status) || !has(oldObject.status.hostKeyAttestation) ||
+        (has(object.status) && has(object.status.hostKeyAttestation) && object.status.hostKeyAttestation == oldObject.status.hostKeyAttestation)
+      reason: Forbidden
+      message: The original trusted guest host key cannot be changed or removed.
+
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
+  name: protect-vm-ssh-adoption-operation
+spec:
+  policyName: protect-vm-ssh-adoption-operation
+  validationActions: [Deny]

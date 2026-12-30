@@ -1,0 +1,146 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+    helm.sh/resource-policy: keep
+  name: vmsshaccesskeyattachments.security.kube-dc.com
+spec:
+  group: security.kube-dc.com
+  names:
+    kind: VMSSHAccessKeyAttachment
+    listKind: VMSSHAccessKeyAttachmentList
+    plural: vmsshaccesskeyattachments
+    singular: vmsshaccesskeyattachment
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: VMSSHAccessKeyAttachment declares one device attachment for a
+          managed VM.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: VMSSHAccessKeyAttachmentSpec binds an approved device to
+              one VM for its owner.
+            properties:
+              keyRef:
+                description: VMSSHAccessKeyReference binds an Organization registration
+                  to one approval.
+                properties:
+                  delegationRevision:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  id:
+                    pattern: ^[0-9a-f]{64}-[0-9a-f]{32}$
+                    type: string
+                required:
+                - delegationRevision
+                - id
+                type: object
+              memberRef:
+                description: VMSSHAccessMemberReference binds a tenant subject to
+                  continuous membership.
+                properties:
+                  membershipGeneration:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  subject:
+                    maxLength: 255
+                    minLength: 1
+                    type: string
+                required:
+                - membershipGeneration
+                - subject
+                type: object
+              organization:
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                type: string
+              project:
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                type: string
+              projectUID:
+                maxLength: 128
+                minLength: 1
+                type: string
+              vmRef:
+                description: VMSSHAccessVMReference identifies one incarnation of
+                  a VM in this namespace.
+                properties:
+                  name:
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                    type: string
+                  uid:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                - uid
+                type: object
+            required:
+            - keyRef
+            - memberRef
+            - organization
+            - project
+            - projectUID
+            - vmRef
+            type: object
+            x-kubernetes-validations:
+            - message: the VM and Project references are immutable
+              rule: self.organization == oldSelf.organization && self.project == oldSelf.project
+                && self.projectUID == oldSelf.projectUID && self.vmRef == oldSelf.vmRef
+            - message: the attachment owner and key registration are immutable
+              rule: self.memberRef == oldSelf.memberRef && self.keyRef.id == oldSelf.keyRef.id
+          status:
+            description: |-
+              VMSSHAccessManifestStatus describes the last inspection of the desired state.
+              Authentication always checks live policy, including membership and key retirement.
+            properties:
+              observedGeneration:
+                format: int64
+                minimum: 0
+                type: integer
+              ready:
+                type: boolean
+              reason:
+                maxLength: 128
+                type: string
+            required:
+            - ready
+            type: object
+        required:
+        - spec
+        type: object
+    selectableFields:
+    - jsonPath: .spec.vmRef.uid
+    served: true
+    storage: true
+    subresources:
+      status: {}

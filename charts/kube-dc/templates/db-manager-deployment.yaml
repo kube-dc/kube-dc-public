@@ -4,6 +4,7 @@ wins; otherwise inherit what the platform already trusts, so a private-CA
 cluster that set MANAGER_TRUSTED_CA_CONFIGMAP gets db-manager fixed with no
 extra key to discover.
 */}}
+{{- $metricsTLS := and .Values.controllerMetricsTLS.enabled (or .Values.dbManager.metrics.enabled .Values.dbManager.metricsEnabled) }}
 {{- $dbTrustedCA := .Values.dbManager.trustedCA.configMapName | default .Values.platformTrustBundle.configMapName | default .Values.manager.trustedCA.configMapName }}
 {{- if .Values.dbManager.enabled }}
 apiVersion: apps/v1
@@ -147,16 +148,26 @@ spec:
           capabilities:
             drop:
             - ALL
-        {{- if $dbTrustedCA }}
+        {{- if or $dbTrustedCA $metricsTLS }}
         volumeMounts:
+        {{- if $metricsTLS }}
+        {{- include "kube-dc.controllerMetrics.mount" . | nindent 8 }}
+        {{- end }}
+        {{- if $dbTrustedCA }}
         - name: trusted-ca
           mountPath: {{ .Values.dbManager.trustedCA.mountPath | quote }}
           readOnly: true
         {{- end }}
-      {{- if $dbTrustedCA }}
+      {{- end }}
+      {{- if or $dbTrustedCA $metricsTLS }}
       volumes:
+        {{- if $metricsTLS }}
+        {{- include "kube-dc.controllerMetrics.volume" (printf "%s-metrics" (include "kube-dc.dbmanager.fullname" .) | trunc 63 | trimSuffix "-") | nindent 6 }}
+        {{- end }}
+      {{- if $dbTrustedCA }}
       - name: trusted-ca
         configMap:
           name: {{ $dbTrustedCA | quote }}
+      {{- end }}
       {{- end }}
 {{- end }}

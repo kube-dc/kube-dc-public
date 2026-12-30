@@ -1,0 +1,268 @@
+{{- if and (include "kube-dc.vmSSH.enabled" .) .Values.backend.vmSSH.launcherAudience }}
+{{- $manager := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kube-dc.manager.serviceAccountName" .) -}}
+{{- $virt := .Values.gpu.kubevirtControllerUsername -}}
+{{- $snapshot := .Values.backend.vmSSH.persistentSnapshotControllerUsername | default (include "kube-dc.snapshotControllerUsername" .) -}}
+{{- if not (regexMatch "^system:serviceaccount:[a-z0-9]([-a-z0-9]*[a-z0-9])?:[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" $snapshot) }}
+{{- fail "backend.vmSSH.persistentSnapshotControllerUsername requires an exact ServiceAccount identity" }}
+{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-root-claims
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [persistentvolumeclaims]
+  variables:
+    - name: claim
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: reserved
+      expression: "variables.claim.metadata.name.startsWith('kdc-vm-ssh-root-')"
+    - name: source
+      expression: "has(variables.claim.spec.dataSource) ? dyn(variables.claim.spec.dataSource) : dyn({})"
+    - name: reference
+      expression: "has(variables.claim.spec.dataSourceRef) ? dyn(variables.claim.spec.dataSourceRef) : dyn({})"
+    - name: previous
+      expression: "oldObject != null ? dyn(oldObject.spec) : dyn({})"
+    - name: next
+      expression: "object != null ? dyn(object.spec) : dyn({})"
+    - name: boundExpansion
+      expression: |-
+        request.operation == 'UPDATE' && has(oldObject.status) && has(oldObject.status.phase) &&
+        oldObject.status.phase == 'Bound' && has(variables.previous.volumeName) &&
+        variables.previous.volumeName != '' &&
+        object.metadata.ownerReferences == oldObject.metadata.ownerReferences &&
+        (has(object.metadata.labels) ? object.metadata.labels : {}) ==
+          (has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}) &&
+        (has(object.metadata.annotations) ? object.metadata.annotations : {}) ==
+          (has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}) &&
+        (has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==
+          (has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : []) &&
+        has(object.metadata.deletionTimestamp) == has(oldObject.metadata.deletionTimestamp) &&
+        !has(oldObject.metadata.deletionTimestamp) &&
+        ['accessModes', 'selector', 'volumeName', 'storageClassName', 'volumeMode',
+         'dataSource', 'dataSourceRef', 'volumeAttributesClassName'].all(field,
+          (field in variables.previous) == (field in variables.next) &&
+          (!(field in variables.previous) || variables.previous[field] == variables.next[field])) &&
+        (has(variables.previous.resources.limits) ? variables.previous.resources.limits : {}) ==
+          (has(variables.next.resources.limits) ? variables.next.resources.limits : {}) &&
+        size(variables.previous.resources.requests) == 1 && size(variables.next.resources.requests) == 1 &&
+        quantity(string(variables.next.resources.requests['storage'])).isGreaterThan(
+          quantity(string(variables.previous.resources.requests['storage'])))
+  validations:
+    - expression: |-
+        request.operation == 'DELETE' ||
+        ((!has(variables.source.name) || !variables.source.name.startsWith('kdc-vm-ssh-root-')) &&
+         (!has(variables.reference.name) || !variables.reference.name.startsWith('kdc-vm-ssh-root-')))
+      reason: Forbidden
+      message: Managed VM root claims cannot be used as volume sources.
+    - expression: |-
+        request.operation == 'DELETE' || variables.reserved ||
+        ((!has(variables.source.name) || !variables.source.name.startsWith('kdc-vm-ssh-source-')) &&
+         (!has(variables.reference.name) || !variables.reference.name.startsWith('kdc-vm-ssh-source-')))
+      reason: Forbidden
+      message: An approved managed VM snapshot is reserved for platform root restores.
+    - expression: |-
+        !variables.reserved || variables.boundExpansion ||
+        (request.operation == 'CREATE' && request.userInfo.username == {{ $manager | quote }} &&
+          has(object.metadata.ownerReferences) && size(object.metadata.ownerReferences) == 1 &&
+          object.metadata.ownerReferences.all(ref, has(ref.controller) && ref.controller &&
+            ref.kind == 'VirtualMachine' && ref.apiVersion == 'kubevirt.io/v1' && ref.uid != '' &&
+            object.metadata.name == 'kdc-vm-ssh-root-' + ref.uid) &&
+          (!has(object.spec.volumeName) || object.spec.volumeName == '') && !has(object.spec.selector) &&
+          has(object.spec.storageClassName) && object.spec.storageClassName != '' &&
+          has(variables.source.name) && variables.source.name.startsWith('kdc-vm-ssh-source-') &&
+          has(variables.source.apiGroup) && variables.source.apiGroup == 'snapshot.storage.k8s.io' &&
+          variables.source.kind == 'VolumeSnapshot' &&
+          (!has(object.spec.dataSourceRef) ||
+            (variables.reference.name == variables.source.name && variables.reference.kind == variables.source.kind &&
+             variables.reference.apiGroup == variables.source.apiGroup &&
+             (!has(variables.reference.namespace) || variables.reference.namespace == '')))) ||
+        (request.operation == 'UPDATE' && request.userInfo.username in [
+          'system:kube-controller-manager',
+          'system:serviceaccount:kube-system:persistent-volume-binder',
+          'system:serviceaccount:kube-system:pvc-protection-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector'
+        ] &&
+          object.metadata.ownerReferences == oldObject.metadata.ownerReferences &&
+          object.spec.dataSource == oldObject.spec.dataSource &&
+          object.spec.storageClassName == oldObject.spec.storageClassName &&
+          (has(object.spec.dataSourceRef) == has(oldObject.spec.dataSourceRef)) &&
+          (!has(object.spec.dataSourceRef) || object.spec.dataSourceRef == oldObject.spec.dataSourceRef)) ||
+        (request.operation == 'DELETE' && request.userInfo.username in [
+          'system:kube-controller-manager',
+          'system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector'
+        ]) ||
+        {{- /* A tenant snapshot of the root (protect-vm-ssh-root-snapshots):
+        the snapshot controller adds and later removes its source-protection
+        finalizer, and changes nothing else. */}}
+        (request.operation == 'UPDATE' && request.userInfo.username == {{ $snapshot | quote }} &&
+          object.spec == oldObject.spec &&
+          object.metadata.ownerReferences == oldObject.metadata.ownerReferences &&
+          (has(object.metadata.labels) ? object.metadata.labels : {}) ==
+            (has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}) &&
+          (has(object.metadata.annotations) ? object.metadata.annotations : {}) ==
+            (has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}) &&
+          has(object.metadata.deletionTimestamp) == has(oldObject.metadata.deletionTimestamp) &&
+          (has(object.metadata.finalizers) ? object.metadata.finalizers : []).filter(f,
+            f != 'snapshot.storage.kubernetes.io/pvc-as-source-protection') ==
+          (has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : []).filter(f,
+            f != 'snapshot.storage.kubernetes.io/pvc-as-source-protection'))
+      reason: Forbidden
+      message: Managed VM root claims are owned by their platform-provisioned VM.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-root-claims
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-root-claims
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-root-snapshots
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [snapshot.storage.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [volumesnapshots]
+  variables:
+    - name: snapshot
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+  {{- /* Tenants may snapshot a managed VM's root claim (owner decision
+  2026-12-11). Accepted trade-off: anyone with snapshot rights in the Project
+  can restore the disk to a new claim and read it, beside the per-VM SSH
+  grants. A restore never replaces the protected root, and the guest
+  credential on a copied disk does not enroll (V05). The platform's
+  kdc-vm-ssh-source-* mirrors stay reserved. */}}
+  validations:
+    - expression: |-
+        !variables.snapshot.metadata.name.startsWith('kdc-vm-ssh-source-') ||
+        (request.operation == 'CREATE' &&
+          (request.userInfo.username == {{ $manager | quote }} ||
+           (has(request.userInfo.groups) && 'system:masters' in request.userInfo.groups)) &&
+          has(object.spec.source.volumeSnapshotContentName) &&
+          !has(object.spec.source.persistentVolumeClaimName)) ||
+        (request.operation == 'UPDATE' && request.userInfo.username == {{ $snapshot | quote }} &&
+          object.spec == oldObject.spec) ||
+        (request.operation == 'DELETE' && request.userInfo.username in [
+          'system:kube-controller-manager',
+          'system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector'
+        ]){{ if ne (include "kube-dc.vmSSH.catalogMode" .) "off" }} ||
+        {{- /* The catalog reconciler deletes mirrors of collected entries; only
+        its code keeps static-root mirrors (contract §15 RP05d). Changing the
+        mode changes this policy's digest: old pods refuse persistent creates
+        until the roll completes. */}}
+        (request.operation == 'DELETE' && request.userInfo.username == {{ $manager | quote }}){{ end }}
+      reason: Forbidden
+      message: An approved VM root snapshot has an immutable, platform-owned restore source.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-root-snapshots
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-root-snapshots
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-root-mounts
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  variables:
+    - name: roots
+      expression: |-
+        has(object.spec.volumes) ? object.spec.volumes.filter(vol, has(vol.persistentVolumeClaim) &&
+          vol.persistentVolumeClaim.claimName.startsWith('kdc-vm-ssh-root-')) : []
+  validations:
+    - expression: |-
+        !has(object.spec.volumes) || object.spec.volumes.all(vol,
+          !has(vol.ephemeral) || !(object.metadata.name + '-' + vol.name).startsWith('kdc-vm-ssh-root-'))
+      reason: Forbidden
+      message: A generic ephemeral volume cannot reserve the managed VM root name.
+    - expression: |-
+        size(variables.roots) == 0 ||
+        (size(variables.roots) == 1 && has(object.spec.serviceAccountName) &&
+          object.spec.serviceAccountName.startsWith('kdc-vm-ssh-') &&
+          variables.roots.all(vol, vol.persistentVolumeClaim.claimName ==
+            'kdc-vm-ssh-root-' + object.spec.serviceAccountName.substring(size('kdc-vm-ssh-'))) &&
+          (!has(request.subResource) || request.subResource == '') &&
+          (request.userInfo.username == {{ $virt | quote }} ||
+           (request.operation == 'UPDATE' && object.spec == oldObject.spec &&
+            object.metadata.ownerReferences == oldObject.metadata.ownerReferences)))
+      reason: Forbidden
+      message: Only the owning managed VM launcher can mount its restored root claim.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-root-mounts
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-root-mounts
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-vm-ssh-root-clones
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [cdi.kubevirt.io]
+        apiVersions: [v1beta1]
+        operations: [CREATE, UPDATE]
+        resources: [datavolumes, datasources]
+  variables:
+    - name: source
+      expression: "has(object.spec.source) ? dyn(object.spec.source) : dyn({})"
+  validations:
+    - expression: |-
+        (!has(variables.source.pvc) || !variables.source.pvc.name.startsWith('kdc-vm-ssh-root-')) &&
+        (!has(variables.source.snapshot) || !variables.source.snapshot.name.startsWith('kdc-vm-ssh-source-'))
+      reason: Forbidden
+      message: CDI clone sources cannot refer to a reserved managed VM root or snapshot.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-vm-ssh-root-clones
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: protect-vm-ssh-root-clones
+  validationActions: [Deny]
+{{- end }}
