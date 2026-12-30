@@ -15,6 +15,10 @@ Identity and workload authorization are separate:
 - Individual users and group membership are managed in the Kube-DC console.
   There is no Kube-DC `User` CRD.
 
+For a new Organization Group, choose a name other than `org-admin`, `user`,
+`admin`, `grafana-admins` or `kube-dc-admin`. These names are reserved.
+A group can still grant the Project roles `admin` and `user`.
+
 ## Standard Project roles
 
 Use these exact names:
