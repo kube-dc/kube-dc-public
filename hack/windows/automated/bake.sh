@@ -379,7 +379,11 @@ read_guest_log() {
     [ -n "$H" ] || exit 0
     $V qemu-agent-command "$D" "{\"execute\":\"guest-file-read\",\"arguments\":{\"handle\":$H,\"count\":1000000}}" 2>/dev/null \
       | sed -n "s/.*\"buf-b64\":\"\([^\"]*\)\".*/\1/p" | base64 -d
-    $V qemu-agent-command "$D" "{\"execute\":\"guest-file-close\",\"arguments\":{\"handle\":$H}}" >/dev/null 2>&1' \
+    # While this handle is open, bootstrap.ps1 cannot write its log.
+    for i in 1 2 3 4 5; do
+      $V qemu-agent-command "$D" "{\"execute\":\"guest-file-close\",\"arguments\":{\"handle\":$H}}" >/dev/null 2>&1 && break
+      sleep 2
+    done' \
     _ "${NS}_${VM}" 2>/dev/null | tr -d '\000\r' || true
 }
 deadline=$(( $(date +%s) + BAKE_TIMEOUT_MIN * 60 ))

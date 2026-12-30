@@ -546,15 +546,61 @@ kill -0 "$RDP_PF" 2>/dev/null || fail "could not open the RDP tunnel inside pinn
 printf '/v:127.0.0.1:%s\n/u:%s\n/d:%s\n/p:%s\n/sec:nla\n/cert:deny,fingerprint:sha256:%s\n' \
   "$RDP_PORT" "$GATE_USER" "$VM" "$GATE_PASSWORD" "$RDP_FINGERPRINT" > "$GATE_KEYDIR/rdp-args"
 unset GATE_PASSWORD
+# Tells a guest that stopped answering from a stuck tunnel. Runs in a subshell, so
+# the tunnel that the gate holds in PF stays as it is.
+new_connection() {
+  local rc=0
+  probe_port "$1" || rc=$?
+  case "$rc" in 0) echo "is answered" ;; 1) echo "gets no answer" ;; *) echo "could not be opened" ;; esac
+}
+# What Windows does while SSH is silent. The guest agent needs no network.
+guest_state() {
+  local pod run pid="" out=""
+  pod=$(kubectl -n "$NS" get pod -l "vm.kubevirt.io/name=$VM" --field-selector status.phase=Running -o jsonpath='{.items[0].metadata.name}') || return 1
+  agent() { timeout 20 kubectl -n "$NS" exec "$pod" -c compute -- virsh -q qemu-agent-command "${NS}_$VM" "$1" </dev/null; }
+  run=$(python3 - <<'PY'
+import json
+script = r"""Get-Date; (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+Get-Service sshd, TermService | ft Name, Status -auto
+Get-NetTCPConnection -LocalPort 22 -ErrorAction SilentlyContinue | ft LocalAddress, RemoteAddress, RemotePort, State -auto
+Get-Process | sort CPU -desc | select -First 10 | ft Id, CPU, StartTime, Name -auto
+Get-WinEvent -LogName OpenSSH/Operational -MaxEvents 10 | % { "$($_.TimeCreated) $($_.Message)" }
+Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=(Get-Date).AddMinutes(-5)} | % { "$($_.TimeCreated) $($_.Id) $($_.ProviderName)" }"""
+print(json.dumps({"execute": "guest-exec", "arguments": {"path": "powershell.exe",
+      "arg": ["-NoProfile", "-NonInteractive", "-Command", script], "capture-output": True}}))
+PY
+)
+  # The agent serves one request at a time, so a healthy guest can refuse one too.
+  for _ in 1 2 3 4 5; do
+    pid=$(agent "$run" | python3 -c 'import json, sys; print(json.load(sys.stdin)["return"]["pid"])' 2>/dev/null) && break
+    pid=""
+    sleep 3
+  done
+  [ -n "$pid" ] || { echo "the guest agent does not answer either"; return 1; }
+  for _ in $(seq 1 20); do
+    sleep 3
+    out=$(agent "{\"execute\":\"guest-exec-status\",\"arguments\":{\"pid\":$pid}}") || continue
+    case "$out" in *'"exited":true'*) break ;; esac
+  done
+  case "$out" in *'"exited":true'*) ;; *) echo "the guest agent did not report the guest's state"; return 1 ;; esac
+  echo "--- inside Windows"
+  python3 -c 'import base64, json, sys; print(base64.b64decode(json.loads(sys.argv[1])["return"].get("out-data", "")).decode(errors="replace"))' "$out"
+}
 login_rdp() {
   local deadline sessions
   # One slow answer over the API relay says nothing about the image.
-  local try
+  local try asked
   for try in 1 2 3 4; do
     sessions=$(active_rdp_sessions) && break
-    [ "$try" -lt 4 ] || fail "could not query the initial Windows sessions"
-    note "  the session query got no answer, trying again"
-    sleep 15
+    asked=$SECONDS
+    note "  the session query got no answer; a new connection to port 22 $(new_connection 22)"
+    if [ "$try" = 4 ]; then
+      guest_state >&2 || true
+      fail "could not query the initial Windows sessions"
+    fi
+    # The probe is part of the 15 seconds: it must not give the guest more time.
+    asked=$((SECONDS - asked))
+    [ "$asked" -ge 15 ] || sleep $((15 - asked))
   done
   [ -z "$sessions" ] || fail "the fixture user already has an active RDP session"
   XDG_CONFIG_HOME="$GATE_KEYDIR/config" setsid xvfb-run -a xfreerdp3 "/args-from:file:$GATE_KEYDIR/rdp-args" \

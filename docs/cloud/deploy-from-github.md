@@ -151,7 +151,7 @@ spec:
 Connect an AI app to the Project's [hosted MCP server](mcp-for-administrators.md)
 and ask it to deploy the repository. It calls `deploy_app` with `buildFrom`,
 which creates the same Application. It can also create a registry
-(`create_managed_service`) and give you a `docker login` command for one
+(`create_managed_service`) and give you a local `kube-dc registry login` command
 (`registry_login`). On **Applications → Connect GitHub**, the console builds
 a prompt from your choices for you to paste. With **Builds → On push, by
 the platform** selected, its **Set it up by hand** steps show an Application

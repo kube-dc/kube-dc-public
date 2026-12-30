@@ -100,6 +100,7 @@ It follows the same patterns as AWS CLI, GCloud, and other cloud provider CLIs:
 	rootCmd.AddCommand(bootstrapCmd())
 	rootCmd.AddCommand(secretsCmd())
 	rootCmd.AddCommand(sshCmd())
+	rootCmd.AddCommand(registryCmd())
 	rootCmd.AddCommand(rdpCmd())
 	rootCmd.AddCommand(vpnCmd())
 	rootCmd.AddCommand(tunnelCmd())

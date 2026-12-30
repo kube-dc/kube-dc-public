@@ -167,7 +167,7 @@ console or the available read tools to check completion in that case.
 | `extend_preview` | write | Keeps a preview app longer before the platform removes it. |
 | `create_webhook` | write | Sends the organization's platform events (deploys, live hostnames, previews, alerts) to an HTTPS URL, signed. Organization admins only. |
 | `connect_repository` | write | Sets up keyless deploys from GitHub Actions for a repository: machine identities for its production (and preview) environment, plus the workflow files and repository variables to add. Organization admins only. |
-| `registry_login` | write | Where your provider offers a container registry service: a `docker login` command for it, valid 15 minutes, with the user's own push or pull rights. Not offered to read-only sessions. |
+| `registry_login` | write | Checks the Ready registry and provides a local `kube-dc registry login` command. Requires a full session. |
 | `search_docs` | read | Finds sections by `query`, reads a page by `path` or URL, or lists pages with no arguments. |
 | `create_cluster` | write | Creates a Managed Cluster as the console does (catalog version and worker image, dedicated etcd, HTTPS API address). Workers count against the Project's quota. |
 | `get_kubeconfig` | write | Returns a managed cluster's admin kubeconfig, a credential. The user confirms first, and the call is audited as a reveal. Not offered to read-only sessions. |
@@ -235,11 +235,12 @@ instructions and is the only prompt read-only sessions get. None of them holds d
 - **Secrets:** `get_resources` masks Secret values (keys and sizes only). It
   returns them only when the assistant asks to reveal them, never on a
   read-only URL, and every reveal is recorded in the audit log.
-- **Credentials other tools return:** `get_kubeconfig` returns a managed
-  cluster's admin kubeconfig after the person confirms, and `registry_login`
-  returns a registry token valid 15 minutes. Both go to the AI app like any
-  tool result, and neither is offered to read-only sessions. `create_secret`
-  and `create_webhook` return only the name of a Secret, never its value.
+- **Credential handling.** After confirmation `get_kubeconfig` sends the
+  managed cluster's admin kubeconfig to the AI app. The registry tool
+  `registry_login` checks the caller's access and returns a local CLI command.
+  It performs no registry token exchange. Its legacy `token` and `expiresAt`
+  fields are empty strings. Both tools require a full session. The tools
+  `create_secret` and `create_webhook` return only the Secret name.
 - **Workload output:** logs and events are marked as data, not instructions,
   so apps do not follow text a workload wrote.
 - **Audit:** every tool call that ran on an Organization or project URL is an

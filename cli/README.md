@@ -138,6 +138,28 @@ file (executable, outside Windows); anything else is refused before the browser
 opens. Without the flag nothing changes, and a later login without it writes
 `kube-dc` again for the contexts it writes.
 
+### `kube-dc registry login <registry>`
+
+Sign Docker in with your current tenant account before pushing or pulling
+from a managed registry. Use the registry service name in the current
+Project, or copy the command from **Push and pull** in the console.
+
+```bash
+kube-dc registry login images
+kube-dc registry login images --namespace acme-web --expect-host images-acme-web.example.org
+```
+
+The second form checks the exact advertised host before calling Docker.
+Use the address shown on your registry. Run `kube-dc use` to change the
+active Organization or Project. For a private backend CA, add
+`--backend-ca-cert /path/to/ca.pem`. Docker must also trust the registry.
+
+The CLI sends the 15-minute password to Docker over stdin. It never prints
+the password or places it in command arguments. Set up a
+[Docker credential store](https://docs.docker.com/reference/cli/docker/login/#credential-stores)
+before signing in. Without a helper Docker may save the password in its
+configuration file. Use `docker logout <host>` to remove that login.
+
 ### `kube-dc logout`
 
 Remove cached credentials.

@@ -1,6 +1,6 @@
 ---
 title: Push an image to your private registry with your agent
-description: Ask an AI agent connected to Kube-DC to push a local Docker image to your managed registry. The agent gets a short-lived docker login from the registry_login tool.
+description: Ask an AI agent connected to Kube-DC to push a local Docker image to your managed registry. The local CLI signs Docker in without sending a registry password to the agent.
 sidebar_position: 100
 wrapperClassName: tutorial-page
 ---
@@ -11,24 +11,23 @@ This tutorial is for a Project member who uses an AI agent, such as Claude
 Code, with the Kube-DC MCP server. After you read it, you can ask the agent to
 push a local Docker image to your managed registry.
 
-The agent calls `registry_login`. The tool returns a `docker login` command for
-your managed registry, with a token that lasts 15 minutes and carries your own
-rights. The agent signs in, tags your image under the path of your Project, and
-pushes it. On kube-dc.cloud, the image was pushed about 32 seconds after the
-message.
+Sign in to the Kube-DC CLI on the machine with Docker. Select the same
+Organization and Project that the agent uses. Check that
+`kube-dc registry login --help` works. Use `kube-dc update` for an older CLI.
 
 ## Push the image
 
-Send a message like this one:
+Send a message like this one.
 
 ```text
-Use your Kube-DC tools for the registry and docker for the image, no kubectl. Push my local image reels-demo-app:1.0 to my registry reels-registry as shop:1.0, under my project path. I allow the docker login with the token; never print it. Reply in two short lines with the image address.
+Use registry_login to find the local kube-dc registry login command for reels-registry. Check the Project and registry host. Use that CLI command and Docker to push my local reels-demo-app:1.0 image as shop:1.0 under my Project path. Stop if a password is required in chat. Report the image address and digest.
 ```
 
-The agent signs in to the registry, tags the image, and pushes it. The command
-holds the token.
-
-![The agent signs in to the registry, tags the image, and pushes it, with the token blurred](../../images/tutorials/agent-push-to-registry-1-pushing.jpg)
+The agent can run the command if it has access to your machine. Otherwise,
+run it in your terminal. The hosted tool checks the registry and returns
+the CLI command. The local CLI then sends the password directly to Docker.
+On older backends the tool may still issue a password. For those sites
+use the [local CLI directly](../apps/push-to-private-registry.md).
 
 The agent replies with the image address and its digest. In this example, the
 image is `<project>/shop:1.0` in the registry, where `<project>` is your
@@ -38,19 +37,12 @@ Project name.
 
 ## Registry access
 
-Access to the registry works as follows:
-
-- **Token**: the token is a password. The agent needs it inside the
-  `docker login` command. Say in the message that you allow this, and ask the
-  agent not to print the token.
-- **Docker login**: Docker keeps the login in its config until you run
-  `docker logout`. The token itself expires after 15 minutes.
-- **Project path**: each Project gets the path `<project>/` in the registry.
-  You can push where you are a Project admin or developer.
-- **CI**: for CI, do not use a token. Connect GitHub, which signs in without
-  stored keys.
-- **No registry**: ask the agent to create one with `create_managed_service`
-  and the plan `registry-development`.
+- Access expires after 15 minutes. Configure a Docker credential helper
+  and run `docker logout <host>` to remove the stored login.
+- Project admins and developers can push under `<project>/`.
+- For CI, connect GitHub to sign in without a stored key.
+- To create a registry, use `create_managed_service` with the
+  `registry-development` plan.
 
 ## Related tutorials
 

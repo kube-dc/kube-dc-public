@@ -1,6 +1,6 @@
 ---
 title: Push images to your private registry
-description: Sign in to a managed container registry with a short-lived token from the console, push an image under the path of your Project, and pull it back.
+description: Sign in to a managed container registry with the Kube-DC CLI, push an image under the path of your Project, and pull it back.
 sidebar_position: 101
 wrapperClassName: tutorial-page
 ---
@@ -11,11 +11,8 @@ This tutorial is for a Project member who builds container images. After you
 read it, you can push an image to a managed container registry in Kube-DC and
 pull it back.
 
-You open the page of the registry and click **docker login**. Then you run the
-command that it gives you, and you tag and push the image under the path of
-your Project. The token lasts 15 minutes and carries your own rights. On
-kube-dc.cloud, an image with 8 layers pushed in about 12 seconds and pulled
-back. A push outside the path of the Project was denied.
+Sign Docker in with the Kube-DC CLI, then tag and push the image under your
+Project path. Your sign-in gives Docker your own rights for 15 minutes.
 
 ## Create a registry
 
@@ -26,32 +23,25 @@ back. A push outside the path of the Project was denied.
 An AI agent can also create the registry with the `create_managed_service`
 tool and the same plan.
 
-The registry gets its own HTTPS address,
-`<name>-<organization>-<project>.<domain>`:
-
-- `<name>`: the name of the registry.
-- `<organization>` and `<project>`: the names of your Organization and Project.
-- `<domain>`: the domain of your Kube-DC installation, for example `kube-dc.cloud`.
+Wait for the registry to report Ready. Copy its HTTPS hostname from
+**Overview**. Addresses vary by registry version and Project.
 
 ## Sign in to the registry
 
-On the page of the registry, open **Push and pull** and select
-**docker login**. The console shows a command like this one:
+Sign in with `kube-dc login` and select the Project with `kube-dc use`.
+Configure a [Docker credential store](https://docs.docker.com/reference/cli/docker/login/#credential-stores).
+Without one Docker may save a password in its configuration file.
+
+Copy the CLI command from **Push and pull**. For a registry named
+`reels-registry` in your current Project you can also run
 
 ```bash
-echo '<token>' | docker login <registry-address> --username kube-dc --password-stdin
+kube-dc registry login reels-registry
 ```
 
-- `<token>`: the token that the console gives you. It lasts 15 minutes.
-- `<registry-address>`: the address of the registry.
-
-![The Push and pull card shows a docker login command with a 15-minute token, blurred](../../images/tutorials/push-to-private-registry-1-docker-login.jpg)
-
-The token is a password. Paste it, but do not save it. You can pass it to the
-terminal in a variable, so that it does not show on the screen. Docker reports
-`Login Succeeded`.
-
-![The terminal shows Login Succeeded](../../images/tutorials/push-to-private-registry-2-login.jpg)
+The CLI reports the registry host. Set `REG` to that value without
+`https://`. If your CLI lacks this command, run `kube-dc update`.
+When you finish, run `docker logout "$REG"` to remove the stored login.
 
 ## Tag and push the image
 

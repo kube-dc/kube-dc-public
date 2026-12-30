@@ -110,13 +110,25 @@ Registry tokens live 15 minutes: sign in right before pushing. A token for
 the Kubernetes API is refused by the registry, and a registry token is
 refused by Kubernetes.
 
-**From your machine.** Open the registry in the console and use **docker
-login** in its *Push and pull* card (or the AI tool `registry_login`). It
-shows a command valid for 15 minutes:
+**From your machine.** Sign in to the Kube-DC CLI with your tenant account
+and select the Project. With a registry named `images`, run
 
 ```bash
-echo '<token>' | docker login "$KUBE_DC_REGISTRY" --username kube-dc --password-stdin
+kube-dc registry login images
 ```
+
+The console's **Push and pull** card and the AI tool `registry_login`
+provide a command with `--namespace` and `--expect-host` to check the
+selected registry. Run it on the machine that runs Docker. The CLI
+passes the temporary password to Docker over stdin. An AI app does
+not need to see a token. If the command is missing, run `kube-dc update`
+and check `kube-dc registry login --help`.
+
+Configure a [Docker credential store](https://docs.docker.com/reference/cli/docker/login/#credential-stores)
+before signing in. Without a helper Docker may keep the password in its
+configuration file. Run `docker logout "$KUBE_DC_REGISTRY"` to remove it.
+For older clients the console can reveal a manual login command. It
+contains a password. Keep it out of chat, recordings and shell history.
 
 **Builds on push.** Name the registry in the app's
 [Application](applications.md) (`image.registry.managedService`, with
@@ -125,12 +137,37 @@ push Secret is needed; see [Deploy from GitHub](deploy-from-github.md).
 
 ## Pull
 
-Kube-DC writes the Secret `kdc-registry-<name>` in every listed project,
-refreshes it every 5 minutes and adds it to the project's `default`
-ServiceAccount. Pods that use the default ServiceAccount and set no
-`imagePullSecrets` of their own pull without any change. A pod that sets its
-own `imagePullSecrets` replaces the ServiceAccount's, so add
-`kdc-registry-<name>` to that list.
+Kube-DC refreshes a pull Secret every five minutes and adds it to the
+`default` ServiceAccount in each project. Pods using that account without
+their own `imagePullSecrets` need no changes. For an explicit list, use
+the name for the project where the Pod runs.
+
+| Pod location | Pull Secret for registry `images` in namespace `acme-dev` |
+| --- | --- |
+| Registry's own project | `kdc-registry-images` |
+| Another listed project | `kdc-registry.acme-dev.images` |
+
+For shared registries the pattern is
+`kdc-registry.<registry-namespace>.<registry-name>`. The middle part is
+the Kubernetes namespace of the registry's project. Two projects can
+share registries of the same name with a third project.
+
+**Existing workloads.** Wait for the new Secret in each listed project
+before updating explicit references. The manager continues refreshing
+an existing short name for the same shared registry while the project
+remains listed. If a local registry needs that name, the manager reports
+the conflict and leaves the shared registry in control of it. Migrate
+the old references first. New builds use the new name. Rebuild any
+Applications still using the alias. This creates a release and runs
+its release command, even when the image was cached. A command that
+was already running or failed before deployment keeps its original
+attempt. Wait for a running command. After a failure, check its effects
+before increasing `spec.release.attempt` to retry. Check rollback
+revisions, preview workflows and pinned releases before an operator
+retires the alias. The next
+refresh creates the local Secret. If the source disappears or revokes
+access, the manager retires the alias before reusing the name. Check that the source annotation
+`services.kube-dc.com/registry-source` points to the intended registry.
 
 ## Operations
 

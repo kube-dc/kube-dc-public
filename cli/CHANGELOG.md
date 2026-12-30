@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Sign Docker in with `kube-dc registry login <registry>` in a tenant Project.
+  The command sends the short-lived password to Docker over stdin. Use
+  `--namespace` and `--expect-host` to target the registry shown by the console.
+
 ## v0.9.41-rc1
 
 Use this CLI with the numbered `v0.9.41-rc1` Fleet starter.

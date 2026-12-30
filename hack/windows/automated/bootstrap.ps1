@@ -12,7 +12,28 @@
 #        cloudbase-init's Unattend.xml so CLONES run cloudbase-init at OOBE).
 $ErrorActionPreference = 'Stop'
 $log = 'C:\bootstrap.log'
-function Log($m) { "$(Get-Date -Format o)  $m" | Tee-Object -FilePath $log -Append }
+# bake.sh reads this file through the guest agent, and nobody can write while the agent
+# has it open. Wait for that. A line that cannot be written must never end a build:
+# that stopped the Server 2025 bake of 2026-12-30 after its second round of updates.
+# verify-seal.sh expects UTF-16.
+function Write-BakeLog($line) {
+  for ($i = 0; $i -lt 600; $i++) {
+    try {
+      $file = [IO.File]::Open($log, 'Append', 'Write', 'ReadWrite')
+      try {
+        $w = New-Object IO.StreamWriter($file, [Text.Encoding]::Unicode)
+        $w.WriteLine($line)
+        $w.Flush()
+      } finally { $file.Dispose() }
+      return
+    } catch { Start-Sleep -Milliseconds 50 }
+  }
+}
+function Log($m) {
+  $line = "$(Get-Date -Format o)  $m"
+  Write-BakeLog $line
+  $line
+}
 function Die($m) {
   Log "FATAL: $m"
   Set-Content -Path 'C:\BUILD_FAILED' -Value $m -Force
@@ -187,7 +208,7 @@ try {
   $sshOff = Find-OnDrives 'install-openssh-offline.ps1'
   if (-not $sshZip -or -not $sshOff) { Die 'OpenSSH-Win64.zip or its installer is not on the assets media' }
   Log "installing OpenSSH from $sshZip"
-  & powershell -ExecutionPolicy Bypass -NoProfile -File $sshOff -ZipPath $sshZip 2>&1 | Tee-Object -FilePath $log -Append
+  & powershell -ExecutionPolicy Bypass -NoProfile -File $sshOff -ZipPath $sshZip 2>&1 | ForEach-Object { Write-BakeLog "$_"; $_ }
   if ($LASTEXITCODE -ne 0) { Die "OpenSSH install exit $LASTEXITCODE" }
   if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) { Die 'sshd service absent after install' }
   Set-Service -Name sshd -StartupType Automatic
@@ -401,7 +422,7 @@ check_latest_version=false
     $code = 3010
     if ($pass -gt 0) {
       Log "Windows updates, pass $pass"
-      & powershell -ExecutionPolicy Bypass -NoProfile -File $upd 2>&1 | Tee-Object -FilePath $log -Append
+      & powershell -ExecutionPolicy Bypass -NoProfile -File $upd 2>&1 | ForEach-Object { Write-BakeLog "$_"; $_ }
       $code = $LASTEXITCODE
     }
     if ($code -eq 3010) {
@@ -639,7 +660,7 @@ Remove-Item -LiteralPath $PSCommandPath -Force
   $setupComplete = "$cbDir\bin\SetSetupComplete.cmd"
   if (-not (Test-Path $setupComplete)) { Die "SetSetupComplete.cmd missing at $setupComplete -- cannot guarantee cloudbase-init runs after OOBE" }
   Log 'running SetSetupComplete.cmd so cloudbase-init runs AFTER Windows Setup, not alongside it'
-  & cmd.exe /c "`"$setupComplete`"" 2>&1 | Tee-Object -FilePath $log -Append
+  & cmd.exe /c "`"$setupComplete`"" 2>&1 | ForEach-Object { Write-BakeLog "$_"; $_ }
   if ($LASTEXITCODE -ne 0) { Die "SetSetupComplete.cmd exit $LASTEXITCODE" }
   # Verify it actually took: the helper leaves the service demand-start and drops a
   # SetupComplete.cmd under Setup\Scripts. Assert both rather than trusting exit 0.

@@ -429,8 +429,9 @@ the project's platform push identity, `kube-dc-registry-push-<project>` in
 the organization realm (audience `kube-dc-registry`, claim
 `kdc_registry: push:<project>`, 65 minutes so it outlives the build
 deadline). The app then pulls with the registry's pull Secret
-`kdc-registry-<registry>`, which the manager keeps fresh in every listed
-project and adds to the app's Deployment. For any other registry the
+in its Deployment. The manager refreshes `kdc-registry-<registry>` in
+the registry's own project and `kdc-registry.<source-namespace>.<registry>`
+in other listed projects. For any other registry the
 Application names a push Secret (`spec.image.pushSecretRef`, a
 `kubernetes.io/dockerconfigjson` Secret in the project); GHCR refuses pushes
 with a GitHub App token, so use a classic personal access token with
@@ -440,10 +441,16 @@ with a GitHub App token, so use a classic personal access token with
 Keycloak group attribute `kdc_registry`: `push:<project>` for project
 `admin`/`developer` groups, `pull:<project>` for other roles, and, kept by the
 Organization controller as projects come and go, `push:<project>` for every
-project on the reserved `org-admin` group (the `user` group gets none). The
-console's **docker login** button (Deploy from GitHub and a registry's
-Overview) and the hosted MCP tool `registry_login` give a person a 15-minute
-token with those rights: the backend exchanges their sign-in through the
+project on the reserved `org-admin` group (the `user` group gets none).
+
+Release a stable CLI with `kube-dc registry login` before updating the
+console and hosted MCP. Their commands name the registry, namespace and
+expected host. The MCP tool `registry_login` checks readiness under the
+caller's RBAC and never issues a password. Its legacy `token` and `expiresAt`
+fields are empty strings.
+
+The local CLI and the console's explicit manual fallback request a 15-minute
+registry token. The backend exchanges the person's sign-in through the
 realm's confidential `kube-dc-mcp` client (`audience=kube-dc-registry`,
 `scope=kube-dc-registry`) and refuses any answer that Kubernetes would
 accept. This needs the hosted MCP endpoint (`backend.mcp.enabled`): the
