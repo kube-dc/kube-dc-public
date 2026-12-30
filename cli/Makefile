@@ -55,7 +55,9 @@ test-all: test test-ssh-e2e test-openbao-policy
 
 # Build for all platforms locally (requires goreleaser)
 release-snapshot:
+	goreleaser check
 	goreleaser release --snapshot --clean
+	KUBE_DC_VERIFY_SNAPSHOT=1 go test -count=1 -run '^TestGoReleaser' ./internal/selfupdate
 
 # Build for specific platform
 build-linux-amd64:

@@ -332,15 +332,19 @@ The CLI source is maintained in the product repository and deliberately mirrored
 to `kube-dc/kube-dc-public`. There is no automatic source-sync workflow. The CLI,
 its version-matched starter, and the cloud-shell image are one release sequence:
 
-1. Update and test `cli/` in the product repository.
-2. Bump the coordinated CLI and cloud-shell inputs in
-   `cicd/release/release-set.yaml`.
+1. Update and test `cli/` in the product repository. From `cli/`, run
+   `make release-snapshot` with GoReleaser v2.20.7. This replaces the local
+   `dist/` directory, builds the six binaries and checks the updater's file
+   names and SHA-256 checksums. The snapshot uses a development version
+   and does not publish a release.
+2. Select the CLI and bundle versions together in
+   `cicd/release/starter-release-set.yaml`. Review the coordinated
+   CLI and cloud-shell inputs in `cicd/release/release-set.yaml`.
 3. Mirror the release script's allowlisted public surface, commit both
    repositories, and make sure both clean `main` branches match their origins.
 4. Run `cicd/release/release --cli` from the product repository and review the
-   dry-run preflight. After release approval, run the corresponding command with
-   `--publish`; it publishes the version-matched starter and pushes the public
-   CLI tag.
+   dry-run preflight. After release approval, add `--publish` to publish the
+   version-matched starter candidate and push the public CLI tag.
 5. Wait for GoReleaser to publish the binaries, then rebuild and pin the
    cloud-shell image against that immutable CLI release.
 
@@ -357,7 +361,8 @@ Binaries are published to: https://github.com/kube-dc/kube-dc-public/releases
 | Linux (arm64) | `kube-dc_linux_arm64` |
 | macOS (Intel) | `kube-dc_darwin_amd64` |
 | macOS (Apple Silicon) | `kube-dc_darwin_arm64` |
-| Windows | `kube-dc_windows_amd64.exe` |
+| Windows (amd64) | `kube-dc_windows_amd64.exe` |
+| Windows (arm64) | `kube-dc_windows_arm64.exe` |
 
 ### Version History
 
