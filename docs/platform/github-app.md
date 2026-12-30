@@ -429,9 +429,14 @@ the project's platform push identity, `kube-dc-registry-push-<project>` in
 the organization realm (audience `kube-dc-registry`, claim
 `kdc_registry: push:<project>`, 65 minutes so it outlives the build
 deadline). The app then pulls with the registry's pull Secret
-in its Deployment. The manager refreshes `kdc-registry-<registry>` in
-the registry's own project and `kdc-registry.<source-namespace>.<registry>`
-in other listed projects. For any other registry the
+in its Deployment. The `v0.9.41-rc1` manager refreshes
+`kdc-registry-<registry>` in every listed project. Each project can use
+only one registry of a given name, including its own. Managers updated
+for namespace-qualified names keep the short name in the registry's own
+project and use `kdc-registry.<source-namespace>.<registry>` in other
+listed projects. See [pull Secret names and migration](/cloud/managed-services-registry#pull).
+
+For any other registry the
 Application names a push Secret (`spec.image.pushSecretRef`, a
 `kubernetes.io/dockerconfigjson` Secret in the project); GHCR refuses pushes
 with a GitHub App token, so use a classic personal access token with

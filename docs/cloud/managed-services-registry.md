@@ -149,8 +149,10 @@ which name your manager creates in the project where the Pod runs.
 
 The `v0.9.41-rc1` manager uses `kdc-registry-<registry-name>` in every
 listed project. For example, a registry named `images` uses
-`kdc-registry-images`. Avoid sharing two registries of the same name
-with one project on this version.
+`kdc-registry-images`. On this version each project can use only one
+registry of a given name, counting its own. If the project has its own
+`images` registry, another project's `images` registry gets no pull
+Secret there. Choose distinct names for registries that share a project.
 
 Managers updated to include the source namespace in shared registry
 names use the following convention.
