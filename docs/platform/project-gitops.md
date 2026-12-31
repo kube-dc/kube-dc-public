@@ -271,7 +271,10 @@ For configured servers the coordinator dials the pinned Git IP and port directly
 against the host name and rejects redirects. SSH verifies the pinned server
 key. The GitHub proxy is independent. Use `servers[].ca` and `baoCA` for
 private CA bundles in PEM. The OpenBao service is
-`openbao-active.openbao.svc:8200` with TLS verified against `baoServerName`.
+`openbao-active.openbao.svc:8210` with TLS verified against `baoServerName`.
+For a direct connection, enable the OpenBao TLS listener first, use
+`openbao-active.openbao.svc` as the server name and supply the internal
+issuer's public CA in `baoCA`. Never copy the server key to the coordinator.
 For deployments terminating TLS at an existing Envoy Gateway, set
 `repositoryAccess.baoGateway` to an object with its `service`, `namespace`,
 Gateway `name` and HTTPS `targetPort`. The client dials Service port 443

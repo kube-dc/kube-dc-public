@@ -278,10 +278,9 @@ func TestUnseal_AutoJoinsUninitializedFollowers(t *testing.T) {
 	}
 
 	// Operator log surfaces the join for openbao-1 and includes the
-	// correct leader URL.
+	// correct leader pod.
 	for _, want := range []string{
-		"openbao-1 uninitialized — raft-joining",
-		"http://openbao-0.openbao-internal:8200",
+		"openbao-1 uninitialized — raft-joining openbao-0",
 		"3 unsealed, 0 already-unsealed (total 3 pods)",
 	} {
 		if !bytes.Contains(out.Bytes(), []byte(want)) {

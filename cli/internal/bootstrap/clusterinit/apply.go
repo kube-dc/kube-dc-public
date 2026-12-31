@@ -570,6 +570,7 @@ func Apply(ctx context.Context, opts ApplyOptions) error {
 	if err := Scaffold(ctx, ScaffoldOptions{
 		Plan:                    opts.Plan,
 		FleetRepo:               opts.FleetRepo,
+		FleetDestination:        fleet,
 		NodeExternalIP:          opts.NodeExternalIP,
 		PublicEndpointIP:        opts.PublicEndpointIP,
 		NodeCIDR:                opts.NodeCIDR,

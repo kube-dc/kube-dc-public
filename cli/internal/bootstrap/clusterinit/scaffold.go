@@ -73,6 +73,12 @@ type ScaffoldOptions struct {
 	// `<FleetRepo>/clusters/<Plan.ClusterName>/`.
 	FleetRepo string
 
+	// FleetDestination is the operator's checkout when FleetRepo is an
+	// isolated copy. Snapshot identities must stay outside both trees.
+	FleetDestination string
+	// SnapshotCustody records the operator paths for a prepared install.
+	SnapshotCustody *SnapshotCustody
+
 	// NodeExternalIP is the IP the script needs as its third
 	// positional arg. Not stored on Plan directly so we pass it
 	// separately; the cobra layer reads it from o.NodeExternalIP.
@@ -305,9 +311,22 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	// presence of cluster-config.env.
 	// Cluster name can contain a slash (eu/dc1 shape) — filepath.Join
 	// handles that correctly without escaping the fleet root.
+	if err := opts.Plan.checkOpenBaoSelection(opts.Sets); err != nil {
+		return fmt.Errorf("scaffold: %w", err)
+	}
 	clusterDir := filepath.Join(opts.FleetRepo, "clusters", opts.Plan.ClusterName)
 	marker := filepath.Join(clusterDir, "cluster-config.env")
 	if _, err := os.Stat(marker); err == nil {
+		if opts.Plan.OpenBaoTLSSnapshots {
+			if opts.Plan.ManagedServicesMode == "on" && opts.Plan.TrustedCAFingerprint != "" {
+				if err := checkServicePublisherTrust(clusterDir, opts.Plan, opts.TrustedCA); err != nil {
+					return fmt.Errorf("scaffold: existing overlay does not match the reviewed services trust: %w", err)
+				}
+			}
+			if err := checkOpenBaoOverlay(clusterDir); err != nil {
+				return fmt.Errorf("scaffold: existing overlay does not match the reviewed OpenBao selection: %w", err)
+			}
+		}
 		// A retry can reuse a committed overlay, but a fresh install still
 		// has to match the reviewed placement and release pins.
 		if freshListenerSets {
@@ -429,6 +448,17 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 		}
 		scaffoldEnv["SCAFFOLD_EXPOSURE_LISTENER_PLACEMENT"] = "listenerset"
 	}
+	if opts.Plan.OpenBaoTLSSnapshots {
+		script, err := os.ReadFile(filepath.Join(opts.FleetRepo, "bootstrap", "add-cluster.sh"))
+		if err != nil || !strings.Contains(string(script), snapshotCapability+"\n") {
+			return fmt.Errorf("scaffold: this plan requires a fleet or starter revision with openbao-tls-snapshots-v1 support")
+		}
+		recipients, err := snapshotRecipients(ctx, opts, out)
+		if err != nil {
+			return fmt.Errorf("scaffold: %w", err)
+		}
+		scaffoldEnv[snapshotRecipientsEnv] = recipients
+	}
 	scriptArgs := []string{opts.Plan.ClusterName, opts.Plan.Domain, opts.NodeExternalIP}
 	if opts.KubeconfigPath != "" {
 		scriptArgs = append(scriptArgs, opts.KubeconfigPath)
@@ -462,6 +492,14 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 	envPath := filepath.Join(clusterDir, "cluster-config.env")
 	if err := postProcessClusterConfig(envPath, opts.Plan, opts.Sets, opts.NodeCIDR, opts.GPU); err != nil {
 		return fmt.Errorf("scaffold: post-process %s: %w", envPath, err)
+	}
+	if recipients := scaffoldEnv[snapshotRecipientsEnv]; recipients != "" {
+		if err := checkOpenBaoOverlay(clusterDir); err != nil {
+			return fmt.Errorf("scaffold: %w", err)
+		}
+		if err := checkSnapshotRecipients(envPath, recipients); err != nil {
+			return fmt.Errorf("scaffold: %w", err)
+		}
 	}
 	if err := writeCRDDigest(envPath, crdDigest); err != nil {
 		return err
@@ -672,7 +710,11 @@ func Scaffold(ctx context.Context, opts ScaffoldOptions) error {
 
 	// (12) private-CA trust — one public ConfigMap consumed by manager +
 	// backend; manager propagates the same bundle to OIDC and OpenBao.
-	if err := WriteTrustedCA(opts.FleetRepo, opts.Plan.ClusterName, opts.TrustedCA, managedSSHSite && !starterHasSiteTrust(opts.FleetRepo), out); err != nil {
+	publisherDomain := ""
+	if opts.TrustedCA != nil && opts.Plan.ManagedServicesMode == "on" && opts.Plan.OpenBaoTLSSnapshots {
+		publisherDomain = opts.Plan.Domain
+	}
+	if err := writeTrustedCA(opts.FleetRepo, opts.Plan.ClusterName, opts.TrustedCA, managedSSHSite && !starterHasSiteTrust(opts.FleetRepo), publisherDomain, out); err != nil {
 		return fmt.Errorf("scaffold: %w", err)
 	}
 

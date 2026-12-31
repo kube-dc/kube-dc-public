@@ -344,24 +344,56 @@ func (c *Client) Unseal(ctx context.Context, pod string, share []byte) error {
 	return nil
 }
 
-// RaftJoin runs `bao operator raft join <leaderURL>` inside the named
-// pod. Idempotent: if the pod is already a voter in the leader's
-// cluster the bao command reports `Joined: true` again (or one of the
-// "already a voter / duplicate" phrases captured by isAlreadyJoined)
-// and we treat that as success.
-//
-// `leaderURL` is the in-cluster headless-service form, typically
-// "http://openbao-0.openbao-internal:8200". The follower opens a TCP
-// connection to that URL and the leader pushes the cluster's TLS-encoded
-// gossip + raft config; no secrets traverse the call from this side, so
-// argv carries the URL safely.
-func (c *Client) RaftJoin(ctx context.Context, pod, leaderURL string) error {
-	out, err := c.k8s.PodExec(ctx, openbaoNamespace, pod, []string{"bao", "operator", "raft", "join", leaderURL}, nil)
+// The chart advertises TLS on the main Service, not the headless
+// Service used for peer DNS. Only an explicit legacy listener permits HTTP.
+// Missing discovery, CA errors and failed handshakes must never downgrade.
+func (c *Client) raftJoinCommand(ctx context.Context, leader string) ([]string, error) {
+	services, err := c.k8s.ListResourceObjects(ctx, "", "v1", "services", openbaoNamespace)
+	if err != nil {
+		return nil, fmt.Errorf("discover OpenBao Service ports: %w", err)
+	}
+	cmd := []string{"bao", "operator", "raft", "join"}
+	for _, service := range services {
+		meta, _ := service["metadata"].(map[string]any)
+		if meta["name"] != openbaoServiceName {
+			continue
+		}
+		spec, _ := service["spec"].(map[string]any)
+		ports, _ := spec["ports"].([]any)
+		legacy := false
+		for _, raw := range ports {
+			port, _ := raw.(map[string]any)
+			switch port["port"] {
+			case int64(8210), float64(8210), 8210:
+				return append(cmd, "-leader-ca-cert=@/openbao/userconfig/openbao-tls/ca.crt",
+					"https://"+leader+".openbao-internal:8210"), nil
+			case int64(8200), float64(8200), 8200:
+				legacy = true
+			default:
+				if port["name"] == "https" {
+					return nil, errors.New("unexpected OpenBao TLS port")
+				}
+			}
+		}
+		if legacy {
+			return append(cmd, "http://"+leader+".openbao-internal:8200"), nil
+		}
+	}
+	return nil, errors.New("OpenBao Service has no recognized API port")
+}
+
+// RaftJoin runs inside the follower so the CA file stays in the pod.
+func (c *Client) RaftJoin(ctx context.Context, pod, leader string) error {
+	cmd, err := c.raftJoinCommand(ctx, leader)
+	if err != nil {
+		return err
+	}
+	out, err := c.k8s.PodExec(ctx, openbaoNamespace, pod, cmd, nil)
 	if err != nil {
 		if isAlreadyJoined(err) || bytes.Contains(out, []byte("already a voter")) {
 			return nil
 		}
-		return fmt.Errorf("openbao: raft join %s to %s: %w (%s)", pod, leaderURL, err, out)
+		return fmt.Errorf("openbao: raft join %s to %s: %w (%s)", pod, leader, err, out)
 	}
 	return nil
 }

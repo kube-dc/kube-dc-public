@@ -22,14 +22,15 @@ import (
 // PreparedScaffold retains the actual generator output. Execution must publish
 // these bytes, including the randomized SOPS ciphertext, without rerendering.
 type PreparedScaffold struct {
-	Directory      string          `json:"directory"`
-	Destination    string          `json:"destination"`
-	Cluster        string          `json:"cluster"`
-	SourceFiles    []PreparedFile  `json:"sourceFiles"`
-	SourceAfter    []PreparedFile  `json:"sourceAfter"`
-	Files          []PreparedFile  `json:"files"`
-	Hash           string          `json:"hash"`
-	SiteComponents []SiteComponent `json:"siteComponents,omitempty"`
+	Directory       string           `json:"directory"`
+	Destination     string           `json:"destination"`
+	Cluster         string           `json:"cluster"`
+	SourceFiles     []PreparedFile   `json:"sourceFiles"`
+	SourceAfter     []PreparedFile   `json:"sourceAfter"`
+	Files           []PreparedFile   `json:"files"`
+	Hash            string           `json:"hash"`
+	SiteComponents  []SiteComponent  `json:"siteComponents,omitempty"`
+	SnapshotCustody *SnapshotCustody `json:"snapshotCustody,omitempty"`
 }
 
 type PreparedFile struct {
@@ -294,6 +295,9 @@ func PrepareScaffold(ctx context.Context, opts ScaffoldOptions, directory string
 	if err := validateSource(directory); err != nil {
 		return prepared, err
 	}
+	var custody SnapshotCustody
+	opts.FleetDestination = destination
+	opts.SnapshotCustody = &custody
 	opts.FleetRepo = directory
 	opts.KubeconfigPath = "/dev/null"
 	opts.Runner = runner(directory)
@@ -341,6 +345,9 @@ func PrepareScaffold(ctx context.Context, opts ScaffoldOptions, directory string
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	prepared = PreparedScaffold{Directory: directory, Destination: destination, Cluster: opts.Plan.ClusterName, SourceFiles: source, SourceAfter: after, Files: files}
 	prepared.SiteComponents = append([]SiteComponent(nil), opts.SiteComponents...)
+	if custody.PrimaryPath != "" {
+		prepared.SnapshotCustody = &custody
+	}
 	prepared.Hash = preparedHash(prepared)
 	complete = true
 	return prepared, nil
@@ -386,7 +393,7 @@ func VerifyPreparedScaffold(p PreparedScaffold) error {
 	if !reflect.DeepEqual(files, p.Files) {
 		return fmt.Errorf("prepared output changed")
 	}
-	return nil
+	return p.verifySnapshotCustody(context.Background())
 }
 
 type reviewedManagerNodes []string
@@ -494,6 +501,9 @@ func PublishPreparedScaffold(ctx context.Context, p PreparedScaffold, fleet stri
 		return err
 	}
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := p.verifySnapshotCustody(ctx); err != nil {
 		return err
 	}
 	fleetRoot, err := os.OpenRoot(fleet)

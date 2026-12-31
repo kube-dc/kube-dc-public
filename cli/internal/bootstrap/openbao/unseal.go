@@ -221,7 +221,6 @@ func unsealPods(ctx context.Context, client ports.OpenBaoClient, pods []string, 
 	// come up with empty storage and need the join before the
 	// unseal makes any progress.
 	leader := pods[0]
-	leaderURL := fmt.Sprintf("http://%s.openbao-internal:8200", leader)
 	unsealed := 0
 	alreadyUnsealed := 0
 	for _, pod := range pods {
@@ -247,9 +246,9 @@ func unsealPods(ctx context.Context, client ports.OpenBaoClient, pods []string, 
 		// follower is safe (the adapter swallows the duplicate-join
 		// error).
 		if !st.Initialized && pod != leader {
-			fmt.Fprintf(out, "[openbao] %s uninitialized — raft-joining %s\n", pod, leaderURL)
-			if err := raftJoinWithRetry(ctx, client, pod, leaderURL); err != nil {
-				return fmt.Errorf("openbao: raft join %s to %s: %w", pod, leaderURL, err)
+			fmt.Fprintf(out, "[openbao] %s uninitialized — raft-joining %s\n", pod, leader)
+			if err := raftJoinWithRetry(ctx, client, pod, leader); err != nil {
+				return fmt.Errorf("openbao: raft join %s to %s: %w", pod, leader, err)
 			}
 		}
 		fmt.Fprintf(out, "[openbao] unsealing %s\n", pod)
@@ -286,10 +285,10 @@ func statusWithRetry(ctx context.Context, client ports.OpenBaoClient, pod string
 
 // raftJoinWithRetry joins pod to the leader, retrying until raftJoinWait
 // passes; the last error is returned.
-func raftJoinWithRetry(ctx context.Context, client ports.OpenBaoClient, pod, leaderURL string) error {
+func raftJoinWithRetry(ctx context.Context, client ports.OpenBaoClient, pod, leader string) error {
 	deadline := time.Now().Add(raftJoinWait)
 	for {
-		err := client.RaftJoin(ctx, pod, leaderURL)
+		err := client.RaftJoin(ctx, pod, leader)
 		if err == nil || !time.Now().Before(deadline) {
 			return err
 		}

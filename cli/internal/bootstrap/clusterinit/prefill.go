@@ -182,6 +182,10 @@ var denyImportExact = map[string]bool{
 	// already denied as an artifact pin (isVersionKey).
 	"PAYG_ENABLED": true, "PAYG_INSTALLATION_UID": true, "PAYG_INSTALLATION_BINDING": true,
 	"PAYG_PRODUCTS_REVISION": true,
+	// OpenBao TLS is selected for each new site. Its issuer, unseal
+	// arrangement and snapshot recipients belong to the source site.
+	"OPENBAO_TLS_MODE": true, "OPENBAO_TLS_ISSUER": true,
+	"OPENBAO_MANUAL_UNSEAL": true, "OPENBAO_SNAPSHOT_AGE_RECIPIENTS": true,
 	// VPN is opted into per installation (--vpn). The shared address follows
 	// THIS installation's default EIp network, and an advertised host is a
 	// name for THIS installation's address, never a sibling's.

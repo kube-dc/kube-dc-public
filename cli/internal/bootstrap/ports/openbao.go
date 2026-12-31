@@ -64,9 +64,9 @@ type OpenBaoClient interface {
 	// with "security barrier not initialized" because the follower
 	// doesn't yet know about the shamir config.
 	//
-	// leaderURL is the in-cluster Service-DNS address of the leader
-	// pod, typically "http://openbao-0.openbao-internal:8200".
-	RaftJoin(ctx context.Context, pod, leaderURL string) error
+	// leader is a pod name. The adapter discovers the API port from the
+	// OpenBao Service and supplies the mounted issuer CA for TLS joins.
+	RaftJoin(ctx context.Context, pod, leader string) error
 
 	// GenerateRoot walks the `bao operator generate-root` ceremony with
 	// the supplied shares (3-of-5 Shamir threshold) and returns the

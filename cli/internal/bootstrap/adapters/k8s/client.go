@@ -635,6 +635,17 @@ func (c *Client) PodContainerArgs(ctx context.Context, ns, labelSelector string)
 	return out, nil
 }
 
+// The OpenBao StatefulSet includes a certificate reloader when TLS is
+// enabled. Both streaming paths must send operator input only to the server.
+func execContainer(ns, pod string) string {
+	if ordinal, ok := strings.CutPrefix(pod, "openbao-"); ok && ns == "openbao" {
+		if _, err := strconv.ParseUint(ordinal, 10, 32); err == nil {
+			return "openbao"
+		}
+	}
+	return ""
+}
+
 func (c *Client) PodExec(ctx context.Context, ns, pod string, cmd []string, stdin []byte) ([]byte, error) {
 	if c.execStreamer == nil {
 		return nil, fmt.Errorf("k8s: execStreamer not configured (internal bug)")
@@ -676,6 +687,9 @@ func (c *Client) realKubectlStreamer(ctx context.Context, ns, pod string, cmd []
 	}
 
 	args := []string{"exec", "-n", ns}
+	if container := execContainer(ns, pod); container != "" {
+		args = append(args, "-c", container)
+	}
 	if len(stdin) > 0 {
 		args = append(args, "-i")
 	}
@@ -736,7 +750,7 @@ func (c *Client) resolveKubectl() string {
 // note below) against the apiserver's pod-exec subresource and
 // returns combined stdout+stderr. Mirrors what
 // `kubectl exec -n NS POD -i -- CMD...` produces when stdin is
-// supplied. The first container in the pod is targeted.
+// supplied. OpenBao targets the server explicitly.
 //
 // **stdin path** (M0-T06 batch-2 review): when callers feed secret
 // material into the in-pod process, the bytes ride this stdin
@@ -752,10 +766,11 @@ func (c *Client) realExecStreamer(ctx context.Context, ns, pod string, cmd []str
 		Namespace(ns).
 		SubResource("exec").
 		VersionedParams(&corev1.PodExecOptions{
-			Command: cmd,
-			Stdin:   wantStdin,
-			Stdout:  true,
-			Stderr:  true,
+			Container: execContainer(ns, pod),
+			Command:   cmd,
+			Stdin:     wantStdin,
+			Stdout:    true,
+			Stderr:    true,
 		}, scheme.ParameterCodec)
 
 	// F-bootstrap-3 fix: WebSocket-only exec. The legacy SPDY executor
