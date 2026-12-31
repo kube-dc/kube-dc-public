@@ -87,7 +87,8 @@ const PlanSchemaVersion = "v13"
 //     (e.g. SkippedExistingFleet). ScriptsToRun is ordered by execution
 //     order — sorting THAT would corrupt the plan.
 type Plan struct {
-	HostFirewall map[string]string `json:"hostFirewall,omitempty"`
+	OpenBaoTLSSnapshots bool              `json:"openBaoTLSSnapshots,omitempty"`
+	HostFirewall        map[string]string `json:"hostFirewall,omitempty"`
 	// Version is the on-disk schema marker. Set to PlanSchemaVersion
 	// at BuildPlan time; verified at LoadPlan time.
 	Version string `json:"version"`
@@ -893,6 +894,9 @@ func BuildPlan(o *InitOptions, fleet FleetState) (*Plan, error) {
 	if err := o.Validate(); err != nil {
 		return nil, fmt.Errorf("BuildPlan: %w", err)
 	}
+	if err := validateOpenBaoSelection(o.Mode, o.Sets); err != nil {
+		return nil, fmt.Errorf("BuildPlan: %w", err)
+	}
 	if err := o.reviewStarterManagedSSHImages(); err != nil {
 		return nil, fmt.Errorf("BuildPlan: %w", err)
 	}
@@ -933,6 +937,7 @@ func BuildPlan(o *InitOptions, fleet FleetState) (*Plan, error) {
 		}
 	}
 	p := &Plan{
+		OpenBaoTLSSnapshots:     o.Sets[openBaoModeKey] == "only",
 		HostFirewall:            firewall,
 		Version:                 PlanSchemaVersion,
 		InputHash:               inputHash,
@@ -1011,7 +1016,12 @@ func BuildPlan(o *InitOptions, fleet FleetState) (*Plan, error) {
 	if managerNodes == 1 {
 		p.Warnings = append(p.Warnings, "the platform uses one manager replica until a second control-plane node is qualified")
 	}
-	if services.Mode == "on" && o.TrustedCAFingerprint != "" {
+	if p.OpenBaoTLSSnapshots {
+		p.Warnings = append(p.Warnings, "OpenBao requires a Starter with openbao-tls-snapshots-v1 and linux/amd64. Use verified TLS on 8210, manual unseal and age-encrypted snapshots. The CLI creates two operator identities. Move the recovery identity offline after apply.")
+		if services.Mode == "on" && o.TrustedCAFingerprint != "" {
+			p.Warnings = append(p.Warnings, "Enable managed-services OpenBao credential publication with verified HTTPS and the supplied private CA at https://bao."+o.Domain)
+		}
+	} else if services.Mode == "on" && o.TrustedCAFingerprint != "" {
 		p.Warnings = append(p.Warnings, "managed-services OpenBao credential publication stays off until private-CA trust is configured for the services hub")
 	}
 
@@ -1176,7 +1186,11 @@ func filesForOptions(o *InitOptions, fleet FleetState) []PlanFile {
 	}
 	if services, err := ResolveManagedServices(o); err == nil && services.Mode == "on" {
 		for _, name := range []string{"services-family-crds.yaml", "valkey-operator.yaml", "mysql-operator.yaml", "strimzi-operator.yaml", "clickhouse-operator.yaml", "opensearch-operator.yaml", "services.yaml", "services-catalog.yaml"} {
-			files = append(files, PlanFile{Path: "clusters/" + base + name, Description: "managed-services Flux layer (catalog starts suspended)", Action: "+"})
+			description := "managed-services Flux layer (catalog starts suspended)"
+			if name == "services.yaml" && o.Sets[openBaoModeKey] == "only" && o.TrustedCAFingerprint != "" {
+				description += " with a private CA for the OpenBao publisher"
+			}
+			files = append(files, PlanFile{Path: "clusters/" + base + name, Description: description, Action: "+"})
 		}
 		rabbitPins := resolvedRabbitMQPins(fleet.InheritedDefaults, o.Sets)
 		rabbitmq := rabbitPins["RABBITMQ_CLUSTER_OPERATOR_VERSION"] != "" || rabbitPins["RABBITMQ_TOPOLOGY_OPERATOR_VERSION"] != ""
@@ -1273,6 +1287,9 @@ func filesForOptions(o *InitOptions, fleet FleetState) []PlanFile {
 	}
 	if o.TrustedCAFingerprint != "" {
 		description := "private-CA trust ConfigMap (manager + backend + OIDC + OpenBao; sha256=" + o.TrustedCAFingerprint + ")"
+		if services, err := ResolveManagedServices(o); err == nil && services.Mode == "on" && o.Sets[openBaoModeKey] == "only" {
+			description += " and a services-openbao-ca Secret containing the same public certificates"
+		}
 		if managedSiteBuildPossible {
 			description += "; the image builder and CDI importer share this bundle when site builds are selected"
 		}
@@ -1914,6 +1931,9 @@ func LoadPlan(path string) (*Plan, error) {
 // VerifyApplyPlanInput recomputes InputHash from `o` and compares to
 // `p.InputHash`. Returns ErrPlanInputDrift on mismatch.
 func VerifyApplyPlanInput(p *Plan, o *InitOptions) error {
+	if err := p.checkOpenBaoSelection(o.Sets); err != nil {
+		return fmt.Errorf("%w: %w", ErrPlanInputDrift, err)
+	}
 	if err := o.prepareManagedSSHImages(); err != nil {
 		return err
 	}

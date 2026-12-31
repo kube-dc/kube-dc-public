@@ -40,7 +40,16 @@ func DNS01CloudflareFor(o *InitOptions, getenv Getenv) (*DNS01CloudflareMaterial
 // TrustedCAFor loads the private CA bundle o names, or returns (nil, nil)
 // without one.
 func TrustedCAFor(o *InitOptions) (*TrustedCAMaterial, error) {
-	return LoadTrustedCABundle(o.TrustedCABundle)
+	m, err := LoadTrustedCABundle(o.TrustedCABundle)
+	if err != nil || m == nil || o.Mode != ModeInstall || o.Sets[openBaoModeKey] != "only" {
+		return m, err
+	}
+	if services, err := ResolveManagedServices(o); err == nil && services.Mode == "on" {
+		if err := validateServicePublisherCA(m); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
 }
 
 // Input materials, as InputMaterialError names them.

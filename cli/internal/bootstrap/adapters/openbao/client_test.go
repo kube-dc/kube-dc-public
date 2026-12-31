@@ -1190,3 +1190,56 @@ func (f *fakeK8s) NodeInternalIPs(context.Context) (map[string]string, error) {
 func (f *fakeK8s) SetNodeLabel(context.Context, string, string, string) error {
 	return nil
 }
+
+type joinK8s struct {
+	*fakeK8s
+	services []map[string]any
+	err      error
+}
+
+func (k joinK8s) ListResourceObjects(_ context.Context, group, version, resource, ns string) ([]map[string]any, error) {
+	if group != "" || version != "v1" || resource != "services" || ns != "openbao" {
+		return nil, fmt.Errorf("incorrect Service lookup")
+	}
+	return k.services, k.err
+}
+
+func TestRaftJoinDiscoversServiceAndNeverDowngrades(t *testing.T) {
+	service := func(name string, numbers ...int64) map[string]any {
+		var ports []any
+		for _, n := range numbers {
+			ports = append(ports, map[string]any{"port": n})
+		}
+		return map[string]any{"metadata": map[string]any{"name": name}, "spec": map[string]any{"ports": ports}}
+	}
+	const tlsJoin = "bao operator raft join -leader-ca-cert=@/openbao/userconfig/openbao-tls/ca.crt https://openbao-0.openbao-internal:8210"
+	for _, tt := range []struct {
+		name            string
+		service         map[string]any
+		discovery, exec error
+		want            string
+	}{
+		{"dual", service("openbao", 8200, 8201, 8210), nil, nil, tlsJoin},
+		{"only", service("openbao", 8210), nil, nil, tlsJoin},
+		{"legacy", service("openbao", 8200, 8201), nil, nil, "bao operator raft join http://openbao-0.openbao-internal:8200"},
+		{"no_service", nil, nil, nil, ""},
+		{"unknown", service("openbao", 8201), nil, nil, ""},
+		{"forbidden", nil, errors.New("denied"), nil, ""},
+		{"bad_ca", service("openbao", 8210, 8200), nil, errors.New("unknown issuer"), tlsJoin},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			k := joinK8s{&fakeK8s{exec: func(_ context.Context, ns, pod string, cmd []string, stdin []byte) ([]byte, error) {
+				if ns != "openbao" || pod != "openbao-1" || stdin != nil {
+					t.Fatal("wrong exec target or stdin")
+				}
+				got = append(got, strings.Join(cmd, " "))
+				return nil, tt.exec
+			}}, []map[string]any{service("openbao-internal", 8200), tt.service}, tt.discovery}
+			err := New(k).RaftJoin(context.Background(), "openbao-1", "openbao-0")
+			if (err != nil) != (tt.want == "" || tt.exec != nil) || strings.Join(got, ";") != tt.want {
+				t.Fatalf("calls=%q err=%v", got, err)
+			}
+		})
+	}
+}

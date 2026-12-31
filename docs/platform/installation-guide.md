@@ -1029,6 +1029,11 @@ the consumer-by-consumer verification matrix and recovery checks.
 
 ### 3.3 Run `kube-dc bootstrap init`
 
+To opt in to [internal OpenBao TLS and encrypted snapshots](#35-post-install-sso-clients-openbao-credentials),
+install `age-keygen` on the bastion first. Include `--set OPENBAO_TLS_MODE=only`
+in both the review and apply commands. Keep both generated identities on
+the bastion through apply, then move the recovery identity offline.
+
 If you plan to offer tenant VPN, [choose the shared address and client ports](installation-vpn.md#choose-the-endpoint) before the first run. Include `--vpn` in the command below. For an existing Fleet overlay, use the [existing installation procedure](installation-vpn.md#an-installation-that-exists).
 
 Run this from the bastion with `KUBECONFIG` pointing at the RKE2 cluster
@@ -1447,6 +1452,31 @@ resource-tight phase, nudge it with a suspend/resume flip:
 then set it back to `false`.
 
 ### 3.5 Post-install: SSO clients, OpenBao, credentials
+
+For a fresh Linux amd64 installation with a matching CLI and Starter,
+add `--set OPENBAO_TLS_MODE=only` to the reviewed `bootstrap init` inputs
+to enable internal TLS and age-encrypted snapshots together. This is opt-in
+in 0.9.41. The CLI requires `openbao-tls-snapshots-v1` in the Starter.
+Confirm the site has a working snapshot bucket. Existing installations must
+[migrate their listeners and clients in stages](openbao-migration.md).
+The same guide ships as `scripts/OPENBAO.md` inside the Starter and
+covers existing installations managed with Helm outside Fleet.
+
+Install `age-keygen` on the operator workstation before preparing the
+installation. Use a persistent home directory outside Fleet. The CLI saves
+two independent identities under `~/.local/state/kube-dc-release/openbao-snapshots/`
+and `~/.config/kube-dc/offline-recovery/`. Record the paths for the reviewed
+installation. A new preparation creates a new pair. Both identities must
+remain at those paths through apply. Only public recipients belong in Fleet.
+
+Verify the resulting `OPENBAO_TLS_MODE=only`, the snapshot bucket, and a
+new `.snap.age` object with its checksum. Verify the S3 transport separately
+if the site requires an HTTPS upload endpoint. Test recovery outside the
+cluster. **Move the recovery identity to separate offline storage.** Keep
+it apart from the primary identity and the Flux key. Losing both identities
+makes the backups unreadable even with the correct Shamir shares.
+The installer uses Pod loopback to unseal. Repeat the unseal command
+after a restart on a manually unsealed installation.
 
 `bootstrap init` attempts both finalizers automatically once Keycloak and OpenBao
 are Ready. If either component was still reconciling, the CLI marks that step

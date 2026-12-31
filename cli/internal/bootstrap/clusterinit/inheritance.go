@@ -191,6 +191,9 @@ func InheritFromSiblings(siblings []SiblingCluster) InheritanceResult {
 			if !isVersionKey(k) {
 				continue
 			}
+			if k == "OPENBAO_SNAPSHOT_AGE_IMAGE" {
+				continue // the selected Starter owns the encryption image and its digest
+			}
 			if k == "SERVICES_PG_OPERATOR_VERSION" || k == "CNPG_VERSION" {
 				continue // the staged CNPG component chooses this pair
 			}

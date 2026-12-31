@@ -22,6 +22,12 @@ func applyPrepared(ctx context.Context, opts ApplyOptions) error {
 	if p.Destination != opts.FleetRepo || p.Cluster != opts.Plan.ClusterName || opts.KubeconfigPath == "" || opts.K8s == nil {
 		return fmt.Errorf("prepared apply destination or explicit child access differs")
 	}
+	if err := opts.Plan.checkOpenBaoSelection(opts.Sets); err != nil {
+		return err
+	}
+	if opts.Plan.OpenBaoTLSSnapshots != (p.SnapshotCustody != nil) {
+		return fmt.Errorf("OpenBao snapshot custody differs from the reviewed plan")
+	}
 	if err := VerifyPreparedScaffold(p); err != nil {
 		return err
 	}
@@ -46,6 +52,7 @@ func applyPrepared(ctx context.Context, opts ApplyOptions) error {
 	if out == nil {
 		out = io.Discard
 	}
+	p.SnapshotCustody.WriteInstructions(out)
 	if !opts.NoPush {
 		if err := ExecuteStep(opts.Reporter, StepIngressNodes, func() error {
 			return EnsureIngressNodeLabels(ctx, opts.K8s, opts.Plan.IngressNodes, opts.Plan.IngressNodeLabel, out)

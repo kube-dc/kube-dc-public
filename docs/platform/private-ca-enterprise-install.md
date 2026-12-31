@@ -77,6 +77,8 @@ Use one full root+intermediate PEM bundle and verify every consumer:
 | UI backend (Node.js) | `backend.trustedCA.configMapName` + `fileName` → `NODE_EXTRA_CA_CERTS` | admin pages, Grafana/OpenBao/S3, or cloud-shell token refresh fails |
 | Kubernetes OIDC authenticator | manager copies the validated PEM into every `OpenIDConnect.spec.caBundle` | every browser JWT is rejected by the API server with 401 |
 | OpenBao OIDC discovery | manager forwards the same bundle as `oidc_discovery_ca_pem` | Organization authentication setup reports discovery TLS/400 errors |
+| Managed services hub | The hub mounts the public `ca.crt` from `kube-dc-services/services-openbao-ca` when OpenBao publication is enabled | ManagedSecret publication or retirement fails at the gateway |
+| External Secrets Operator | Project stores use the CA in `kube-dc-trusted-ca` to verify the gateway | ManagedSecret projections fail to sync |
 | CNPG/barman S3 client | database `endpointCA` when the API supports it; otherwise the restricted internal HTTP workaround in §4 | continuous archiving fails certificate verification |
 
 For a greenfield install, pass the same certificate-only bundle to the CLI.
@@ -110,6 +112,35 @@ sets both chart consumers to the generated `kube-dc-private-ca` ConfigMap.
 The manager mount then supplies the same validated bundle to every
 `OpenIDConnect.spec.caBundle` and to OpenBao `oidc_discovery_ca_pem`; the
 backend consumes `ca.pem` through `NODE_EXTRA_CA_CERTS`.
+
+### Managed services and OpenBao
+
+On a **fresh install** with a compatible Starter, add
+`--set OPENBAO_TLS_MODE=only` to `bootstrap init` to opt in to the TLS
+listener and encrypted snapshots. Follow the [installation guide](installation-guide.md)
+for backup key custody. With managed services on and a private CA, this
+also enables credential publication. Without the opt-in the private-CA
+scaffold leaves publication off. Existing sites need a staged listener
+migration before switching to TLS only.
+
+The installer sets `SERVICES_OPENBAO_ADDRESS=https://bao.<domain>` and
+patches the cluster's `services.yaml` to set `openbao.caSecretName` on
+the services HelmRelease. The Secret and the platform ConfigMap share
+one PEM bundle in `trusted-ca.yaml`. Keep it to 65,536 bytes or less
+after PEM normalization, including during rotation. An enrolled runner
+receives the public certificates with each `OpenBaoReference` for archive
+credentials. Local Secret delivery works independently of OpenBao.
+
+**Rotate gateway issuers in two steps.** Add the new CA alongside the old
+one in the anchored bundle and let Flux reconcile. The hub loads its CA
+at startup. Restart the `kube-dc-services-hub` Deployment in
+`kube-dc-services` after the Secret updates. Verify publication and
+projection of a test ManagedSecret, and refresh archive references on
+enrolled runners before switching the gateway certificate. Once the new
+certificate works for all consumers, remove the old CA and repeat the
+reconcile, restart and checks. Keep private keys out of all trust bundles.
+
+### Other trust consumers
 
 When the installation builds its own Managed SSH images, `trusted-ca.yaml`
 also supplies the `vm-ssh-site-ca` ConfigMaps used by the image builder and CDI.
@@ -186,11 +217,12 @@ Acceptance must test both boundaries:
   its *own* trust store; the manager forwards its private-CA bundle as
   `oidc_discovery_ca_pem` automatically (from `SSL_CERT_DIR` extras). Without
   it every Organization sync logs `400 error checking oidc discovery URL`.
-- `OPENBAO_URL=http://openbao.openbao.svc:8200` (the internal service). The
-  public `bao.${DOMAIN}` host is generally unreachable from
-  `external-secrets-system` and from managed service controllers;
-  without this, SecretStores show `unable to create client` and
-  credential delivery can fail.
+- Verify that `https://bao.${DOMAIN}` resolves and is reachable over
+  TCP 443 from the hub, External Secrets Operator and any enrolled
+  runners. Where the public address is unreachable, use internal DNS to
+  point the same host name at the HTTPS gateway. Check that the Project's
+  `openbao` and `openbao-services` SecretStores are Ready. Port 8200 is
+  restricted to Pod loopback in TLS-only mode.
 
 ## 5. Managed Cluster add-ons
 

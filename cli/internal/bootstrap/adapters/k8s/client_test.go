@@ -501,6 +501,9 @@ echo "stub-output"
 			if len(argSlice) < 4 || argSlice[0] != "exec" || argSlice[1] != "-n" || argSlice[2] != "openbao" {
 				t.Errorf("argv prefix wrong: %v", argSlice)
 			}
+			if len(argSlice) < 5 || argSlice[3] != "-c" || argSlice[4] != "openbao" {
+				t.Errorf("missing OpenBao container selection: %v", argSlice)
+			}
 			// -i presence
 			gotI := false
 			for _, a := range argSlice {
@@ -607,4 +610,17 @@ echo "stub-output"
 			t.Errorf("empty kubeconfigPath should let parent env pass through; got %q", got)
 		}
 	})
+}
+
+func TestExecContainer(t *testing.T) {
+	for _, tc := range []struct{ ns, pod, want string }{
+		{"openbao", "openbao-2", "openbao"},
+		{"other", "openbao-0", ""},
+		{"openbao", "openbao-snapshot-123", ""},
+		{"openbao", "openbao-auto-unseal", ""},
+	} {
+		if got := execContainer(tc.ns, tc.pod); got != tc.want {
+			t.Errorf("%s/%s got %q want %q", tc.ns, tc.pod, got, tc.want)
+		}
+	}
 }

@@ -68,11 +68,13 @@ func bootstrapSetupReviewCmd() *cobra.Command {
 				return err
 			}
 			if format == "json" {
+				review.Prepared.SnapshotCustody.WriteInstructions(cmd.ErrOrStderr())
 				encoder := json.NewEncoder(cmd.OutOrStdout())
 				encoder.SetIndent("", "  ")
 				return encoder.Encode(review)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Review saved: %s\nPrepared files: %s\nFleet files: %d\nHosts: %d\nRaw storage identities: %d\nReview SHA-256: %s\n", save, review.Prepared.Directory, len(review.Prepared.Files), len(review.Hosts.Hosts), len(review.Storage), review.Hash)
+			review.Prepared.SnapshotCustody.WriteInstructions(cmd.OutOrStdout())
 			fmt.Fprintln(cmd.OutOrStdout(), "The JSON review contains the generated environment and file hashes. Prepared files contain the exact patches and encrypted Secrets. Host observations expire after five minutes. Production setup remains blocked.")
 			return nil
 		},

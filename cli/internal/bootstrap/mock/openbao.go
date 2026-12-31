@@ -151,7 +151,7 @@ func (c *OpenBaoClient) Unseal(ctx context.Context, pod string, share []byte) er
 // cluster has its shamir barrier populated, so subsequent
 // `bao status` reports Initialized=true even though the pod is
 // still sealed (the unseal shares must still be applied). Idempotent.
-func (c *OpenBaoClient) RaftJoin(ctx context.Context, pod, leaderURL string) error {
+func (c *OpenBaoClient) RaftJoin(ctx context.Context, pod, leader string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
