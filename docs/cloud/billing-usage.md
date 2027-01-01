@@ -290,7 +290,13 @@ To resolve this:
 
 ## Add-ons
 
-Add-ons increase your organization's resources without switching plans. Add-ons apply to your **whole Organization**, and they stack. You can add the same package more than once.
+Add-ons increase your organization's resources without switching plans. Add-ons apply to your **whole Organization**, and can stack within your plan’s allowance.
+
+On installations with a Stripe Turbo allowance, Turbo x1 uses one unit and
+Turbo x2 uses two. The limit covers all purchases together. For example, a
+plan with two units allows either two x1 packages or one x2. Existing
+packages stay in effect after a limit is lowered. You can remove them.
+Before changing plans, check that your packages fit the target plan.
 
 Your provider defines the add-on packages, their prices, and the capacity each
 one adds. To see them, open the **Add-ons** tab on the **Billing & quotas**

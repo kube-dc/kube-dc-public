@@ -10,6 +10,13 @@ wrapperClassName: tutorial-page
 This page is for anyone whose Dev Pool is too small. After you
 read it, you can choose between a Turbo add-on and the Pro Pool.
 
+:::note Check your plan’s Turbo allowance
+The combinations below illustrate prices on an installation that allows
+these purchases. Your provider can limit Turbo units per organization.
+Count each x1 as one unit and each x2 as two. With a one-unit Dev limit,
+only Dev plus a single x1 is available on that plan.
+:::
+
 The answer depends on what you run out of. A Dev Pool (€19 a month) with a
 Turbo x2 add-on (€16) costs €35 for 8 vCPU and 16 GB of memory. The Pro Pool
 costs €49 for the same 8 vCPU, but with 24 GB of memory. For more CPU, Turbo
@@ -17,8 +24,7 @@ costs €14 less. For 24 GB of memory, the Pro Pool costs less: two Turbo x2 on
 a Dev Pool cost €51.
 
 Prices as of November 2026, per month, excluding VAT. Add-ons apply to the
-whole Organization, and they stack: you can add the same package more than
-once. To change add-ons or the plan, you need the Organization admin.
+whole Organization, and they stack up to your provider’s limit. To change add-ons or the plan, you need the Organization admin.
 
 ## Choose the cheaper setup
 
