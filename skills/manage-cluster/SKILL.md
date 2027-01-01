@@ -50,6 +50,13 @@ working worker MTU offered by the installation.
 
 ## Scale a Worker Pool
 
+Keep `spec.controlPlane.replicas` at one or more. Omitting the count gives
+two control-plane replicas. To stop a worker pool, change the worker count
+only. Check that another pool has Ready workers before scaling to zero.
+On older controllers a write can reset a zero worker count, disabled
+backups or `spec.eip.create: false`. Read the stored values again after
+reconciliation before relying on them.
+
 Inspect the current pool list before patching:
 
 ```bash
