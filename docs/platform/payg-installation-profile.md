@@ -163,6 +163,10 @@ manager and chart. A fresh installation leaves paid signup and invoice export
 off. Selecting `--payg` prepares the billing infrastructure. Complete the
 database, source and settlement preflight above before you offer paid signup.
 
+The standard example below uses one offer. For a choice between a seven-day
+trial and €20 invoice credit, see [Configure capacity and payment reviews](payg-capacity-review.md).
+That profile requires a dedicated ledger and additional Stripe test checks.
+
 1. Publish the installation's price card and record its exact revision. Select
    a whole-hour settlement cutoff that matches your finance terms. The qualified
    paid profile uses `2h` after the end of the UTC month.
