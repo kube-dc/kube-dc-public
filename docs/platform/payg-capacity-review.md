@@ -1,7 +1,7 @@
 # Configure capacity and payment reviews
 
 Use this guide if you manage a Stripe installation that offers the two
-[PAYG signup options](../cloud/billing-usage.md#choose-your-starting-capacity).
+[PAYG signup options](/cloud/billing-usage#choose-your-starting-capacity).
 Both the API and the console must support `capacity-v1`. Standard installations
 keep their existing offer unless you explicitly enable this profile.
 
