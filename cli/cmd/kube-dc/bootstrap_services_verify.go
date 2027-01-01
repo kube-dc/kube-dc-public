@@ -454,14 +454,18 @@ func verifyManagedServicesRelease(ctx context.Context, reader managedServicesRea
 		class, _ := raw.(map[string]any)
 		byName[nestedString(class, "metadata", "name")] = class
 	}
-	for _, name := range append(managedServiceFamilies(pins), "valkey-ha") {
-		if !conditionCurrentTrue(byName[name], "Verified") {
-			return fmt.Errorf("managed-services class %s is not Verified at its current generation", name)
-		}
-	}
 	plane, err := reader.Get(ctx, "", "servicedataplane", pins["SERVICES_DATAPLANE_NAME"])
 	if err != nil {
 		return err
+	}
+	families, err := verifiedSiteFamilies(pins, config, plane, false)
+	if err != nil {
+		return err
+	}
+	for _, name := range append(families, "valkey-ha") {
+		if !conditionCurrentTrue(byName[name], "Verified") {
+			return fmt.Errorf("managed-services class %s is not Verified at its current generation", name)
+		}
 	}
 	expectedOperators := map[string]string{"postgresql": pins["SERVICES_PG_OPERATOR_VERSION"], "mysql": pins["MYSQL_OPERATOR_VERSION"], "mariadb": managedServicesMariaDBOperatorVersion(pins), "kafka": managedServicesKafkaOperatorVersion(pins), "clickhouse": managedServicesClickHouseOperatorVersion(pins), "opensearch": pins["OPENSEARCH_OPERATOR_VERSION"], "rabbitmq": managedServicesRabbitMQOperatorVersion(pins)}
 	for _, raw := range nestedSlice(plane, "status", "bundles") {
@@ -591,6 +595,10 @@ func checkManagedServicesCatalog(ctx context.Context, reader managedServicesRead
 		!conditionCurrentTrue(plane, "BundleReady") || !conditionCurrentTrue(plane, "AcceptingPlacements") {
 		return fmt.Errorf("managed-services data plane is not Ready with egress")
 	}
+	families, err := verifiedSiteFamilies(pins, config, plane, greenfield)
+	if err != nil {
+		return err
+	}
 	bundles := make(map[string]bool)
 	for _, raw := range nestedSlice(plane, "status", "bundles") {
 		bundle, ok := raw.(map[string]any)
@@ -598,7 +606,7 @@ func checkManagedServicesCatalog(ctx context.Context, reader managedServicesRead
 			bundles[nestedString(bundle, "family")] = nestedBool(bundle, "ready")
 		}
 	}
-	for _, family := range managedServiceFamilies(pins) {
+	for _, family := range families {
 		if !bundles[family] {
 			return fmt.Errorf("managed-services %s bundle is not Ready", family)
 		}
@@ -619,10 +627,15 @@ func checkManagedServicesCatalog(ctx context.Context, reader managedServicesRead
 			developmentOnly = true
 		}
 	}
-	for _, family := range managedServiceFamilies(pins) {
+	for _, family := range families {
 		tiers := []string{"development", "production"}
-		if family == "registry" {
+		switch family {
+		case "registry":
 			tiers = []string{"development"}
+		case "forgejo":
+			tiers = []string{"basic"}
+		case "github-runner":
+			tiers = []string{"preview"}
 		}
 		for _, tier := range tiers {
 			name := family + "-" + tier
@@ -631,6 +644,11 @@ func checkManagedServicesCatalog(ctx context.Context, reader managedServicesRead
 				return fmt.Errorf("managed-services plan %s is not Verified", name)
 			}
 			if nestedBool(plan, "spec", "disabled") {
+				// A paused preview must also close the direct API audience.
+				if family == "github-runner" && nestedValue(plan, "spec", "audience") != nil && !nestedBool(plan, "spec", "audience", "verifiedProjectNamespaces") &&
+					len(nestedSlice(plan, "spec", "audience", "projects")) == 0 {
+					continue
+				}
 				return fmt.Errorf("managed-services plan %s is disabled", name)
 			}
 			consoleDisabled := nestedString(plan, "metadata", "annotations", "services.kube-dc.com/console") == "disabled"
@@ -721,6 +739,54 @@ func verifyManagedServicesHAStorage(ctx context.Context, reader managedServicesR
 		return err
 	}
 	return verifyServicesHAStorageObjects(scRaw, nodesRaw)
+}
+
+// Existing sites can predate the OpenSearch rollout. Only accept that
+// profile when Fleet, the live ConfigMap and the data plane agree on every
+// family. Never infer a site's intent from missing resources.
+func verifiedSiteFamilies(pins map[string]string, config, plane map[string]any, greenfield bool) ([]string, error) {
+	raw := pins["SERVICES_FAMILIES"]
+	if greenfield || raw == "" {
+		return managedServiceFamilies(pins), nil
+	}
+	var selected []string
+	if yaml.Unmarshal([]byte(raw), &selected) != nil || len(selected) == 0 || raw != nestedString(config, "data", "SERVICES_FAMILIES") {
+		return nil, fmt.Errorf("managed-services SERVICES_FAMILIES is invalid or differs from Fleet")
+	}
+	live := nestedSlice(plane, "spec", "families")
+	if len(live) != len(selected) {
+		return nil, fmt.Errorf("managed-services data plane families differ from Fleet")
+	}
+	seen := make(map[string]bool)
+	for i, family := range selected {
+		if family == "" || seen[family] || live[i] != family {
+			return nil, fmt.Errorf("managed-services data plane families differ from Fleet or repeat")
+		}
+		seen[family] = true
+	}
+	if seen["opensearch"] && (pins["OPENSEARCH_OPERATOR_CHART_VERSION"] == "" || pins["OPENSEARCH_OPERATOR_VERSION"] == "") {
+		return nil, fmt.Errorf("managed-services selected OpenSearch without operator pins")
+	}
+	if seen["rabbitmq"] && (pins["RABBITMQ_CLUSTER_OPERATOR_VERSION"] == "" || pins["RABBITMQ_TOPOLOGY_OPERATOR_VERSION"] == "") {
+		return nil, fmt.Errorf("managed-services selected RabbitMQ without operator pins")
+	}
+	for _, raw := range nestedSlice(plane, "status", "bundles") {
+		bundle, _ := raw.(map[string]any)
+		if !seen[nestedString(bundle, "family")] {
+			return nil, fmt.Errorf("managed-services live bundle is absent from Fleet families")
+		}
+	}
+	for _, family := range managedServiceFamilies(pins) {
+		if family == "opensearch" && pins["OPENSEARCH_OPERATOR_CHART_VERSION"] == "" &&
+			pins["OPENSEARCH_OPERATOR_VERSION"] == "" && pins["OPENSEARCH_OPERATOR_IMAGE_TAG"] == "" &&
+			pins["OPENSEARCH_OPERATOR_IMAGE_REPOSITORY"] == "" && pins["SERVICES_OPENSEARCH_ARCHIVE_IMAGE"] == "" {
+			continue
+		}
+		if !seen[family] {
+			return nil, fmt.Errorf("managed-services required family %s is absent from Fleet", family)
+		}
+	}
+	return selected, nil
 }
 
 // OpenSearch has one modern operator and a rootless shared-namespace runtime.
