@@ -183,6 +183,16 @@ func TestManagedServicesPublishedRequiresAllPlansAndBundles(t *testing.T) {
 	if err := checkManagedServicesPublished(context.Background(), objects, pins); err != nil {
 		t.Fatalf("development-only catalog refused: %v", err)
 	}
+	objects["/servicedataplane/sample-platform"]["spec"] = map[string]any{"provider": "kube-dc"}
+	plans[0].(map[string]any)["spec"] = map[string]any{
+		"backup":     map[string]any{"enabled": true, "objectStoreSource": "ProjectBucketClaim"},
+		"operations": map[string]any{"allowed": []any{"RestoreToNew"}},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := waitManagedServicesPublished(ctx, objects, pins); err != errInvalidRecoveryOrigin {
+		t.Fatalf("expected immediate recovery pin error, got %v", err)
+	}
 }
 
 func TestManagedServicesReleaseVerification(t *testing.T) {
@@ -490,6 +500,62 @@ func TestManagedServicesExistingSitePlans(t *testing.T) {
 	runner["audience"] = map[string]any{"projects": []any{map[string]any{"name": "test"}}}
 	verify("github-runner-preview")
 	runner["audience"] = map[string]any{"projects": []any{}, "verifiedProjectNamespaces": false}
+	verify("")
+	// A site can back up to Project buckets with no recovery endpoint.
+	// Only the shared restore path actually needs that endpoint.
+	plane := objects["/servicedataplane/dp"]["spec"].(map[string]any)
+	plan := plans[0].(map[string]any)["spec"].(map[string]any)
+	plan["backup"] = map[string]any{"enabled": true, "objectStoreSource": "ProjectBucketClaim"}
+	plane["provider"] = "kube-dc"
+	verify("")
+	plan["operations"] = map[string]any{"allowed": []any{"Backup", "RestoreToNew"}}
+	plane["provider"] = "external"
+	verify("")
+	plane["provider"] = "kube-dc"
+	verify("SERVICES_RECOVERY_PUBLIC_URL")
+	const key = "SERVICES_RECOVERY_PUBLIC_URL"
+	const origin = "https://recovery.example.org"
+	for _, invalid := range []string{"http://example.org", "https://user@example.org", origin + "/path", origin + "?query", origin + "#fragment",
+		origin + "#", origin + "?", origin + "/%2F",
+		origin + ":", origin + ":0", origin + ":65536", origin + ":443:8443/",
+		"https://[invalid]:8443", "https://::1"} {
+		pins[key] = invalid
+		verify(key)
+	}
+	for _, valid := range []string{origin + ":1", origin + ":65535", origin + "/", "https://[::1]:8443"} {
+		pins[key] = valid
+		verify("differs from Fleet")
+	}
+	pins[key] = origin
+	verify("differs from Fleet")
+	objects["flux-system/configmap/cluster-config"]["data"].(map[string]any)[key] = origin
+	env := map[string]any{"name": "SERVICES_RECOVERY_URL", "value": origin}
+	container := map[string]any{"name": "sidecar", "env": []any{env}}
+	status := map[string]any{"observedGeneration": 2, "replicas": 1, "availableReplicas": 1, "updatedReplicas": 1}
+	objects["kube-dc-services/deployment/kube-dc-services-hub"] = map[string]any{
+		"metadata": map[string]any{"generation": 2}, "status": status,
+		"spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{container}}}},
+	}
+	const pending = "hub has not rolled out"
+	verify(pending)
+	container["name"] = "hub"
+	status["observedGeneration"] = 1
+	verify(pending)
+	status["observedGeneration"] = 2
+	env["value"] = "https://old.example.org"
+	verify(pending)
+	env["value"] = origin
+	container["env"] = []any{env, env}
+	verify(pending)
+	container["env"] = []any{env}
+	verify("")
+	legacy := add("postgresql-shared")
+	legacy["operations"], legacy["backup"] = plan["operations"], plan["backup"]
+	objects["/managedserviceplans/"]["items"] = plans
+	delete(plan, "operations")
+	delete(pins, key)
+	verify(key)
+	legacy["disabled"] = true
 	verify("")
 	forgejo["disabled"] = true
 	verify("forgejo-basic")

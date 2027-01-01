@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -627,6 +630,7 @@ func checkManagedServicesCatalog(ctx context.Context, reader managedServicesRead
 			developmentOnly = true
 		}
 	}
+	needsRecovery := false
 	for _, family := range families {
 		tiers := []string{"development", "production"}
 		switch family {
@@ -655,15 +659,87 @@ func checkManagedServicesCatalog(ctx context.Context, reader managedServicesRead
 			if consoleDisabled != (tier == "production" && developmentOnly) {
 				return fmt.Errorf("managed-services plan %s has unexpected console visibility", name)
 			}
+			needsRecovery = needsRecovery || supportsProjectRestore(plan)
 		}
 	}
-	if greenfield {
-		for _, name := range legacyServicePlans {
-			plan := byName[name]
-			if plan == nil || !nestedBool(plan, "spec", "disabled") {
-				return fmt.Errorf("legacy managed-services plan %s is not disabled", name)
+	for _, name := range legacyServicePlans {
+		plan := byName[name]
+		if greenfield && (plan == nil || !nestedBool(plan, "spec", "disabled")) {
+			return fmt.Errorf("legacy managed-services plan %s is not disabled", name)
+		}
+		needsRecovery = needsRecovery || supportsProjectRestore(plan)
+	}
+	if needsRecovery && nestedString(plane, "spec", "provider") == "kube-dc" {
+		return verifySharedProjectRecovery(ctx, reader, pins, config)
+	}
+	return nil
+}
+
+func supportsProjectRestore(plan map[string]any) bool {
+	if nestedBool(plan, "spec", "disabled") || !nestedBool(plan, "spec", "backup", "enabled") ||
+		nestedString(plan, "spec", "backup", "objectStoreSource") != "ProjectBucketClaim" {
+		return false
+	}
+	for _, op := range nestedSlice(plan, "spec", "operations", "allowed") {
+		if op == "RestoreToNew" {
+			return true
+		}
+	}
+	return false
+}
+
+var errInvalidRecoveryOrigin = errors.New("shared Project restores require an HTTPS origin in SERVICES_RECOVERY_PUBLIC_URL")
+
+// Shared Project restores redeem a grant through the hub. A successful
+// backup alone cannot prove that the hub has a recovery origin.
+func verifySharedProjectRecovery(ctx context.Context, reader managedServicesReader, pins map[string]string, config map[string]any) error {
+	const key = "SERVICES_RECOVERY_PUBLIC_URL"
+	origin := pins[key]
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+		(u.Path != "" && u.EscapedPath() != "/") || u.RawQuery != "" || u.ForceQuery ||
+		strings.Contains(origin, "#") || u.Opaque != "" {
+		return errInvalidRecoveryOrigin
+	}
+	// Parse accepts unbracketed IPv6 and splits multiple ports at the last colon.
+	if strings.HasPrefix(u.Host, "[") {
+		if addr, err := netip.ParseAddr(u.Hostname()); err != nil || !addr.Is6() {
+			return errInvalidRecoveryOrigin
+		}
+	} else if strings.ContainsAny(u.Hostname(), ":[]") {
+		return errInvalidRecoveryOrigin
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return errInvalidRecoveryOrigin
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return errInvalidRecoveryOrigin
+		}
+	}
+	if nestedString(config, "data", key) != origin {
+		return fmt.Errorf("live shared Project recovery URL differs from Fleet")
+	}
+	hub, err := reader.Get(ctx, "kube-dc-services", "deployment", "kube-dc-services-hub")
+	if err != nil {
+		return err
+	}
+	var values []string
+	for _, raw := range nestedSlice(hub, "spec", "template", "spec", "containers") {
+		container, _ := raw.(map[string]any)
+		if nestedString(container, "name") != "hub" {
+			continue
+		}
+		for _, rawEnv := range nestedSlice(container, "env") {
+			env, _ := rawEnv.(map[string]any)
+			if nestedString(env, "name") == "SERVICES_RECOVERY_URL" {
+				values = append(values, nestedString(env, "value"))
 			}
 		}
+	}
+	if len(values) != 1 || values[0] != origin || !managedServicesDeploymentRolledOut(hub) {
+		return fmt.Errorf("managed-services hub has not rolled out the Fleet recovery URL")
 	}
 	return nil
 }
@@ -690,6 +766,9 @@ func waitManagedServicesPublished(ctx context.Context, reader managedServicesRea
 	for {
 		if err := checkManagedServicesPublished(deadline, reader, pins); err == nil {
 			return nil
+		} else if errors.Is(err, errInvalidRecoveryOrigin) {
+			// The reviewed Fleet pins cannot change during this wait.
+			return err
 		} else {
 			last = err
 		}
