@@ -391,3 +391,109 @@ func TestManagedServicesOpenSearchRequiresPinnedRootlessRuntimeAndEveryHost(t *t
 		t.Fatal("wrong live digest accepted")
 	}
 }
+func TestVerifiedSiteFamilies(t *testing.T) {
+	site := []string{"postgresql", "valkey", "mysql", "mariadb", "clickhouse", "kafka", "forgejo", "github-runner", "registry"}
+	raw := "[" + strings.Join(site, ", ") + "]"
+	pins := map[string]string{"SERVICES_FAMILIES": raw}
+	config := map[string]any{"data": map[string]any{"SERVICES_FAMILIES": raw}}
+	var live []any
+	for _, name := range site {
+		live = append(live, name)
+	}
+	plane := map[string]any{"spec": map[string]any{"families": live}}
+	got, err := verifiedSiteFamilies(pins, config, plane, false)
+	if err != nil || strings.Join(got, ",") != strings.Join(site, ",") {
+		t.Fatalf("existing Fleet profile: %v, %v", got, err)
+	}
+	for _, tc := range []struct {
+		greenfield bool
+		pins       map[string]string
+	}{{true, pins}, {false, nil}} {
+		got, err = verifiedSiteFamilies(tc.pins, config, plane, tc.greenfield)
+		if err != nil || !strings.Contains(strings.Join(got, ","), "opensearch") {
+			t.Fatalf("lost mandatory OpenSearch check: %v, %v", got, err)
+		}
+	}
+	reject := func(reason string) {
+		t.Helper()
+		if _, err := verifiedSiteFamilies(pins, config, plane, false); err == nil {
+			t.Fatalf("accepted %s", reason)
+		}
+	}
+	plane["status"] = map[string]any{"bundles": []any{map[string]any{"family": "opensearch"}}}
+	reject("unexpected live OpenSearch bundle")
+	delete(plane, "status")
+	pins["OPENSEARCH_OPERATOR_CHART_VERSION"] = "3.0.14"
+	reject("pinned OpenSearch missing")
+	delete(pins, "OPENSEARCH_OPERATOR_CHART_VERSION")
+	live[0] = "opensearch"
+	reject("data plane drift")
+	live[0] = site[0]
+	pins["SERVICES_FAMILIES"] = "[valkey]"
+	reject("live config drift")
+	for _, operator := range []string{"rabbitmq", "opensearch"} {
+		withOperator := "[" + strings.Join(site, ", ") + ", " + operator + "]"
+		pins["SERVICES_FAMILIES"] = withOperator
+		config["data"].(map[string]any)["SERVICES_FAMILIES"] = withOperator
+		plane["spec"].(map[string]any)["families"] = append(live, operator)
+		reject(operator + " without pins")
+	}
+	for _, bad := range []string{"[]", "{", "[valkey]", "[valkey, valkey]"} {
+		pins["SERVICES_FAMILIES"] = bad
+		config["data"].(map[string]any)["SERVICES_FAMILIES"] = bad
+		plane["spec"].(map[string]any)["families"] = []any{"valkey"}
+		reject(bad)
+	}
+}
+
+func TestManagedServicesExistingSitePlans(t *testing.T) {
+	families := []string{"postgresql", "valkey", "mysql", "mariadb", "clickhouse", "kafka", "forgejo", "github-runner", "registry"}
+	raw := "[" + strings.Join(families, ", ") + "]"
+	pins := map[string]string{"CLUSTER_NAME": "site", "SERVICES_DATAPLANE_NAME": "dp", "SERVICES_FAMILIES": raw}
+	var bundles, selected, plans, conditions []any
+	for _, family := range families {
+		selected = append(selected, family)
+		bundles = append(bundles, map[string]any{"family": family, "ready": true})
+	}
+	for _, condition := range []string{"EgressReady", "BundleReady", "AcceptingPlacements"} {
+		conditions = append(conditions, map[string]any{"type": condition, "status": "True", "observedGeneration": 1})
+	}
+	objects := fakeManagedServicesReader{
+		"flux-system/kustomization/services-catalog": readyManagedRelease("", ""),
+		"flux-system/configmap/cluster-config":       {"data": map[string]any{"CLUSTER_NAME": "site", "SERVICES_FAMILIES": raw, "KUBE_DC_UI_MANAGED_SERVICES_ALL_ORGANIZATIONS": "true"}},
+		"/servicedataplane/dp":                       {"metadata": map[string]any{"generation": 1}, "spec": map[string]any{"families": selected}, "status": map[string]any{"ready": true, "bundles": bundles, "conditions": conditions}},
+	}
+	add := func(name string) map[string]any {
+		spec := map[string]any{}
+		plans = append(plans, map[string]any{"metadata": map[string]any{"name": name, "generation": 1}, "spec": spec, "status": map[string]any{"conditions": []any{map[string]any{"type": "Verified", "status": "True", "observedGeneration": 1}}}})
+		return spec
+	}
+	for _, family := range families[:6] {
+		add(family + "-development")
+		add(family + "-production")
+	}
+	add("registry-development")
+	forgejo := add("forgejo-basic")
+	runner := add("github-runner-preview")
+	runner["disabled"] = true
+	objects["/managedserviceplans/"] = map[string]any{"items": plans}
+	verify := func(want string) {
+		t.Helper()
+		err := checkManagedServicesCatalog(context.Background(), objects, pins, false)
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Fatalf("want %q, got %v", want, err)
+		}
+	}
+	verify("github-runner-preview")
+	runner["audience"] = map[string]any{"verifiedProjectNamespaces": true}
+	verify("github-runner-preview")
+	runner["audience"] = map[string]any{"projects": []any{map[string]any{"name": "test"}}}
+	verify("github-runner-preview")
+	runner["audience"] = map[string]any{"projects": []any{}, "verifiedProjectNamespaces": false}
+	verify("")
+	forgejo["disabled"] = true
+	verify("forgejo-basic")
+	if err := checkManagedServicesPublished(context.Background(), objects, pins); err == nil || !strings.Contains(err.Error(), "opensearch") {
+		t.Fatalf("greenfield lost OpenSearch requirement: %v", err)
+	}
+}
