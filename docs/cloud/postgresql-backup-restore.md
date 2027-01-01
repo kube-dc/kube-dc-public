@@ -246,6 +246,15 @@ The two restore paths use different requests:
 A `RestoreToNew` operation selects a retained catalog record and an explicit target configuration.
 Do not create `ManagedService.spec.restoreFrom` yourself. The platform generates that field and binds it to the restore operation.
 
+:::warning Check the Project before you restore
+`RestoreToNew` creates the service in the Project that owns the backup record.
+If you need a separate recovery Project, stop here. Do not add `namespace`,
+`project`, or `projectRef` under `spec.restore.target`. An API client that
+permits unknown fields can submit a request that the server accepts after
+dropping the destination. For an isolated drill, create both the synthetic
+source and the recovery target in a dedicated exercise Project.
+:::
+
 Before you start, confirm that the target plan permits the backup's family and engine major version.
 Use a full engine release qualified by that plan. A restore does not perform a major upgrade.
 
@@ -324,16 +333,20 @@ Use a full engine release qualified by that plan. A restore does not perform a m
    a single-instance plan for a recovery test, if that plan allows
    `RestoreToNew`.
 
-3. Validate the request:
+3. Validate the request without creating an operation.
 
    ```bash
-   kubectl apply --dry-run=server -f restore-orders.yaml
+   kubectl apply --dry-run=server --validate=strict -f restore-orders.yaml -o yaml
    ```
 
-4. Submit the request:
+   Check that `metadata.namespace` in the output is the Project where
+   you intend to create the service. Stop if the namespace differs or
+   the server reports an unknown field.
+
+4. Submit the validated request.
 
    ```bash
-   kubectl apply -f restore-orders.yaml
+   kubectl apply --validate=strict -f restore-orders.yaml
    ```
 
 5. Watch the operation:
