@@ -123,6 +123,15 @@ A `RestoreToNew` operation creates a target in the same Project and leaves the s
 The source may already be deleted if its recovery information and archive remain available.
 Do not write `ManagedService.spec.restoreFrom` yourself; the platform generates it for the operation.
 
+:::warning Check the Project before you restore
+`RestoreToNew` creates the service in the Project that owns the backup record.
+If you need a separate recovery Project, stop here. Do not add `namespace`,
+`project`, or `projectRef` under `spec.restore.target`. An API client that
+permits unknown fields can submit a request that the server accepts after
+dropping the destination. For an isolated drill, create both the synthetic
+source and the recovery target in a dedicated exercise Project.
+:::
+
 1. Select a completed record using [Backup history](#backup-history).
 2. Ask your provider for a compatible target plan, full engine release, and data plane.
 3. Save this request as `restore-service.yaml`:
@@ -168,16 +177,20 @@ Do not write `ManagedService.spec.restoreFrom` yourself; the platform generates 
    Check the family guide before submission. Set target `storage`, `compute`, `topology`, or `parameters` when the backup requires different values.
    Put engine settings under `spec.restore.target.parameters`; `spec.parameters` is invalid for this operation.
 
-4. Validate the request:
+4. Validate the request without creating an operation.
 
    ```bash
-   kubectl apply --dry-run=server -f restore-service.yaml
+   kubectl apply --dry-run=server --validate=strict -f restore-service.yaml -o yaml
    ```
 
-5. Submit it:
+   Check that `metadata.namespace` in the output is the Project where
+   you intend to create the service. Stop if the namespace differs or
+   the server reports an unknown field.
+
+5. Submit the validated request.
 
    ```bash
-   kubectl apply -f restore-service.yaml
+   kubectl apply --validate=strict -f restore-service.yaml
    ```
 
 6. Watch the operation:
