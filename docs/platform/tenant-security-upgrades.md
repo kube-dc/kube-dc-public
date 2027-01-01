@@ -99,6 +99,35 @@ system safe. Never use the newest tag from the feed as an automatic rollout.
   control disappears on reconciliation, supported workload fails, backup
   cannot be verified or the site's disruption budget is exceeded.
 
+## Qualify monitoring on an existing installation
+
+For a 0.9.41 target, use the matching published CLI and Starter and the
+release's upgrade guide. Read `bootstrap/wiring/telemetry.md` in the
+verified Starter. Copying shared files leaves each site's monitoring
+selection in place. Check the actual selection again after reconciliation.
+
+1. Before an upgrade, record where each Project writes metrics and logs.
+   Keep the installed tenant format. Verify existing ownership if names
+   identify tenants. Save the active release, access assignments, folders
+   and dashboards. Restore an export in a separate database before cutover.
+2. Use a disposable Project and an approved staff account. Record a known
+   dashboard, a recent metric and a log entry. Check ingestion, billing
+   freshness and platform notification delivery. Repeat these observations
+   after each change. Keep Project alerts paused during the migration.
+3. Verify administrator sign-in and Project access before moving readers.
+   Qualify the store connections next. Then replace superseded network
+   allowances and check the effective policies. Reapplying an older policy
+   can restore access because Kubernetes adds the permissions of policies
+   selecting the same Pod.
+4. Test delivery in an approved rehearsal using a dedicated mailbox.
+   Confirm silence, expiry, firing after logout and resolution. A relay
+   accepting a message and the recipient seeing it are separate checks.
+   Keep mail credentials in platform settings when using platform email.
+5. If any observation fails, keep alert settings closed. Restore the last
+   verified release and configuration together. Check sign-in, data and
+   delivery again. Keep the site on hold until the release owner accepts
+   the complete isolation, recovery and delivery records for that site.
+
 ## Upgrade controllers with existing Managed Clusters
 
 Review each site separately. A controller update can restart the management
