@@ -21,6 +21,47 @@ from some sources can arrive later. The preview remains an incomplete subtotal. 
 the account's billing dates, coverage rules and adjustments.
 A missing observation is unknown, not a zero-cost interval.
 
+### Choose your starting capacity
+
+If checkout offers a **7-day trial** and **Prepay €20**, choose one option for
+your entire Organization. All Projects share these limits.
+
+| Option | Payment at signup | vCPU | RAM | Disk | Object storage | Public IPv4 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 7-day trial | Verify your card for €0 | 4 | 8 GiB | 60 GiB | 20 GiB | 1 |
+| Prepay €20 | Authorize €20 for invoice credit | 8 | 24 GiB | 160 GiB | 100 GiB | 1 |
+
+1. Select **Review prices in EUR** to check unit prices and taxes.
+2. Select your option. Read the payment terms and select the acceptance checkbox.
+   If you switch options, review and accept the terms again.
+3. Complete the bank verification in Stripe. If you see a review message,
+   contact support with your Organization name. Keep card details out of the
+   support request.
+4. Check the confirmation for the exact trial end or paid start time.
+
+**Trial.** You get seven days from verification, rounded up to the next UTC
+hour. To avoid automatic billing, open Organization Billing and select
+**Cancel automatic billing** before the deadline. Otherwise, you keep the
+same capacity and pay monthly for continued usage. Before your first invoice,
+we may collect €10 once after review if estimated paid usage this month
+reaches €10. That payment counts toward your invoices. Free trial usage
+doesn't count toward the threshold.
+
+**Prepayment.** You skip the free trial. You may see a temporary €20 hold
+during review. After approval, we collect €20 for invoice credit. Paid usage
+starts at the effective UTC hour on your confirmation.
+
+We apply credit automatically and charge your card for the remaining invoice
+balance. For example, with €20 credit and a €27 invoice, you pay €7 more.
+If the invoice is €12, the remaining €8 credit carries forward. Resource
+limits don't cap the bill. Disks and public IPs can still incur charges
+after you stop a VM.
+
+You can use one trial per customer. We check email addresses and payment
+methods for previous signups. If you need higher limits or more public IPs,
+contact support. Approval depends on payment history and available capacity.
+If you already accepted another offer, check your original deadline in Billing.
+
 ### How usage is charged
 
 Usage is charged by the hour. For each product, your Organization's usage in
