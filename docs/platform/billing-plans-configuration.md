@@ -20,6 +20,42 @@ Kube-DC enforces organization-level resource limits using four mechanisms:
 
 All four are driven by a single ConfigMap: `billing-plans` in the `kube-dc` namespace.
 
+### Optional Stripe Turbo limits
+
+Set `backend.turboUnitLimits` in the Helm values to limit new self-service
+purchases by fixed plan. The default empty map keeps existing behavior.
+A missing plan has no unit cap. Zero blocks new Turbo purchases on that plan.
+
+```yaml
+backend:
+  turboUnitLimits:
+    dev-pool: 1
+    pro-pool: 2
+    scale-pool: 4
+```
+
+One `turbo-x1` consumes one unit and one `turbo-x2` consumes two. These
+weights are fixed by add-on ID. Revisit the limits if you customize the sizes.
+The example allows one x1 on Dev, two x1 or one x2 on Pro, and up to four
+units in any combination on Scale. The total is shared by all projects.
+
+Stripe purchases and plan changes check the organization and Stripe items
+before billing. A change above the target limit returns HTTP 409 with
+`TURBO_LIMIT_EXCEEDED` and the current and allowed units. Existing purchases
+keep their quota and may be reduced. Administrative grants, provider
+reconciliation, other add-ons and WHMCS orders keep their existing behavior.
+Keep direct provider-side plan and quantity edits disabled for tenants.
+
+The backend serializes plan and add-on changes with an expiring organization
+annotation. If another change is pending, refresh billing and retry. A crashed
+writer's reservation expires after ten minutes. Investigate discrepancies
+between Stripe and the recorded subscription before retrying a failed write.
+
+The chart renders `KUBE_DC_TURBO_UNIT_LIMITS` as a JSON object in the backend.
+A compatible backend on an earlier chart can receive that same variable
+through `backend.extraEnv`. Use only one configuration source. Invalid limits
+block Turbo purchases and Stripe plan changes until corrected.
+
 ### Billing provider feature flag
 
 The quota system is **decoupled** from payment collection. The installation has

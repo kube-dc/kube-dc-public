@@ -111,6 +111,27 @@ configuration is current as described in
 value is not proof that a backup completed; use `status.lastBackup` and the
 backup history for that.
 
+### Collect read-only backup evidence
+
+If your provider publishes [service offerings](service-offerings.md), read the
+Project's plan defaults with the following command. Replace `PLAN_NAME` with
+the service's `spec.planRef.name`.
+
+```bash
+kubectl get serviceoffering PLAN_NAME -n my-project \
+  -o jsonpath='{.status.backup}{"\n"}{.status.capabilities.pitr}{"\n"}'
+```
+
+Check the offering's `Ready` condition and compare the defaults with the
+service's effective schedule and retention in `status.engineDetails`.
+You can collect this evidence without reading cluster-wide plans or Secrets.
+
+A collector that lists backup records can see other services in the Project.
+For an auditor who may see only one service, ask the provider for a report
+filtered by the service UID. Include backup attempts, completion times,
+verified windows, timelines, and individual recovery deadlines. Omit
+credentials, object locations, and raw error messages.
+
 ## Take a backup now
 
 Create a `Backup` operation. It takes no parameters:
@@ -612,6 +633,15 @@ The window trails the present:
 A target outside every verified window is refused before any database is
 created or replaced. Read the restore operation's `status.reason` and `status.message` for the refusal.
 
+### Interpret gaps between recovery windows
+
+A completed base backup can have no verified window. A gap means that
+the platform cannot confirm recovery to the uncovered time. The gap alone
+doesn't tell you whether WAL archiving stopped. Give support the service
+UID, backup record UID, timeline, and requested UTC time. Ask support to
+check archive continuity, verification progress, and recovery access
+before the record expires.
+
 ### Test your recovery point objective
 
 To prove that a recent write is recoverable:
@@ -633,6 +663,13 @@ It indicates your recovery point only while the backup's base is still in the
 archive and its restore authority has not expired; only a successful restore
 with verified data proves it. The time from submitting the operation to a
 `Ready` target with verified data is your recovery time.
+
+For routine isolated drills, put a synthetic source and its recovery target
+in a dedicated exercise Project. `RestoreToNew` creates the target in the
+source Project. It offers no destination Project selector. A physical
+restore can include database roles and application data. Agree on isolation
+and cleanup with your provider before using production data. Check for
+retained volumes, bindings, and ongoing charges after the exercise.
 
 ## After a switchover or restore
 
