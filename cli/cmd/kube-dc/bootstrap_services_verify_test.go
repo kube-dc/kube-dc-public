@@ -517,7 +517,7 @@ func TestManagedServicesExistingSitePlans(t *testing.T) {
 	const origin = "https://recovery.example.org"
 	for _, invalid := range []string{"http://example.org", "https://user@example.org", origin + "/path", origin + "?query", origin + "#fragment",
 		origin + "#", origin + "?", origin + "/%2F",
-		origin + ":", origin + ":0", origin + ":65536", origin + ":443:8443/",
+		origin + ":", origin + ":abc", origin + ":0", origin + ":65536", origin + ":443:8443/",
 		"https://[invalid]:8443", "https://::1"} {
 		pins[key] = invalid
 		verify(key)
